@@ -1,12 +1,39 @@
 {
   "name": "@ui-reflect/mcp-server",
   "version": "0.0.0",
-  "private": true,
-  "description": "MCP server exposing UI-Reflect IR tools (Phase 3 — not yet implemented)",
+  "description": "MCP server exposing UI-Reflect IR tools: get_ui_snapshot, get_ui_diff, describe_element, act",
+  "license": "MIT",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "ui-reflect-mcp": "bin/server.ts"
+  },
+  "files": ["dist", "bin"],
   "scripts": {
-    "build": "echo \"mcp-server: Phase 3, not yet implemented\"",
-    "test": "echo \"mcp-server: Phase 3, no tests yet\"",
-    "typecheck": "echo \"mcp-server: Phase 3\""
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "start": "pnpm build && node --experimental-strip-types bin/server.ts",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "@ui-reflect/reflect-web": "workspace:*",
+    "@ui-reflect/schema": "workspace:*",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
   }
 }

@@ -1,0 +1,98 @@
+import type { CDPTransport } from "@ui-reflect/reflect-web";
+
+interface AXNodeLite {
+  nodeId: string;
+  role?: { type: string; value: string };
+  name?: { type: string; value: string };
+  value?: { type: string; value: string };
+  properties?: Array<{ name: string; value: { type: string; value: unknown } }>;
+  childIds?: string[];
+  backendDOMNodeId?: number;
+  ignored?: boolean;
+}
+
+/**
+ * Scriptable CDP transport for tests: returns a settable AXTree, records every
+ * command sent, and lets a test fire CDP events (e.g. Page.frameNavigated).
+ */
+export class FakeTransport implements CDPTransport {
+  axTree: { nodes: AXNodeLite[] } = { nodes: [] };
+  readonly sent: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  private handlers = new Map<string, Array<(p: unknown) => void>>();
+
+  async send<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+    this.sent.push({ method, params });
+    switch (method) {
+      case "Accessibility.getFullAXTree":
+        return this.axTree as T;
+      case "Page.getLayoutMetrics":
+        return { cssVisualViewport: { clientWidth: 1000, clientHeight: 800, pageX: 0, pageY: 0 } } as T;
+      case "DOM.getBoxModel":
+        return { model: { content: [0, 0, 100, 0, 100, 40, 0, 40] } } as T;
+      case "DOM.resolveNode":
+        return { object: { objectId: `obj-${params?.backendNodeId}` } } as T;
+      case "DOM.getOuterHTML":
+        return { outerHTML: `<button id="n${params?.backendNodeId}">content</button>` } as T;
+      default:
+        return {} as T; // enable/navigate/callFunctionOn/insertText → ack
+    }
+  }
+
+  on(method: string, handler: (p: unknown) => void): () => void {
+    const list = this.handlers.get(method) ?? [];
+    list.push(handler);
+    this.handlers.set(method, list);
+    return () => {
+      const l = this.handlers.get(method);
+      if (l) this.handlers.set(method, l.filter((h) => h !== handler));
+    };
+  }
+
+  /** Fire a CDP event to all subscribers. */
+  emit(method: string, params: unknown): void {
+    for (const h of this.handlers.get(method) ?? []) h(params);
+  }
+
+  methodsSent(): string[] {
+    return this.sent.map((s) => s.method);
+  }
+}
+
+// ---- AX tree builders ------------------------------------------------------
+
+export function node(
+  nodeId: string,
+  role: string,
+  opts: Partial<AXNodeLite> & { name?: string } = {},
+): AXNodeLite {
+  const { name, ...rest } = opts;
+  return {
+    nodeId,
+    role: { type: "role", value: role },
+    name: name !== undefined ? { type: "computedString", value: name } : undefined,
+    ...rest,
+  };
+}
+
+/** A small shop page: root > Buy button + Home link. */
+export function shopTreeA(): { nodes: AXNodeLite[] } {
+  return {
+    nodes: [
+      node("1", "RootWebArea", { name: "Shop", backendDOMNodeId: 1, childIds: ["2", "3"] }),
+      node("2", "button", { name: "Buy", backendDOMNodeId: 2 }),
+      node("3", "link", { name: "Home", backendDOMNodeId: 3 }),
+    ],
+  };
+}
+
+/** Same page after an action: button relabeled + a Cart link added. */
+export function shopTreeB(): { nodes: AXNodeLite[] } {
+  return {
+    nodes: [
+      node("1", "RootWebArea", { name: "Shop", backendDOMNodeId: 1, childIds: ["2", "3", "4"] }),
+      node("2", "button", { name: "Buy now", backendDOMNodeId: 2 }),
+      node("3", "link", { name: "Home", backendDOMNodeId: 3 }),
+      node("4", "link", { name: "Cart", backendDOMNodeId: 4 }),
+    ],
+  };
+}

@@ -1,0 +1,79 @@
+import { describe, it, expect } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { parse } from "@ui-reflect/schema";
+import { ReflectSession } from "../src/session.js";
+import { buildServer } from "../src/server.js";
+import { FakeTransport, shopTreeA, shopTreeB } from "./fake-transport.js";
+
+/**
+ * End-to-end through the real MCP protocol: a Client talks to the UI-Reflect
+ * server over an in-memory transport, backed by a FakeTransport browser. This is
+ * the automatable proxy for the Phase 3 gate (an agent drives the page using
+ * only the IR tools).
+ */
+async function connectedClient(fake: FakeTransport): Promise<Client> {
+  const server = buildServer(new ReflectSession(fake));
+  const client = new Client({ name: "test-agent", version: "0.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return client;
+}
+
+function envelopeOf(result: unknown): Record<string, unknown> {
+  const content = (result as { content: Array<{ type: string; text: string }> }).content;
+  return JSON.parse(content[0]!.text);
+}
+
+describe("MCP protocol round-trip", () => {
+  it("lists the four UI-Reflect tools", async () => {
+    const fake = new FakeTransport();
+    fake.axTree = shopTreeA();
+    const client = await connectedClient(fake);
+
+    const { tools } = await client.listTools();
+    const names = tools.map((t) => t.name).sort();
+    expect(names).toEqual(["act", "describe_element", "get_ui_diff", "get_ui_snapshot"]);
+  });
+
+  it("get_ui_snapshot returns the untrusted IR envelope over the wire", async () => {
+    const fake = new FakeTransport();
+    fake.axTree = shopTreeA();
+    const client = await connectedClient(fake);
+
+    const result = await client.callTool({ name: "get_ui_snapshot", arguments: {} });
+    const env = envelopeOf(result);
+    expect(env.trust).toBe("untrusted-page-content");
+    const tree = parse(env.ir as string);
+    expect(tree.nodes.find((n) => n.role === "btn")?.name).toBe("Buy");
+  });
+
+  it("drives a snapshot → act → diff loop end to end", async () => {
+    const fake = new FakeTransport();
+    fake.axTree = shopTreeA();
+    const client = await connectedClient(fake);
+
+    const snap = envelopeOf(await client.callTool({ name: "get_ui_snapshot", arguments: {} }));
+    const tree = parse(snap.ir as string);
+    const btnId = tree.nodes.find((n) => n.role === "btn")!.id;
+
+    const act = envelopeOf(await client.callTool({ name: "act", arguments: { id: btnId, action: "click" } }));
+    expect(act.ok).toBe(true);
+
+    // The page changed after the click.
+    fake.axTree = shopTreeB();
+    const diff = envelopeOf(await client.callTool({ name: "get_ui_diff", arguments: { since: 1 } }));
+    expect(diff.trust).toBe("untrusted-page-content");
+    expect((diff.diff as string)).toContain("Cart");
+  });
+
+  it("act on an unknown id returns a tool error (no blind click)", async () => {
+    const fake = new FakeTransport();
+    fake.axTree = shopTreeA();
+    const client = await connectedClient(fake);
+    await client.callTool({ name: "get_ui_snapshot", arguments: {} });
+
+    const result = await client.callTool({ name: "act", arguments: { id: "ghost", action: "click" } });
+    expect((result as { isError?: boolean }).isError).toBe(true);
+  });
+});

@@ -1,0 +1,162 @@
+/**
+ * ReflectSession — the stateful bridge between the MCP tools and one browser
+ * session. Owns the snapshot store, the element resolver, and navigation
+ * tracking. The CDPTransport is injected, so the whole session is testable with
+ * a fake transport (no live browser required).
+ *
+ * SECURITY: every result that carries page content is wrapped in
+ * `{ trust: "untrusted-page-content", ... }`. Page content NEVER appears in tool
+ * descriptions or thrown error messages — those are trusted context.
+ */
+
+import { serialize, type UINode, type UITree } from "@ui-reflect/schema";
+import { ElementResolver, type CDPTransport } from "@ui-reflect/reflect-web";
+import { reflectPage } from "@ui-reflect/reflect-web/node";
+import { SnapshotStore } from "./snapshot-store.js";
+
+const TRUST = "untrusted-page-content" as const;
+
+export interface SnapshotArgs {
+  url?: string;
+  spatial?: boolean;
+}
+
+export interface SnapshotEnvelope {
+  trust: typeof TRUST;
+  v: number;
+  ir: string;
+}
+
+export interface DiffEnvelope {
+  trust: typeof TRUST;
+  v: number;
+  reset?: true;
+  /** serialized UIDiff (or full snapshot when reset) */
+  diff: string;
+}
+
+export interface DescribeEnvelope {
+  trust: typeof TRUST;
+  node: UINode;
+  children: UINode[];
+  outerHTML?: string;
+}
+
+export type Action = "click" | "type" | "scroll";
+
+export class UnknownElementError extends Error {
+  constructor(public readonly id: string) {
+    // No page content — just the id, which the agent already holds.
+    super(`element id not present in the current snapshot: ${id}`);
+    this.name = "UnknownElementError";
+  }
+}
+
+export class ReflectSession {
+  private store = new SnapshotStore();
+  private resolver = new ElementResolver();
+  private navWired = false;
+
+  constructor(private readonly transport: CDPTransport) {}
+
+  /** Subscribe to main-frame navigations (diffs across them reset). */
+  private wireNavigation(): void {
+    if (this.navWired) return;
+    this.navWired = true;
+    this.transport.on("Page.frameNavigated", (params) => {
+      const frame = (params as { frame?: { parentId?: string } })?.frame;
+      // Only the main frame (no parent) invalidates the whole session.
+      if (frame && !frame.parentId) {
+        this.store.markNavigated();
+        this.resolver.invalidateAll();
+      }
+    });
+  }
+
+  private async capture(args: SnapshotArgs): Promise<UITree> {
+    this.wireNavigation();
+    const { tree, backendIds } = await reflectPage(this.transport, {
+      url: args.url,
+      spatial: args.spatial,
+      settleMs: args.url ? 500 : 0,
+    });
+    const v = this.store.record(tree, backendIds);
+    this.resolver.update(backendIds, v);
+    return this.store.current!.tree;
+  }
+
+  /** get_ui_snapshot — full compact IR of the current (or navigated) page. */
+  async snapshot(args: SnapshotArgs = {}): Promise<SnapshotEnvelope> {
+    const tree = await this.capture(args);
+    return { trust: TRUST, v: tree.v, ir: serialize(tree) };
+  }
+
+  /** get_ui_diff — changed nodes since `since` (or a reset full snapshot). */
+  async diff(since: number, spatial = false): Promise<DiffEnvelope> {
+    await this.capture({ spatial });
+    const { diff, reset } = this.store.diffFrom(since);
+    return {
+      trust: TRUST,
+      v: this.store.currentVersion,
+      ...(reset ? { reset: true as const } : {}),
+      diff: JSON.stringify(diff),
+    };
+  }
+
+  /** describe_element — full untruncated detail for one node. */
+  async describe(id: string): Promise<DescribeEnvelope> {
+    const cur = this.store.current;
+    if (!cur) throw new Error("no snapshot recorded yet — call get_ui_snapshot first");
+    const node = cur.tree.nodes.find((n) => n.id === id);
+    if (!node) throw new UnknownElementError(id);
+
+    const children = (node.ch ?? [])
+      .map((cid) => cur.tree.nodes.find((n) => n.id === cid))
+      .filter((n): n is UINode => !!n);
+
+    let outerHTML: string | undefined;
+    const backendId = this.resolver.resolveBackendId(id);
+    if (backendId !== undefined) {
+      try {
+        const res = await this.transport.send<{ outerHTML: string }>("DOM.getOuterHTML", {
+          backendNodeId: backendId,
+        });
+        outerHTML = res.outerHTML.slice(0, 500);
+      } catch {
+        // Node may be gone; describe still returns the IR-level detail.
+      }
+    }
+    return { trust: TRUST, node, children, outerHTML };
+  }
+
+  /**
+   * act — perform an action on a node addressed by id. Refuses ids absent from
+   * the current snapshot version (no blind coordinate clicking).
+   */
+  async act(id: string, action: Action, text?: string): Promise<{ ok: true }> {
+    if (!this.resolver.has(id)) throw new UnknownElementError(id);
+    const backendId = this.resolver.resolveBackendId(id)!;
+
+    const { object } = await this.transport.send<{ object: { objectId?: string } }>(
+      "DOM.resolveNode",
+      { backendNodeId: backendId },
+    );
+    const objectId = object.objectId;
+    if (!objectId) throw new Error(`could not resolve a live DOM node for ${id}`);
+
+    if (action === "scroll") {
+      await this.callOn(objectId, "function(){this.scrollIntoView({block:'center'});}");
+    } else if (action === "click") {
+      await this.callOn(objectId, "function(){this.scrollIntoView({block:'center'});this.click();}");
+    } else {
+      // type: focus + select existing, then insert text via the input pipeline.
+      await this.callOn(objectId, "function(){this.focus&&this.focus();this.select&&this.select();}");
+      await this.transport.send("Input.insertText", { text: text ?? "" });
+    }
+    return { ok: true };
+  }
+
+  private async callOn(objectId: string, functionDeclaration: string): Promise<void> {
+    await this.transport.send("Runtime.callFunctionOn", { objectId, functionDeclaration });
+  }
+}
