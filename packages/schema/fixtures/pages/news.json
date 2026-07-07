@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "root": "root",
+  "nodes": [
+    { "id": "root", "role": "doc", "name": "The Daily Ledger", "ch": ["nav1", "main1", "foot1"] },
+    { "id": "nav1", "role": "nav", "name": "Primary", "ch": ["l1", "l2", "l3", "l4", "l5"] },
+    { "id": "l1", "role": "lnk", "name": "Home", "aff": ["c"] },
+    { "id": "l2", "role": "lnk", "name": "World", "aff": ["c"] },
+    { "id": "l3", "role": "lnk", "name": "Business", "aff": ["c"] },
+    { "id": "l4", "role": "lnk", "name": "Tech", "aff": ["c"] },
+    { "id": "l5", "role": "lnk", "name": "Opinion", "aff": ["c"] },
+    { "id": "main1", "role": "main", "ch": ["a1", "a2", "a3"] },
+    { "id": "a1", "role": "itm", "ch": ["h1", "b1", "by1", "rd1"] },
+    { "id": "h1", "role": "hdg", "name": "Markets rally as inflation cools for third straight month", "aff": ["c"] },
+    { "id": "b1", "role": "txt", "name": "Equities climbed broadly on Tuesday after new data showed price growth easing faster than economists had forecast." },
+    { "id": "by1", "role": "txt", "name": "By Dana Whitfield" },
+    { "id": "rd1", "role": "lnk", "name": "Read more", "aff": ["c"] },
+    { "id": "a2", "role": "itm", "ch": ["h2", "b2", "rd2"] },
+    { "id": "h2", "role": "hdg", "name": "City council approves sweeping transit overhaul", "aff": ["c"] },
+    { "id": "b2", "role": "txt", "name": "The plan adds three rapid-bus corridors and doubles late-night service on the busiest lines." },
+    { "id": "rd2", "role": "lnk", "name": "Read more", "aff": ["c"] },
+    { "id": "a3", "role": "itm", "ch": ["h3", "b3", "rd3"] },
+    { "id": "h3", "role": "hdg", "name": "How a small lab is rethinking battery recycling", "aff": ["c"] },
+    { "id": "b3", "role": "txt", "name": "A startup claims it can recover ninety-five percent of lithium from spent cells at half the cost." },
+    { "id": "rd3", "role": "lnk", "name": "Read more", "aff": ["c"] },
+    { "id": "foot1", "role": "grp", "name": "Footer", "ch": ["fl1", "fl2"] },
+    { "id": "fl1", "role": "lnk", "name": "Privacy", "aff": ["c"] },
+    { "id": "fl2", "role": "lnk", "name": "Terms", "aff": ["c"] }
+  ]
+}

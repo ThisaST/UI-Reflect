@@ -1,0 +1,10 @@
+# Normalize line endings: LF in the repo for all text, so cross-platform
+# contributors and the token fixtures stay byte-stable.
+* text=auto eol=lf
+
+# Treat these as binary (never touch line endings).
+*.zip binary
+*.skill binary
+*.png binary
+*.jpg binary
+*.gif binary

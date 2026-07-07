@@ -1,0 +1,254 @@
+/**
+ * Canonical structural pruning for the UI-Reflect IR.
+ *
+ * These are the omission rules from `docs/schema-spec.md` that go beyond
+ * field-level default omission (which lives in `serialize.ts`). The reflector
+ * (`@ui-reflect/reflect-web`) reuses this so the wire tree is pruned exactly
+ * once, in one place, and both sides agree.
+ *
+ * All functions are pure and free of any DOM/Node dependency — the reflect core
+ * must stay transport-agnostic.
+ */
+
+import type { Aff, UINode, UITree } from "./types.js";
+import { NAME_MAX, VAL_MAX, truncate } from "./serialize.js";
+
+/** Roles that are pure structural wrappers with no semantics of their own. */
+const WRAPPER_ROLES = new Set(["generic", "none", "presentation"]);
+
+/** How many identical siblings to keep before collapsing to a sentinel. */
+export const DEDUP_THRESHOLD = 10;
+/** How many to keep verbatim when collapsing. */
+export const DEDUP_KEEP = 3;
+
+interface Ctx {
+  byId: Map<string, UINode>;
+  /** parent id for every node, for reparenting during wrapper collapse */
+  parentOf: Map<string, string>;
+}
+
+function buildCtx(tree: UITree): Ctx {
+  const byId = new Map<string, UINode>();
+  const parentOf = new Map<string, string>();
+  for (const n of tree.nodes) byId.set(n.id, n);
+  for (const n of tree.nodes) {
+    for (const c of n.ch ?? []) parentOf.set(c, n.id);
+  }
+  return { byId, parentOf };
+}
+
+function hasState(n: UINode): boolean {
+  const s = n.state;
+  return (
+    !!s &&
+    (s.chk !== undefined ||
+      s.dis !== undefined ||
+      s.exp !== undefined ||
+      s.sel !== undefined ||
+      (typeof s.val === "string" && s.val.length > 0))
+  );
+}
+
+function isActionable(n: UINode): boolean {
+  return !!n.aff && n.aff.length > 0;
+}
+
+/** A wrapper is a semantic-free container safe to collapse. */
+function isCollapsibleWrapper(n: UINode): boolean {
+  const isWrapperRole =
+    WRAPPER_ROLES.has(n.role) || (n.role === "grp" && !n.name);
+  if (!isWrapperRole) return false;
+  if (n.name) return false;
+  if (isActionable(n)) return false;
+  if (hasState(n)) return false;
+  return (n.ch?.length ?? 0) <= 1;
+}
+
+/**
+ * Rule 2 — wrapper collapse. Drop `generic`/`none`/nameless-`grp` nodes that
+ * have no name, no affordance, no state, and ≤1 child; reparent the child.
+ * Applied to a fixed point (collapsing one wrapper can expose another).
+ */
+function collapseWrappers(tree: UITree): UITree {
+  let nodes = tree.nodes;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const ctx = buildCtx({ ...tree, nodes });
+    for (const n of nodes) {
+      if (n.id === tree.root) continue; // never collapse the root
+      if (!isCollapsibleWrapper(n)) continue;
+
+      const parentId = ctx.parentOf.get(n.id);
+      if (parentId === undefined) continue;
+      const parent = ctx.byId.get(parentId)!;
+      const onlyChild = n.ch?.[0];
+
+      // Splice this node out of the parent's child list, inserting its (0..1)
+      // child in its place.
+      const pch = parent.ch ?? [];
+      const idx = pch.indexOf(n.id);
+      if (idx === -1) continue;
+      const replacement = onlyChild ? [onlyChild] : [];
+      parent.ch = [...pch.slice(0, idx), ...replacement, ...pch.slice(idx + 1)];
+
+      nodes = nodes.filter((x) => x.id !== n.id);
+      changed = true;
+      break; // rebuild ctx after each structural edit
+    }
+  }
+  return { ...tree, nodes };
+}
+
+/** Two siblings are "identical" for dedup if role, name and affordances match. */
+function sameShape(a: UINode, b: UINode): boolean {
+  if (a.role !== b.role) return false;
+  if ((a.name ?? "") !== (b.name ?? "")) return false;
+  return (a.aff ?? []).join("") === (b.aff ?? []).join("");
+}
+
+/**
+ * Rule 4 — sibling dedup. For a run of >10 visually-identical children, keep
+ * the first 3 and replace the rest with one sentinel `…×N more` node. The full
+ * list stays fetchable via `describe_element` (the sentinel is not the truth).
+ */
+function dedupSiblings(tree: UITree): UITree {
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  const keep = new Set<string>();
+  const sentinels: UINode[] = [];
+  let sentinelSeq = 0;
+
+  for (const parent of tree.nodes) {
+    const ch = parent.ch;
+    if (!ch || ch.length <= DEDUP_THRESHOLD) continue;
+
+    const newCh: string[] = [];
+    let i = 0;
+    while (i < ch.length) {
+      const first = byId.get(ch[i]!);
+      if (!first) {
+        newCh.push(ch[i]!);
+        i++;
+        continue;
+      }
+      // Extend a run of shape-identical siblings.
+      let j = i + 1;
+      while (j < ch.length) {
+        const sib = byId.get(ch[j]!);
+        if (!sib || !sameShape(first, sib)) break;
+        j++;
+      }
+      const runLen = j - i;
+      if (runLen > DEDUP_THRESHOLD) {
+        const kept = ch.slice(i, i + DEDUP_KEEP);
+        for (const id of kept) {
+          keep.add(id);
+          newCh.push(id);
+        }
+        const hidden = runLen - DEDUP_KEEP;
+        const sentinelId = `${parent.id}~more${sentinelSeq++}`;
+        sentinels.push({
+          id: sentinelId,
+          role: first.role,
+          name: `…×${hidden} more`,
+        });
+        newCh.push(sentinelId);
+      } else {
+        for (let k = i; k < j; k++) {
+          keep.add(ch[k]!);
+          newCh.push(ch[k]!);
+        }
+      }
+      i = j;
+    }
+    parent.ch = newCh;
+  }
+
+  // Drop nodes that were collapsed into a sentinel (and their subtrees), then
+  // add the sentinels. A node survives if it is still referenced.
+  const referenced = new Set<string>([tree.root]);
+  for (const n of tree.nodes) for (const c of n.ch ?? []) referenced.add(c);
+  for (const s of sentinels) referenced.add(s.id);
+
+  const surviving = tree.nodes.filter((n) => referenced.has(n.id));
+  // Prune orphaned subtrees left behind by removed duplicates.
+  const finalNodes = pruneUnreachable(
+    { ...tree, nodes: [...surviving, ...sentinels] },
+    keep,
+  );
+  return { ...tree, nodes: finalNodes };
+}
+
+/** Keep only nodes reachable from the root via `ch`. */
+function pruneUnreachable(tree: UITree, _keep: Set<string>): UINode[] {
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  const seen = new Set<string>();
+  const order: UINode[] = [];
+  const stack = [tree.root];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    const node = byId.get(id);
+    if (!node) continue;
+    seen.add(id);
+    order.push(node);
+    for (const c of node.ch ?? []) stack.push(c);
+  }
+  // Preserve original DFS ordering for determinism.
+  return tree.nodes.filter((n) => seen.has(n.id));
+}
+
+/**
+ * Rule 3 — drop invisible nodes (zero-area bbox), EXCEPT ones that hold form
+ * state or are actionable. `aria-hidden` is resolved upstream in the reflector;
+ * here we act on geometry only.
+ */
+function dropInvisible(tree: UITree): UITree {
+  const drop = new Set<string>();
+  for (const n of tree.nodes) {
+    if (n.id === tree.root) continue;
+    const b = n.bbox;
+    const zeroArea = !!b && (b[2] === 0 || b[3] === 0);
+    if (zeroArea && !hasState(n) && !isActionable(n) && !n.off) {
+      drop.add(n.id);
+    }
+  }
+  if (drop.size === 0) return tree;
+
+  const nodes = tree.nodes
+    .filter((n) => !drop.has(n.id))
+    .map((n) =>
+      n.ch ? { ...n, ch: n.ch.filter((c) => !drop.has(c)) } : n,
+    );
+  return { ...tree, nodes: pruneUnreachable({ ...tree, nodes }, new Set()) };
+}
+
+/** Rule 5 — clamp name/val lengths (defensive; serialize also clamps). */
+function clampText(tree: UITree): UITree {
+  const nodes = tree.nodes.map((n) => {
+    let out = n;
+    if (n.name && n.name.length > NAME_MAX) {
+      out = { ...out, name: truncate(n.name, NAME_MAX) };
+    }
+    if (n.state?.val && n.state.val.length > VAL_MAX) {
+      out = { ...out, state: { ...out.state, val: truncate(n.state.val, VAL_MAX) } };
+    }
+    return out;
+  });
+  return { ...tree, nodes };
+}
+
+/** Freeze the affordance array order for stable output. */
+export const AFF_ORDER: Aff[] = ["c", "t", "s", "f", "h"];
+
+/**
+ * Apply the full structural pruning pipeline. Order matters: collapse wrappers
+ * first (exposes real siblings), then dedup, drop invisible, clamp text.
+ */
+export function prune(tree: UITree): UITree {
+  let t = collapseWrappers(tree);
+  t = dropInvisible(t);
+  t = dedupSiblings(t);
+  t = clampText(t);
+  return t;
+}

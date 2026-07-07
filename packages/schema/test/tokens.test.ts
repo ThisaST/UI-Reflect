@@ -1,0 +1,100 @@
+import { describe, it, expect } from "vitest";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { serialize } from "../src/serialize.js";
+import { measureTokens, tokensPerNode } from "../src/tokens.js";
+import { loadFixtures, BASELINE_PATH } from "./fixtures.js";
+
+/**
+ * Token discipline is the product. This suite enforces two things:
+ *  1. Average tokens/node across the fixtures meets the Phase 1 budget (≤25).
+ *  2. No fixture's serialized token count grows >5% versus the committed
+ *     baseline without an explicit, reviewed exception.
+ *
+ * TOKEN_BUDGET_EXCEPTION: to intentionally accept growth, delete the affected
+ * entry from fixtures/token-baseline.json in the same PR and explain why in the
+ * PR description. The baseline then re-bootstraps on the next run.
+ */
+
+const GROWTH_LIMIT = 1.05; // +5%
+const PER_NODE_BUDGET = 25;
+
+interface BaselineEntry {
+  nodes: number;
+  cl100k: number;
+  o200k: number;
+}
+type Baseline = Record<string, BaselineEntry>;
+
+function loadBaseline(): Baseline {
+  return existsSync(BASELINE_PATH)
+    ? (JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as Baseline)
+    : {};
+}
+
+describe("token budget", () => {
+  const fixtures = loadFixtures();
+  const baseline = loadBaseline();
+  const current: Baseline = {};
+
+  for (const { name, tree } of fixtures) {
+    const s = serialize(tree);
+    current[name] = {
+      nodes: tree.nodes.length,
+      cl100k: measureTokens(s, "cl100k_base"),
+      o200k: measureTokens(s, "o200k_base"),
+    };
+  }
+
+  it("real tokenizer, not char count (sanity)", () => {
+    // "hello world" is 2 tokens in both cl100k and o200k, not 11 chars.
+    expect(measureTokens("hello world", "cl100k_base")).toBe(2);
+    expect(measureTokens("hello world", "o200k_base")).toBe(2);
+  });
+
+  it(`averages ≤ ${PER_NODE_BUDGET} tokens/node across fixtures (o200k)`, () => {
+    let totalTokens = 0;
+    let totalNodes = 0;
+    for (const { tree } of fixtures) {
+      totalTokens += tokensPerNode(tree, "o200k_base") * tree.nodes.length;
+      totalNodes += tree.nodes.length;
+    }
+    const avg = totalTokens / totalNodes;
+    // eslint-disable-next-line no-console
+    console.log(`avg tokens/node (o200k): ${avg.toFixed(2)}`);
+    expect(avg).toBeLessThanOrEqual(PER_NODE_BUDGET);
+  });
+
+  it("no fixture regresses >5% vs baseline", () => {
+    let bootstrapped = false;
+    for (const { name } of fixtures) {
+      const cur = current[name]!;
+      const base = baseline[name];
+      if (!base) {
+        bootstrapped = true;
+        continue; // new/exempted fixture — will be written to baseline below
+      }
+      expect(
+        cur.o200k,
+        `${name} o200k grew: ${base.o200k} → ${cur.o200k}`,
+      ).toBeLessThanOrEqual(Math.ceil(base.o200k * GROWTH_LIMIT));
+      expect(
+        cur.cl100k,
+        `${name} cl100k grew: ${base.cl100k} → ${cur.cl100k}`,
+      ).toBeLessThanOrEqual(Math.ceil(base.cl100k * GROWTH_LIMIT));
+    }
+
+    // Establish/refresh the baseline for any fixture missing from it.
+    if (bootstrapped || Object.keys(baseline).length === 0) {
+      const merged = { ...baseline, ...pickMissing(current, baseline) };
+      writeFileSync(BASELINE_PATH, JSON.stringify(merged, null, 2) + "\n");
+    }
+  });
+});
+
+function pickMissing(current: Baseline, baseline: Baseline): Baseline {
+  const out: Baseline = {};
+  for (const [k, v] of Object.entries(current)) {
+    if (!(k in baseline)) out[k] = v;
+  }
+  return out;
+}

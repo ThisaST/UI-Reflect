@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "root": "root",
+  "nodes": [
+    { "id": "root", "role": "doc", "name": "Checkout — Shipping", "ch": ["frm1"] },
+    { "id": "frm1", "role": "frm", "name": "Shipping details", "ch": ["h1", "fn", "ln", "em", "addr", "city", "state", "zip", "save", "ship", "submit"] },
+    { "id": "h1", "role": "hdg", "name": "Where should we send it?" },
+    { "id": "fn", "role": "inp", "name": "First name", "state": { "val": "Ada" }, "aff": ["t", "c"] },
+    { "id": "ln", "role": "inp", "name": "Last name", "state": { "val": "Lovelace" }, "aff": ["t", "c"] },
+    { "id": "em", "role": "inp", "name": "Email", "state": { "val": "ada@example.com" }, "aff": ["t", "c"] },
+    { "id": "addr", "role": "inp", "name": "Street address", "state": { "val": "" }, "aff": ["t", "c"] },
+    { "id": "city", "role": "inp", "name": "City", "state": { "val": "" }, "aff": ["t", "c"] },
+    { "id": "state", "role": "sel", "name": "State", "aff": ["c"] },
+    { "id": "zip", "role": "inp", "name": "ZIP", "state": { "val": "", "dis": true }, "aff": ["t"] },
+    { "id": "save", "role": "chk", "name": "Save this address", "state": { "chk": true }, "aff": ["c"] },
+    { "id": "ship", "role": "grp", "name": "Shipping speed", "ch": ["r1", "r2"] },
+    { "id": "r1", "role": "rad", "name": "Standard (free)", "state": { "chk": true }, "aff": ["c"] },
+    { "id": "r2", "role": "rad", "name": "Express ($9.99)", "aff": ["c"] },
+    { "id": "submit", "role": "btn", "name": "Continue to payment", "aff": ["c"] }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "root": "root",
+  "nodes": [
+    { "id": "root", "role": "doc", "name": "Acme Analytics", "ch": ["side1", "top1", "main1"] },
+    { "id": "side1", "role": "nav", "name": "Sidebar", "ch": ["s1", "s2", "s3", "s4"] },
+    { "id": "s1", "role": "lnk", "name": "Overview", "state": { "sel": true }, "aff": ["c"] },
+    { "id": "s2", "role": "lnk", "name": "Reports", "aff": ["c"] },
+    { "id": "s3", "role": "lnk", "name": "Segments", "aff": ["c"] },
+    { "id": "s4", "role": "lnk", "name": "Settings", "aff": ["c"] },
+    { "id": "top1", "role": "grp", "name": "Toolbar", "ch": ["srch1", "date1", "avatar1"] },
+    { "id": "srch1", "role": "inp", "name": "Search", "state": { "val": "" }, "aff": ["t", "c"] },
+    { "id": "date1", "role": "sel", "name": "Last 30 days", "state": { "exp": false }, "aff": ["c"] },
+    { "id": "avatar1", "role": "btn", "name": "Account", "aff": ["c", "h"] },
+    { "id": "main1", "role": "main", "ch": ["kpi1", "kpi2", "kpi3", "tbl1"] },
+    { "id": "kpi1", "role": "grp", "name": "Active users 48,203 (+12%)" },
+    { "id": "kpi2", "role": "grp", "name": "Revenue $92,140 (+4%)" },
+    { "id": "kpi3", "role": "grp", "name": "Churn 2.1% (-0.3pp)" },
+    { "id": "tbl1", "role": "tbl", "name": "Top pages", "ch": ["r0", "r1", "r2", "r3"] },
+    { "id": "r0", "role": "row", "ch": ["c00", "c01"] },
+    { "id": "c00", "role": "cel", "name": "Page" },
+    { "id": "c01", "role": "cel", "name": "Views" },
+    { "id": "r1", "role": "row", "ch": ["c10", "c11"] },
+    { "id": "c10", "role": "cel", "name": "/home" },
+    { "id": "c11", "role": "cel", "name": "18,442" },
+    { "id": "r2", "role": "row", "ch": ["c20", "c21"] },
+    { "id": "c20", "role": "cel", "name": "/pricing" },
+    { "id": "c21", "role": "cel", "name": "9,120" },
+    { "id": "r3", "role": "row", "ch": ["c30", "c31"] },
+    { "id": "c30", "role": "cel", "name": "/docs" },
+    { "id": "c31", "role": "cel", "name": "7,655" }
+  ]
+}

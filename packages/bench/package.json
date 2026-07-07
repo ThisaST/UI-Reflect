@@ -1,0 +1,12 @@
+{
+  "name": "@ui-reflect/bench",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Token/task-success benchmark harness vs Playwright ARIA snapshots (Phase 4 — not yet implemented)",
+  "type": "module",
+  "scripts": {
+    "build": "echo \"bench: Phase 4, not yet implemented\"",
+    "test": "echo \"bench: Phase 4, no tests yet\"",
+    "typecheck": "echo \"bench: Phase 4\""
+  }
+}

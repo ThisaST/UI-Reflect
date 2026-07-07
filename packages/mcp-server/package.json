@@ -1,0 +1,12 @@
+{
+  "name": "@ui-reflect/mcp-server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "MCP server exposing UI-Reflect IR tools (Phase 3 — not yet implemented)",
+  "type": "module",
+  "scripts": {
+    "build": "echo \"mcp-server: Phase 3, not yet implemented\"",
+    "test": "echo \"mcp-server: Phase 3, no tests yet\"",
+    "typecheck": "echo \"mcp-server: Phase 3\""
+  }
+}

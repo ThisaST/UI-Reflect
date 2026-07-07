@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+
+# bench run artifacts (raw transcripts are published deliberately via bench/report/)
+packages/bench/.runs/
+packages/bench/report/*.local.*

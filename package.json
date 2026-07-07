@@ -1,0 +1,23 @@
+{
+  "name": "ui-reflect",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Token-optimized UI reflection layer for AI agents — maps live web UIs into a compact intermediate representation (IR)",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.0.9",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "pnpm -r run build",
+    "test": "pnpm -r run test",
+    "typecheck": "pnpm -r run typecheck",
+    "clean": "pnpm -r run clean"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "root": "root",
+  "nodes": [
+    { "id": "root", "role": "doc", "name": "Inbox — Mailwave", "ch": ["side1", "list1", "read1"] },
+    { "id": "side1", "role": "nav", "name": "Folders", "ch": ["nf1", "nf2", "nf3", "comp1"] },
+    { "id": "nf1", "role": "lnk", "name": "Inbox (12)", "state": { "sel": true }, "aff": ["c"] },
+    { "id": "nf2", "role": "lnk", "name": "Sent", "aff": ["c"] },
+    { "id": "nf3", "role": "lnk", "name": "Archive", "aff": ["c"] },
+    { "id": "comp1", "role": "btn", "name": "Compose", "aff": ["c"] },
+    { "id": "list1", "role": "lst", "name": "Messages (virtualized, 8 of 240 visible)", "aff": ["s"], "ch": ["m1", "m2", "m3", "m4", "mMore"] },
+    { "id": "m1", "role": "itm", "name": "Priya Raman — Q3 planning doc ready", "state": { "sel": true }, "aff": ["c"] },
+    { "id": "m2", "role": "itm", "name": "GitHub — [ui-reflect] PR #14 merged", "aff": ["c"] },
+    { "id": "m3", "role": "itm", "name": "Ops — Nightly build succeeded", "aff": ["c"] },
+    { "id": "m4", "role": "itm", "name": "Nadia — Lunch Thursday?", "aff": ["c"] },
+    { "id": "mMore", "role": "itm", "name": "…×236 more", "src": "dom" },
+    { "id": "read1", "role": "grp", "name": "Reading pane", "ch": ["rh1", "rb1", "reply1", "arch1"] },
+    { "id": "rh1", "role": "hdg", "name": "Q3 planning doc ready" },
+    { "id": "rb1", "role": "txt", "name": "Hi team — the Q3 planning doc is ready for review. I've left comments on the staffing section; please add yours before Friday." },
+    { "id": "reply1", "role": "btn", "name": "Reply", "aff": ["c"] },
+    { "id": "arch1", "role": "btn", "name": "Archive", "aff": ["c"] }
+  ]
+}
