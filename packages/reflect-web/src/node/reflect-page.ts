@@ -1,0 +1,115 @@
+/**
+ * High-level page reflection: drive CDP through a CDPTransport to produce a
+ * compact IR snapshot of the current page.
+ *
+ * Pipeline: enable domains → (optional navigate) → getFullAXTree →
+ * (spatial only) gather geometry + viewport → reflectAXTree.
+ */
+
+import { reflectAXTree, type ReflectResult } from "../reflect.js";
+import type { AXTreeResult, CDPTransport, PxBox, Viewport } from "../transport.js";
+
+export interface ReflectPageOptions {
+  /** Navigate here first; otherwise reflect the current page. */
+  url?: string;
+  /** Include bbox coordinates. Default false (lighter than ARIA snapshots). */
+  spatial?: boolean;
+  /** Snapshot version to stamp. */
+  version?: number;
+  /** Milliseconds to wait after navigation for the page to settle. */
+  settleMs?: number;
+}
+
+export interface ReflectPageResult extends ReflectResult {
+  /** The raw AXTree, kept so callers can measure the baseline token cost. */
+  rawAX: AXTreeResult;
+}
+
+async function enableDomains(t: CDPTransport): Promise<void> {
+  await t.send("Page.enable");
+  await t.send("DOM.enable");
+  await t.send("Accessibility.enable");
+}
+
+async function getViewport(t: CDPTransport): Promise<Viewport> {
+  const m = await t.send<{
+    cssVisualViewport?: { clientWidth: number; clientHeight: number; pageX: number; pageY: number };
+    cssLayoutViewport?: { clientWidth: number; clientHeight: number };
+  }>("Page.getLayoutMetrics");
+  const vv = m.cssVisualViewport ?? m.cssLayoutViewport;
+  return {
+    width: vv?.clientWidth ?? 1280,
+    height: vv?.clientHeight ?? 800,
+    scrollX: m.cssVisualViewport?.pageX ?? 0,
+    scrollY: m.cssVisualViewport?.pageY ?? 0,
+  };
+}
+
+/** Best-effort geometry for every AX node that has a backend DOM node. */
+async function gatherGeometry(
+  t: CDPTransport,
+  ax: AXTreeResult,
+): Promise<Map<number, PxBox>> {
+  const geometry = new Map<number, PxBox>();
+  const seen = new Set<number>();
+  for (const n of ax.nodes) {
+    const backendId = n.backendDOMNodeId;
+    if (backendId === undefined || seen.has(backendId)) continue;
+    seen.add(backendId);
+    try {
+      const { model } = await t.send<{ model: { content: number[] } }>("DOM.getBoxModel", {
+        backendNodeId: backendId,
+      });
+      const q = model.content; // [x1,y1,x2,y2,x3,y3,x4,y4]
+      const xs = [q[0]!, q[2]!, q[4]!, q[6]!];
+      const ys = [q[1]!, q[3]!, q[5]!, q[7]!];
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      geometry.set(backendId, { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y });
+    } catch {
+      // Nodes without a layout box (display:none, detached) — simply skip.
+    }
+  }
+  return geometry;
+}
+
+export async function reflectPage(
+  t: CDPTransport,
+  opts: ReflectPageOptions = {},
+): Promise<ReflectPageResult> {
+  await enableDomains(t);
+
+  if (opts.url) {
+    const navigated = new Promise<void>((resolve) => {
+      const off = t.on("Page.loadEventFired", () => {
+        off();
+        resolve();
+      });
+    });
+    await t.send("Page.navigate", { url: opts.url });
+    await Promise.race([navigated, delay(15000)]);
+    if (opts.settleMs) await delay(opts.settleMs);
+  }
+
+  const rawAX = await t.send<AXTreeResult>("Accessibility.getFullAXTree");
+
+  let geometry: Map<number, PxBox> | undefined;
+  let viewport: Viewport | undefined;
+  if (opts.spatial) {
+    viewport = await getViewport(t);
+    geometry = await gatherGeometry(t, rawAX);
+  }
+
+  const result = reflectAXTree(rawAX, {
+    spatial: opts.spatial,
+    geometry,
+    viewport,
+    version: opts.version,
+  });
+
+  return { ...result, rawAX };
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}

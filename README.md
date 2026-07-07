@@ -27,8 +27,8 @@ success, we publish the negative result and pivot.
 
 | Package | Status | Purpose |
 |---|---|---|
-| [`@ui-reflect/schema`](packages/schema) | 🟡 Phase 1 | Node types, compact serializer, diff format, token accounting, A2UI export |
-| [`@ui-reflect/reflect-web`](packages/reflect-web) | ⚪ Phase 2 | CDP reflector + pruning pipeline |
+| [`@ui-reflect/schema`](packages/schema) | ✅ Phase 1 | Node types, compact serializer, diff format, token accounting, A2UI export |
+| [`@ui-reflect/reflect-web`](packages/reflect-web) | 🟡 Phase 2 | CDP reflector + pruning pipeline (core done; live-page validation pending) |
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ⚪ Phase 3 | MCP tools wrapping the reflector |
 | [`@ui-reflect/bench`](packages/bench) | ⚪ Phase 4 | Benchmark harness + go/no-go report |
 

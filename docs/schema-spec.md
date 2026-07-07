@@ -1,5 +1,17 @@
 # Schema Spec — @ui-reflect/schema
 
+> **OPEN DECISION carried into Phase 2 — `bbox` default omission.**
+> As implemented in Phase 1, the **default snapshot omits `bbox`**. Measured
+> reason: a 4-integer bbox costs ~half a node's tokens, and Playwright's ARIA
+> snapshot (the incumbent we must beat by ≥30%) carries no coordinates — so
+> emitting bbox by default would make UI-Reflect *heavier* than the baseline.
+> `bbox` stays a first-class, fully-supported field for (1) an opt-in "spatial"
+> snapshot mode, (2) canvas / opaque nodes with no accessible name, and (3)
+> `describe_element`. The reflector (Phase 2) must therefore support **two
+> modes**: default (no bbox) and spatial (with bbox). Final ratification of this
+> as the permanent default is a Phase 2 decision point — revisit once the
+> reflector produces real numbers on live pages.
+
 ## Node shape (canonical)
 
 ```typescript

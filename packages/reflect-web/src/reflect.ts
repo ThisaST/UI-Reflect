@@ -1,0 +1,235 @@
+/**
+ * Core reflector pipeline (transport-agnostic, no Node-only imports).
+ *
+ *   AXTree + geometry
+ *     → walk, skipping ignored/hidden (but keeping stateful) nodes
+ *     → map role/name/state/affordances
+ *     → assign DFS ids (root = "root", else e1..eN)
+ *     → attach bbox + off-viewport marker (spatial mode only)
+ *     → mark canvas/opaque regions (vision hook)
+ *     → annotate virtualized lists
+ *     → schema.prune() (wrapper collapse, dedup, invisible drop, clamp)
+ *     → UITree + id→backendDOMNodeId map for element resolution
+ *
+ * The default mode omits bbox to stay lighter than Playwright's ARIA snapshot
+ * (see docs/schema-spec.md). Pass `spatial: true` for geometry.
+ */
+
+import {
+  prune,
+  toRoleCode,
+  type BBox,
+  type UINode,
+  type UIState,
+  type UITree,
+} from "@ui-reflect/schema";
+import {
+  boolProp,
+  nameOf,
+  prop,
+  roleOf,
+  valueOf,
+  type AXNode,
+  type AXTreeResult,
+  type PxBox,
+  type Viewport,
+} from "./transport.js";
+import { affordancesFor } from "./affordances.js";
+import { isOffViewport, isZeroArea, normalizeBox } from "./normalize.js";
+
+export interface ReflectOptions {
+  /** Include bbox coordinates (spatial mode). Default false. */
+  spatial?: boolean;
+  /** backendDOMNodeId → CSS-pixel page box. Needed for bbox/off/opaque. */
+  geometry?: Map<number, PxBox>;
+  /** CSS viewport, required when `spatial` or geometry-based marking is used. */
+  viewport?: Viewport;
+  /** backendDOMNodeIds known to be scroll containers. */
+  scrollContainers?: Set<number>;
+  /** backendDOMNodeIds to treat as opaque (canvas/webgl) regions. */
+  opaqueRegions?: Set<number>;
+  /** Hook invoked for each opaque region; a vision parser can plug in here. */
+  onOpaqueRegion?: (backendId: number, bbox: BBox | undefined) => void;
+  /** Snapshot version to stamp on the tree. */
+  version?: number;
+}
+
+export interface ReflectResult {
+  tree: UITree;
+  /** id → backendDOMNodeId, for element resolution and actions. */
+  backendIds: Map<string, number>;
+}
+
+/** Extract non-default state from an AX node. */
+function stateOf(node: AXNode): UIState | undefined {
+  const s: UIState = {};
+  const checked = prop(node, "checked")?.value;
+  if (checked === "mixed") s.chk = "mixed";
+  else if (checked === true || checked === "true") s.chk = true;
+
+  if (boolProp(node, "disabled")) s.dis = true;
+
+  const expanded = prop(node, "expanded")?.value;
+  if (expanded === true || expanded === "true") s.exp = true;
+
+  if (boolProp(node, "selected")) s.sel = true;
+
+  const val = valueOf(node);
+  if (val) s.val = val;
+
+  return Object.keys(s).length > 0 ? s : undefined;
+}
+
+/** A node holds state we must never silently drop (stateful form control). */
+function isStateful(node: AXNode): boolean {
+  const s = stateOf(node);
+  return !!s && (s.chk !== undefined || (typeof s.val === "string" && s.val.length > 0));
+}
+
+/** aria-hidden or a11y-ignored — skip unless it carries form state. */
+function isSkippable(node: AXNode): boolean {
+  const hidden = boolProp(node, "hidden") === true;
+  const ignored = node.ignored === true;
+  return (hidden || ignored) && !isStateful(node);
+}
+
+export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): ReflectResult {
+  const byId = new Map<string, AXNode>();
+  for (const n of ax.nodes) byId.set(n.nodeId, n);
+
+  // Root: the RootWebArea/WebArea, else the first node.
+  const root =
+    ax.nodes.find((n) => {
+      const r = roleOf(n);
+      return r === "RootWebArea" || r === "WebArea" || r === "document";
+    }) ?? ax.nodes[0];
+
+  const nodes: UINode[] = [];
+  const backendIds = new Map<string, number>();
+  let seq = 0;
+
+  const geometry = opts.geometry;
+  const vp = opts.viewport;
+
+  /**
+   * Recursively build UINodes. Returns the assigned id, or null when the node
+   * itself is skipped (its surviving children are attached to `parentChildren`).
+   */
+  const build = (axNode: AXNode, isRoot: boolean, parentChildren: string[]): void => {
+    // Skip hidden/ignored wrappers, but descend so stateful descendants survive.
+    if (!isRoot && isSkippable(axNode)) {
+      for (const cid of axNode.childIds ?? []) {
+        const child = byId.get(cid);
+        if (child) build(child, false, parentChildren);
+      }
+      return;
+    }
+
+    const id = isRoot ? "root" : `e${++seq}`;
+    const backendId = axNode.backendDOMNodeId;
+    const box = backendId !== undefined ? geometry?.get(backendId) : undefined;
+
+    // Drop zero-area, non-actionable, non-stateful nodes outright (only when we
+    // actually have geometry to know they're invisible).
+    const zeroArea = box ? isZeroArea(box) : false;
+
+    const opaque =
+      (backendId !== undefined && opts.opaqueRegions?.has(backendId)) ||
+      roleOf(axNode) === "canvas" ||
+      roleOf(axNode) === "Canvas";
+
+    const node: UINode = opaque
+      ? { id, role: "img", name: nameOf(axNode) || "canvas", aff: ["c"] }
+      : buildSemanticNode(id, axNode, opts);
+
+    if (backendId !== undefined) backendIds.set(id, backendId);
+
+    // Geometry-derived fields (spatial mode / opaque regions).
+    let bbox: BBox | undefined;
+    if (box && vp) {
+      bbox = normalizeBox(box, vp);
+      if (opts.spatial || opaque) node.bbox = bbox;
+      if (isOffViewport(box, vp) && node.aff && node.aff.length > 0) node.off = 1;
+    }
+    if (opaque) opts.onOpaqueRegion?.(backendId!, bbox);
+
+    // Invisible, unimportant node → don't emit it, but keep its children.
+    const keepDespiteZero = opaque || isStateful(axNode) || (node.aff?.length ?? 0) > 0;
+    if (zeroArea && !keepDespiteZero) {
+      for (const cid of axNode.childIds ?? []) {
+        const child = byId.get(cid);
+        if (child) build(child, false, parentChildren);
+      }
+      return;
+    }
+
+    parentChildren.push(id);
+    nodes.push(node);
+
+    const children: string[] = [];
+    if (!opaque) {
+      for (const cid of axNode.childIds ?? []) {
+        const child = byId.get(cid);
+        if (child) build(child, false, children);
+      }
+    }
+    if (children.length > 0) node.ch = children;
+
+    annotateVirtualized(node, axNode, children.length);
+  };
+
+  if (root) {
+    const rootChildren: string[] = [];
+    build(root, true, rootChildren);
+  }
+
+  const rawTree: UITree = {
+    v: opts.version ?? 1,
+    root: nodes[0]?.id ?? "root",
+    nodes,
+  };
+
+  // Canonical structural pruning lives in the schema package so the wire tree is
+  // pruned exactly once and both sides agree.
+  const tree = prune(rawTree);
+
+  // Keep the resolution map in sync with pruned-away ids.
+  const survivingIds = new Set(tree.nodes.map((n) => n.id));
+  for (const key of [...backendIds.keys()]) {
+    if (!survivingIds.has(key)) backendIds.delete(key);
+  }
+
+  return { tree, backendIds };
+}
+
+function buildSemanticNode(id: string, axNode: AXNode, opts: ReflectOptions): UINode {
+  const node: UINode = { id, role: toRoleCode(roleOf(axNode)) };
+  const name = nameOf(axNode);
+  if (name) node.name = name;
+
+  const state = stateOf(axNode);
+  if (state) node.state = state;
+
+  const scrollable =
+    axNode.backendDOMNodeId !== undefined &&
+    opts.scrollContainers?.has(axNode.backendDOMNodeId);
+  const aff = affordancesFor(axNode, { scrollable });
+  if (aff.length > 0) node.aff = aff;
+
+  return node;
+}
+
+/**
+ * Virtualized-list honesty: when a list/grid reports more items via `setsize`
+ * than it has rendered children, annotate the name so the agent knows the tree
+ * is incomplete. We never claim completeness.
+ */
+function annotateVirtualized(node: UINode, axNode: AXNode, rendered: number): void {
+  if (!(node.role === "lst" || node.role === "tbl")) return;
+  const setsizeVal = prop(axNode, "setsize")?.value;
+  const total = typeof setsizeVal === "number" ? setsizeVal : Number(setsizeVal);
+  if (Number.isFinite(total) && total > rendered && rendered > 0) {
+    const base = node.name ? `${node.name} ` : "";
+    node.name = `${base}(virtualized, ${rendered} of ${total})`;
+  }
+}
