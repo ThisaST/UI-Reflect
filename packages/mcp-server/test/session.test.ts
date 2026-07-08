@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { parse, type UIDiff } from "@ui-reflect/schema";
+import { type UIDiff } from "@ui-reflect/schema";
 import { ReflectSession, UnknownElementError } from "../src/session.js";
 import { buildServer } from "../src/server.js";
-import { FakeTransport, shopTreeA, shopTreeB } from "./fake-transport.js";
+import { FakeTransport, refFor, shopTreeA, shopTreeB } from "./fake-transport.js";
 
 function newSession(): { session: ReflectSession; t: FakeTransport } {
   const t = new FakeTransport();
@@ -11,16 +11,18 @@ function newSession(): { session: ReflectSession; t: FakeTransport } {
 }
 
 describe("get_ui_snapshot", () => {
-  it("wraps a serialized IR string in the untrusted envelope", async () => {
+  it("wraps a compact text IR in the untrusted envelope with #id handles", async () => {
     const { session } = newSession();
     const env = await session.snapshot();
     expect(env.trust).toBe("untrusted-page-content");
     expect(env.v).toBe(1);
-    expect(typeof env.ir).toBe("string");
-    const tree = parse(env.ir);
-    expect(tree.nodes.find((n) => n.role === "btn")?.name).toBe("Buy");
-    // default mode omits bbox
-    expect(tree.nodes.every((n) => n.bbox === undefined)).toBe(true);
+    expect(env.fmt).toBe("text");
+    // text format: one node per line, actionable nodes carry a #id handle
+    expect(env.ir).toContain('btn "Buy"');
+    expect(env.ir).toMatch(/btn "Buy" #\S+/);
+    // no JSON structural noise, no bbox
+    expect(env.ir).not.toContain('"id":');
+    expect(env.ir).not.toContain('"bbox"');
   });
 
   it("increments the version on each snapshot", async () => {
@@ -72,8 +74,7 @@ describe("describe_element", () => {
   it("returns full node detail + outerHTML for a known id", async () => {
     const { session } = newSession();
     const snap = await session.snapshot();
-    const tree = parse(snap.ir);
-    const btnId = tree.nodes.find((n) => n.role === "btn")!.id;
+    const btnId = refFor(snap.ir, 'btn "Buy"');
 
     const d = await session.describe(btnId);
     expect(d.trust).toBe("untrusted-page-content");
@@ -98,8 +99,7 @@ describe("act (security: id-gated, no blind clicks)", () => {
   it("clicks a known id by resolving a live node (no coordinates)", async () => {
     const { session, t } = newSession();
     const snap = await session.snapshot();
-    const tree = parse(snap.ir);
-    const btnId = tree.nodes.find((n) => n.role === "btn")!.id;
+    const btnId = refFor(snap.ir, 'btn "Buy"');
 
     const res = await session.act(btnId, "click");
     expect(res.ok).toBe(true);
@@ -113,8 +113,7 @@ describe("act (security: id-gated, no blind clicks)", () => {
   it("types into a resolved node via the input pipeline", async () => {
     const { session, t } = newSession();
     const snap = await session.snapshot();
-    const tree = parse(snap.ir);
-    const anyId = tree.nodes.find((n) => n.aff?.includes("c"))!.id;
+    const anyId = refFor(snap.ir, 'lnk "Home"');
     await session.act(anyId, "type", "hello");
     expect(t.methodsSent()).toContain("Input.insertText");
     const insert = t.sent.find((s) => s.method === "Input.insertText");

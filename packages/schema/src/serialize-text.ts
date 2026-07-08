@@ -85,8 +85,16 @@ function escapeName(s: string): string {
   return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
+/**
+ * A node an agent can act on: it either carries an explicit affordance or its
+ * role implies one. Only these get a `#id` ref in `refs` mode.
+ */
+export function isActionable(n: UINode): boolean {
+  return (n.aff?.length ?? 0) > 0 || impliedAff(n.role).length > 0;
+}
+
 /** Render one node to its single output line at the given tree depth. */
-function renderLine(n: UINode, depth: number): string {
+function renderLine(n: UINode, depth: number, refs: boolean): string {
   let line = "  ".repeat(depth) + n.role;
 
   const name = n.name ? truncate(oneLine(n.name), NAME_MAX) : "";
@@ -111,6 +119,11 @@ function renderLine(n: UINode, depth: number): string {
 
   if (n.off === 1) line += " [off]";
 
+  // Addressing handle: only on actionable nodes, so text/structure stay clean.
+  // The agent passes this id to `act` / `describe_element` (it is the node id
+  // the reflector's resolver already knows — no line-number counting).
+  if (refs && isActionable(n)) line += ` #${n.id}`;
+
   return line;
 }
 
@@ -131,13 +144,23 @@ function walk(tree: UITree): Array<{ node: UINode; depth: number }> {
   return out;
 }
 
+export interface SerializeTextOptions {
+  /**
+   * Emit a ` #<id>` addressing handle on actionable nodes. The MCP server uses
+   * this so an agent can reference nodes in `act`/`describe_element`. The pure
+   * token-comparison (vs plain ARIA snapshot, which has no refs) leaves it off.
+   */
+  refs?: boolean;
+}
+
 /**
  * Serialize a tree to the compact indentation text format. Deterministic:
  * DFS from the root, children in `ch` order, 2-space indent per depth.
  */
-export function serializeText(tree: UITree): string {
+export function serializeText(tree: UITree, opts: SerializeTextOptions = {}): string {
+  const refs = opts.refs ?? false;
   return walk(tree)
-    .map(({ node, depth }) => renderLine(node, depth))
+    .map(({ node, depth }) => renderLine(node, depth, refs))
     .join("\n");
 }
 

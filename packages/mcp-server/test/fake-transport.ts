@@ -60,6 +60,17 @@ export class FakeTransport implements CDPTransport {
 
 // ---- AX tree builders ------------------------------------------------------
 
+/**
+ * Extract the ` #id` handle from the first text-IR line containing `needle`.
+ * Mirrors how an agent reads a ref off the compact snapshot.
+ */
+export function refFor(ir: string, needle: string): string {
+  const line = ir.split("\n").find((l) => l.includes(needle) && /#\S+/.test(l));
+  const m = line?.match(/#(\S+)\s*$/);
+  if (!m) throw new Error(`no #id handle for "${needle}" in IR:\n${ir}`);
+  return m[1]!;
+}
+
 export function node(
   nodeId: string,
   role: string,

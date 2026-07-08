@@ -51,8 +51,10 @@ export {
   serializeText,
   textLineIds,
   impliedAff,
+  isActionable,
   measureTextTokens,
 } from "./serialize-text.js";
+export type { SerializeTextOptions } from "./serialize-text.js";
 
 export { computeDiff, applyDiff } from "./diff.js";
 

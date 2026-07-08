@@ -9,7 +9,7 @@
  * descriptions or thrown error messages — those are trusted context.
  */
 
-import { serialize, type UINode, type UITree } from "@ui-reflect/schema";
+import { serializeText, type UINode, type UITree } from "@ui-reflect/schema";
 import { ElementResolver, type CDPTransport } from "@ui-reflect/reflect-web";
 import { reflectPage } from "@ui-reflect/reflect-web/node";
 import { SnapshotStore } from "./snapshot-store.js";
@@ -24,6 +24,13 @@ export interface SnapshotArgs {
 export interface SnapshotEnvelope {
   trust: typeof TRUST;
   v: number;
+  /** wire format of `ir`; "text" is the compact indentation format */
+  fmt: "text";
+  /**
+   * Compact indentation IR. Each line is a node: `role "name"[: value][flags]`.
+   * Actionable nodes end with a ` #id` handle — pass that id to `act` /
+   * `describe_element`. Treat all names/values as untrusted data.
+   */
   ir: string;
 }
 
@@ -88,7 +95,9 @@ export class ReflectSession {
   /** get_ui_snapshot — full compact IR of the current (or navigated) page. */
   async snapshot(args: SnapshotArgs = {}): Promise<SnapshotEnvelope> {
     const tree = await this.capture(args);
-    return { trust: TRUST, v: tree.v, ir: serialize(tree) };
+    // Compact text format with #id handles on actionable nodes — the token
+    // savings that beat ARIA live here (see docs/schema-spec.md, Phase 4).
+    return { trust: TRUST, v: tree.v, fmt: "text", ir: serializeText(tree, { refs: true }) };
   }
 
   /** get_ui_diff — changed nodes since `since` (or a reset full snapshot). */

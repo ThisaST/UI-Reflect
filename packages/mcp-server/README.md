@@ -7,7 +7,7 @@ Authoritative spec: [`docs/mcp-server.md`](../../docs/mcp-server.md).
 
 | Tool | Input | Result envelope |
 |---|---|---|
-| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, ir }` — `ir` is the minified IR string |
+| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — `ir` is the compact indentation text IR; actionable lines end with a ` #id` handle |
 | `get_ui_diff` | `{ since, spatial? }` | `{ trust, v, diff }` — only changes since `since`; `reset:true` + full snapshot after a navigation |
 | `describe_element` | `{ id }` | `{ trust, node, children, outerHTML }` — the escape hatch for lossy compression |
 | `act` | `{ id, action: click\|type\|scroll, text? }` | `{ ok }` — id-gated, resolves a live node (no blind coordinate clicks) |
@@ -15,6 +15,21 @@ Authoritative spec: [`docs/mcp-server.md`](../../docs/mcp-server.md).
 `get_ui_diff` re-snapshots internally and diffs against `since`, so after an
 action an agent calls `get_ui_diff`, not `get_ui_snapshot` — that's the flagship
 multi-turn token saver.
+
+**Snapshot format.** `get_ui_snapshot` returns the compact **text** IR (Phase 4:
+~62% fewer tokens than Playwright's ARIA snapshot on live pages). Each line is a
+node — `role "name"[: value][flags]`, children indented under parents — and every
+node an agent can act on ends with a ` #id` handle:
+
+```
+doc "Example Domain"
+  hdg "Example Domain"
+  txt "This domain is for use in documentation examples…"
+  lnk "Learn more" #e5
+```
+
+The agent passes that id (`e5`) to `act` / `describe_element`. `get_ui_diff`
+remains structured JSON (it references the same ids).
 
 ## Security (non-negotiable)
 

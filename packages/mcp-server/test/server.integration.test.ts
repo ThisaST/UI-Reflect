@@ -1,10 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { parse } from "@ui-reflect/schema";
 import { ReflectSession } from "../src/session.js";
 import { buildServer } from "../src/server.js";
-import { FakeTransport, shopTreeA, shopTreeB } from "./fake-transport.js";
+import { FakeTransport, refFor, shopTreeA, shopTreeB } from "./fake-transport.js";
 
 /**
  * End-to-end through the real MCP protocol: a Client talks to the UI-Reflect
@@ -44,8 +43,8 @@ describe("MCP protocol round-trip", () => {
     const result = await client.callTool({ name: "get_ui_snapshot", arguments: {} });
     const env = envelopeOf(result);
     expect(env.trust).toBe("untrusted-page-content");
-    const tree = parse(env.ir as string);
-    expect(tree.nodes.find((n) => n.role === "btn")?.name).toBe("Buy");
+    expect(env.fmt).toBe("text");
+    expect(env.ir as string).toContain('btn "Buy"');
   });
 
   it("drives a snapshot → act → diff loop end to end", async () => {
@@ -54,8 +53,7 @@ describe("MCP protocol round-trip", () => {
     const client = await connectedClient(fake);
 
     const snap = envelopeOf(await client.callTool({ name: "get_ui_snapshot", arguments: {} }));
-    const tree = parse(snap.ir as string);
-    const btnId = tree.nodes.find((n) => n.role === "btn")!.id;
+    const btnId = refFor(snap.ir as string, 'btn "Buy"');
 
     const act = envelopeOf(await client.callTool({ name: "act", arguments: { id: btnId, action: "click" } }));
     expect(act.ok).toBe(true);
