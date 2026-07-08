@@ -2,11 +2,34 @@
   "name": "@ui-reflect/bench",
   "version": "0.0.0",
   "private": true,
-  "description": "Token/task-success benchmark harness vs Playwright ARIA snapshots (Phase 4 — not yet implemented)",
+  "description": "Phase 4 benchmark harness: token comparison + task-success gate vs Playwright ARIA snapshots (Arm B, the incumbent) and raw AXTree (Arm C, strawman)",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist"],
   "scripts": {
-    "build": "echo \"bench: Phase 4, not yet implemented\"",
-    "test": "echo \"bench: Phase 4, no tests yet\"",
-    "typecheck": "echo \"bench: Phase 4\""
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "token-table": "pnpm build && node --experimental-strip-types bin/token-table.ts",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@ui-reflect/schema": "workspace:*",
+    "@ui-reflect/reflect-web": "workspace:*",
+    "playwright-core": "^1.49.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
   }
 }
