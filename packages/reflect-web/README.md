@@ -67,6 +67,22 @@ iframes, and a canvas app (Figma/Excalidraw) — and paste the token counts and 
 crashes back. Token count per page must not grow >5% between reflector changes
 without justification.
 
+## Measured on real pages (Phase 2, headless Edge/Chromium, default mode)
+
+Token counts via the real `o200k_base` tokenizer, after the omission-rule-6
+text-fragment drop (`InlineTextBox`/`LineBreak` + StaticText echoes):
+
+| Page | IR nodes | IR tokens | tokens/node | vs raw AXTree |
+|---|---|---|---|---|
+| example.com | 6 | 123 | 20.5 | 12× lighter |
+| news.ycombinator.com | 78 | 1,544 | 19.8 | ~100× lighter |
+| en.wikipedia.org (long article) | 2,011 | 42,567 | 21.2 | ~19× lighter |
+
+Dropping the redundant text layers roughly **halved** IR tokens vs the first cut
+(e.g. HN 3,242 → 1,544). tokens/node stays ~20 on real pages, under the ≤25 gate.
+NOTE: "×N lighter" is vs the *raw AXTree* (a strawman). The real bar — vs
+Playwright's ARIA snapshot — is measured in Phase 4 (`@ui-reflect/bench`).
+
 ## Known MVP limits (documented, not overclaimed)
 
 - **Cross-origin iframes** need `Target.setAutoAttach {flatten:true}`; that OOPIF

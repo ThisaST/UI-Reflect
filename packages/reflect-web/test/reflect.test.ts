@@ -172,6 +172,60 @@ describe("reflectAXTree — edge cases", () => {
     expect(farN.off).toBe(1);
   });
 
+  it("drops InlineTextBox + LineBreak fragments and StaticText that echoes its parent", () => {
+    nid = 0;
+    // heading "Docs" → StaticText "Docs" → InlineTextBox "Docs" + a LineBreak
+    const brk = ax("LineBreak", { name: "\n", backendId: 5 });
+    const inline = ax("InlineTextBox", { name: "Docs", backendId: 4 });
+    const stat = ax("StaticText", { name: "Docs", backendId: 3, children: [inline, brk] });
+    const hdg = ax("heading", { name: "Docs", backendId: 2, children: [stat] });
+    const root = ax("RootWebArea", { name: "Page", backendId: 1, children: [hdg] });
+
+    const { tree: t } = reflectAXTree(flatten(root, hdg, stat, inline, brk));
+    // Only root + the heading survive; the redundant text layers collapse away.
+    expect(t.nodes.map((n) => n.role).sort()).toEqual(["doc", "hdg"]);
+    expect(t.nodes.find((n) => n.role === "hdg")!.name).toBe("Docs");
+    expect(t.nodes.some((n) => n.name === "\n")).toBe(false);
+  });
+
+  it("drops an echo StaticText through an ignored wrapper (parentName threads to grandparent)", () => {
+    nid = 0;
+    // link "More" → <ignored generic> → StaticText "More": the echo must be
+    // compared against the link (effective parent), not the dropped wrapper.
+    const stat = ax("StaticText", { name: "More", backendId: 4 });
+    const wrap = ax("generic", { ignored: true, backendId: 3, children: [stat] });
+    const link = ax("link", { name: "More", backendId: 2, children: [wrap] });
+    const root = ax("RootWebArea", { name: "P", backendId: 1, children: [link] });
+
+    const { tree: t } = reflectAXTree(flatten(root, wrap, stat, link));
+    expect(t.nodes.map((n) => n.role).sort()).toEqual(["doc", "lnk"]);
+    // the link keeps its name; the echoing StaticText is gone
+    expect(t.nodes.find((n) => n.role === "lnk")!.name).toBe("More");
+  });
+
+  it("keeps StaticText that adds text the parent lacks", () => {
+    nid = 0;
+    const stat = ax("StaticText", { name: "extra detail", backendId: 3 });
+    const grp = ax("group", { name: "Card", backendId: 2, children: [stat] });
+    const root = ax("RootWebArea", { name: "P", backendId: 1, children: [grp] });
+
+    const { tree: t } = reflectAXTree(flatten(root, grp, stat));
+    expect(t.nodes.find((n) => n.name === "extra detail")).toBeDefined();
+  });
+
+  it("keeps visible text when the parent's name is an aria-label override", () => {
+    nid = 0;
+    // button labelled "Close" over a visible "✕" glyph: the two differ, so the
+    // StaticText is not an echo and must survive.
+    const stat = ax("StaticText", { name: "✕", backendId: 3 });
+    const btn = ax("button", { name: "Close", backendId: 2, children: [stat] });
+    const root = ax("RootWebArea", { name: "P", backendId: 1, children: [btn] });
+
+    const { tree: t } = reflectAXTree(flatten(root, btn, stat));
+    expect(t.nodes.find((n) => n.name === "✕")).toBeDefined();
+    expect(t.nodes.find((n) => n.role === "btn")!.name).toBe("Close");
+  });
+
   it("default mode omits bbox entirely (lighter than ARIA)", () => {
     nid = 0;
     const btn = ax("button", { name: "X", backendId: 2 });

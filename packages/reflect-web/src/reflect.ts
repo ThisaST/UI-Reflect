@@ -3,6 +3,9 @@
  *
  *   AXTree + geometry
  *     → walk, skipping ignored/hidden (but keeping stateful) nodes
+ *     → drop layout fragments (InlineTextBox/LineBreak) and text echoes
+ *       (a StaticText leaf whose name equals its parent's) — reflector-side
+ *       because it needs AX parent context (schema-spec.md omission rule 6)
  *     → map role/name/state/affordances
  *     → assign DFS ids (root = "root", else e1..eN)
  *     → attach bbox + off-viewport marker (spatial mode only)
@@ -80,6 +83,14 @@ function stateOf(node: AXNode): UIState | undefined {
   return Object.keys(s).length > 0 ? s : undefined;
 }
 
+/**
+ * AX roles that carry no information beyond their parent and are always dropped.
+ * `InlineTextBox` fragments a StaticText across line boxes (the StaticText
+ * already holds the full text); `LineBreak` is layout noise. Playwright's ARIA
+ * snapshot excludes these too, so dropping them keeps the comparison fair.
+ */
+const DROP_ROLES = new Set(["InlineTextBox", "LineBreak"]);
+
 /** A node holds state we must never silently drop (stateful form control). */
 function isStateful(node: AXNode): boolean {
   const s = stateOf(node);
@@ -115,15 +126,41 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
    * Recursively build UINodes. Returns the assigned id, or null when the node
    * itself is skipped (its surviving children are attached to `parentChildren`).
    */
-  const build = (axNode: AXNode, isRoot: boolean, parentChildren: string[]): void => {
+  const build = (
+    axNode: AXNode,
+    isRoot: boolean,
+    parentChildren: string[],
+    parentName: string,
+  ): void => {
+    // Drop pure layout-fragment roles outright (they're leaves; nothing to keep).
+    // Safe without a stateful guard ONLY because these roles never carry form
+    // state — if you ever add a role here, add an isStateful() check first.
+    if (!isRoot && DROP_ROLES.has(roleOf(axNode))) return;
+
     // Skip hidden/ignored wrappers, but descend so stateful descendants survive.
     if (!isRoot && isSkippable(axNode)) {
       for (const cid of axNode.childIds ?? []) {
         const child = byId.get(cid);
-        if (child) build(child, false, parentChildren);
+        if (child) build(child, false, parentChildren, parentName);
       }
       return;
     }
+
+    // Drop a StaticText leaf that merely echoes its parent's accessible name
+    // (e.g. heading "X" → StaticText "X"): pure redundancy once the parent
+    // carries the name. Keep it when it adds text the parent doesn't have.
+    const thisName = nameOf(axNode);
+    const isTextEcho =
+      !isRoot &&
+      (roleOf(axNode) === "StaticText" || roleOf(axNode) === "text") &&
+      thisName.length > 0 &&
+      thisName === parentName &&
+      !isStateful(axNode) &&
+      (axNode.childIds ?? []).every((cid) => {
+        const c = byId.get(cid);
+        return c ? DROP_ROLES.has(roleOf(c)) : true;
+      });
+    if (isTextEcho) return;
 
     const id = isRoot ? "root" : `e${++seq}`;
     const backendId = axNode.backendDOMNodeId;
@@ -158,7 +195,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
     if (zeroArea && !keepDespiteZero) {
       for (const cid of axNode.childIds ?? []) {
         const child = byId.get(cid);
-        if (child) build(child, false, parentChildren);
+        if (child) build(child, false, parentChildren, parentName);
       }
       return;
     }
@@ -170,7 +207,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
     if (!opaque) {
       for (const cid of axNode.childIds ?? []) {
         const child = byId.get(cid);
-        if (child) build(child, false, children);
+        if (child) build(child, false, children, thisName);
       }
     }
     if (children.length > 0) node.ch = children;
@@ -180,7 +217,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
 
   if (root) {
     const rootChildren: string[] = [];
-    build(root, true, rootChildren);
+    build(root, true, rootChildren, "");
   }
 
   const rawTree: UITree = {

@@ -4,10 +4,14 @@
 
 ```
 CDP connect → Accessibility.enable() → Accessibility.getFullAXTree
-  → merge geometry (DOM.getBoxModel / Page.getLayoutMetrics per backendNodeId)
-  → normalize coords to 0–1000 ints (round, clamp)
-  → prune (omission rules in schema-spec.md)
+  → walk, skipping ignored/aria-hidden (keep stateful)
+  → drop text fragments: InlineTextBox/LineBreak, and StaticText leaves whose
+    name echoes the parent (schema-spec.md omission rule 6 — reflector-side,
+    needs AX parent context)
+  → merge geometry (DOM.getBoxModel / Page.getLayoutMetrics per backendNodeId) [spatial mode]
+  → normalize coords to 0–1000 ints (round, clamp) [spatial mode]
   → assign ids (depth-first, "e1".."eN")
+  → prune (omission rules in schema-spec.md: wrapper collapse, dedup, invisible drop, clamp)
   → serialize
 ```
 

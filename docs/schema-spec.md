@@ -62,6 +62,17 @@ Only emit `aff` when the node is actionable — pure text/images omit it.
 3. Drop invisible nodes (zero-area bbox or `aria-hidden`) EXCEPT when they hold form state.
 4. Deduplicate repeated siblings: for lists >10 visually-identical items, emit the first 3 fully plus `{id, role:"itm", name:"…×47 more"}` sentinel. The full list stays fetchable via `describe_element`.
 5. `name` truncation at 80 chars; `val` at 40. Full text via `describe_element`.
+6. **Text-fragment / echo drop (reflector-side).** Drop pure layout fragments
+   (`InlineTextBox`, `LineBreak`) outright, and drop a `StaticText`/`text` **leaf**
+   whose accessible name exactly equals its parent's name (e.g. heading "Docs" →
+   StaticText "Docs") — the surviving parent already carries the name, so the
+   child is pure redundancy. Never drop a stateful node this way, and keep any
+   StaticText that adds text the parent lacks (e.g. an `aria-label` override
+   differing from the visible text). This rule lives in the reflector, not the
+   schema pruner, because it needs the AX parent's name as context; it is
+   ARIA-snapshot-aligned (Playwright's snapshot also omits `InlineTextBox`).
+   Added after Phase 2 live-page testing showed ~50%+ of nodes on real pages
+   were such redundant text layers.
 
 ## Serialization
 
