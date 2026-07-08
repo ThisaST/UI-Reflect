@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { serialize } from "../src/serialize.js";
+import { serializeText } from "../src/serialize-text.js";
 import { measureTokens, tokensPerNode } from "../src/tokens.js";
 import { loadFixtures, BASELINE_PATH } from "./fixtures.js";
 
@@ -98,3 +99,51 @@ function pickMissing(current: Baseline, baseline: Baseline): Baseline {
   }
   return out;
 }
+
+/**
+ * Headline evidence for the Phase-4 go/no-go gate: does the indentation TEXT
+ * format undercut minified JSON (and, by proxy, ARIA YAML)? Prints a table and
+ * asserts TEXT never *loses* to JSON on any fixture (o200k).
+ */
+describe("serialization format comparison — JSON vs TEXT (o200k)", () => {
+  const fixtures = loadFixtures();
+
+  it("TEXT is no larger than JSON on every fixture, and prints the table", () => {
+    const rows: string[] = [];
+    rows.push(
+      "fixture".padEnd(12) +
+        "nodes".padStart(7) +
+        "json".padStart(8) +
+        "text".padStart(8) +
+        "reduction".padStart(12),
+    );
+    let jsonTotal = 0;
+    let textTotal = 0;
+    for (const { name, tree } of fixtures) {
+      const json = measureTokens(serialize(tree), "o200k_base");
+      const text = measureTokens(serializeText(tree), "o200k_base");
+      jsonTotal += json;
+      textTotal += text;
+      const pct = ((1 - text / json) * 100).toFixed(1) + "%";
+      rows.push(
+        name.padEnd(12) +
+          String(tree.nodes.length).padStart(7) +
+          String(json).padStart(8) +
+          String(text).padStart(8) +
+          pct.padStart(12),
+      );
+      // TEXT must never be worse than JSON.
+      expect(text, `${name}: TEXT (${text}) larger than JSON (${json})`).toBeLessThanOrEqual(json);
+    }
+    const totalPct = ((1 - textTotal / jsonTotal) * 100).toFixed(1) + "%";
+    rows.push(
+      "TOTAL".padEnd(12) +
+        "".padStart(7) +
+        String(jsonTotal).padStart(8) +
+        String(textTotal).padStart(8) +
+        totalPct.padStart(12),
+    );
+    // eslint-disable-next-line no-console
+    console.log("\n" + rows.join("\n") + "\n");
+  });
+});

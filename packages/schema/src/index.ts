@@ -47,6 +47,13 @@ export {
   prune,
 } from "./prune.js";
 
+export {
+  serializeText,
+  textLineIds,
+  impliedAff,
+  measureTextTokens,
+} from "./serialize-text.js";
+
 export { computeDiff, applyDiff } from "./diff.js";
 
 export type { Encoding } from "./tokens.js";

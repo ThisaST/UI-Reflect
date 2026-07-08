@@ -18,7 +18,7 @@
  * a failed row stays in the report — no silent cherry-picking).
  */
 
-import { serialize, measureBoth } from "@ui-reflect/schema";
+import { serialize, serializeText, measureBoth } from "@ui-reflect/schema";
 import type { CDPTransport, AXTreeResult } from "@ui-reflect/reflect-web";
 import { reflectPage } from "@ui-reflect/reflect-web/node";
 
@@ -71,6 +71,12 @@ export interface ReflectArmOptions {
   settleMs?: number;
   /** Include bbox geometry (default false — the lighter default IR). */
   spatial?: boolean;
+  /**
+   * Wire format to measure. "text" is the compact indentation format (our
+   * proposed default, comparable to ARIA YAML); "json" is the original minified
+   * JSON. Default "text".
+   */
+  format?: "text" | "json";
 }
 
 /**
@@ -88,7 +94,7 @@ export async function reflectArm(
       spatial: opts.spatial ?? false,
       settleMs: opts.settleMs ?? 800,
     });
-    const payload = serialize(tree);
+    const payload = (opts.format ?? "text") === "text" ? serializeText(tree) : serialize(tree);
     return { arm: "A", payload, tokens: measureBoth(payload), nodes: tree.nodes.length };
   } catch (err) {
     return { arm: "A", payload: "", tokens: { ...ZERO }, error: errMessage(err) };

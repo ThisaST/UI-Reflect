@@ -58,7 +58,7 @@ Only emit `aff` when the node is actionable — pure text/images omit it.
 ## Omission rules (this is where compression comes from)
 
 1. Omit any field at its default: `src:"ax"`, `state` when all defaults, `aff` on non-actionable nodes, `ch` when empty.
-2. Drop nodes with role `generic`/`none` that have no name, no affordances, and exactly ≤1 child — reparent the child (wrapper collapse). Apply recursively.
+2. Drop nodes with role `generic`/`none`, or nameless `grp`/`txt`, that have no name, no affordances, no state, and exactly ≤1 child — reparent the child (wrapper collapse). Apply recursively. (Nameless `txt` = empty paragraph/inline wrappers that real pages emit, e.g. example.com.)
 3. Drop invisible nodes (zero-area bbox or `aria-hidden`) EXCEPT when they hold form state.
 4. Deduplicate repeated siblings: for lists >10 visually-identical items, emit the first 3 fully plus `{id, role:"itm", name:"…×47 more"}` sentinel. The full list stays fetchable via `describe_element`.
 5. `name` truncation at 80 chars; `val` at 40. Full text via `describe_element`.
@@ -76,9 +76,41 @@ Only emit `aff` when the node is actionable — pure text/images omit it.
 
 ## Serialization
 
-Primary wire format: **minified JSON with the short keys above** (no whitespace). Rationale: JSON-compact beats TOON/YAML on nested non-uniform trees; UI trees are exactly that. Keep a pretty-printer for debugging only.
+Two serializations exist:
 
-Provide `serialize(tree)`, `parse(str)`, and `measureTokens(str, tokenizer)` — the last one wraps `tiktoken` (cl100k_base and o200k_base). Every PR that touches serialization must include a token regression test against the fixtures in `fixtures/pages/*.json`.
+**1. JSON (`serialize`/`parse`) — canonical, round-trippable.** Minified JSON with
+the short keys above (no whitespace). Used for diffing, the authored/A2UI path,
+and anywhere the tree must be reconstructed.
+
+**2. Text (`serializeText`) — the compact PERCEPTION wire format (default on the
+wire).** An indentation-based, ARIA-YAML-style format that is **one-way** (no
+`parseText`). This is what the reflector/MCP send to an agent.
+
+> **Why text is the default wire format (Phase 4 result).** The JSON format
+> repeats `"id"/"role"/"name"/"aff"/"ch"` + braces on every node and LOST to
+> Playwright's real ARIA snapshot on tokens (example.com 123 vs 53; median −3%
+> across pages → gate FAIL). The text format removes exactly that per-node
+> structural repetition: **median +62% reduction vs real ARIA on live pages
+> (example.com +24%, HN +95%, Wikipedia +62%) → gate PASS**, and ~66% smaller
+> than JSON on the fixtures. JSON stays for round-trip/diff; text is the wire.
+
+Text format grammar (per line): `INDENT ROLE ["NAME"][: value][state flags][aff][off]`
+
+- **Indent**: 2 spaces per tree depth (root at depth 0). Hierarchy replaces `ch`.
+- **ROLE**: the short code. **NAME**: double-quoted (escape `"`), 80-char truncation.
+- **value**: `: <val>` after the name (40-char truncation), e.g. `inp "Email": ada@example.com`.
+- **state flags**: `[x]` checked / `[-]` mixed / `[disabled]` / `[+]` expanded / `[selected]`.
+- **aff**: emitted `[<letters>]` ONLY for affordances the role does NOT imply
+  (`impliedAff(role)`: btn/lnk/inp/chk/rad/sel/tab imply `c`/`f`, `inp` also `t`,
+  `itm` implies `c`). Mirrors ARIA, which omits obvious affordances.
+- **off-viewport**: `[off]`. **bbox**: omitted (default snapshots carry none).
+- **Refs**: NO ids in the output — the within-snapshot ref is the 0-based line
+  index. `textLineIds(tree)` bridges line index → node id for `act`/`describe_element`.
+
+Provide `serialize(tree)`, `parse(str)`, `serializeText(tree)`, `textLineIds(tree)`,
+and `measureTokens(str, tokenizer)` (wraps `tiktoken`, cl100k_base + o200k_base).
+Every PR that touches serialization must include a token regression test against
+the fixtures in `fixtures/pages/*.json`.
 
 ## Diff format (get_ui_diff)
 

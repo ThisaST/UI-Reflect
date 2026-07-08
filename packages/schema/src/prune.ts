@@ -16,6 +16,14 @@ import { NAME_MAX, VAL_MAX, truncate } from "./serialize.js";
 /** Roles that are pure structural wrappers with no semantics of their own. */
 const WRAPPER_ROLES = new Set(["generic", "none", "presentation"]);
 
+/**
+ * Roles that are collapsible wrappers ONLY when nameless (and otherwise bare).
+ * `grp` is a semantic container once it has a name; `txt` carries its text via
+ * `name`, so a nameless `txt` is an empty paragraph/inline wrapper that real
+ * pages (e.g. example.com) emit and that costs tokens in both formats.
+ */
+const NAMELESS_WRAPPER_ROLES = new Set(["grp", "txt"]);
+
 /** How many identical siblings to keep before collapsing to a sentinel. */
 export const DEDUP_THRESHOLD = 10;
 /** How many to keep verbatim when collapsing. */
@@ -56,7 +64,7 @@ function isActionable(n: UINode): boolean {
 /** A wrapper is a semantic-free container safe to collapse. */
 function isCollapsibleWrapper(n: UINode): boolean {
   const isWrapperRole =
-    WRAPPER_ROLES.has(n.role) || (n.role === "grp" && !n.name);
+    WRAPPER_ROLES.has(n.role) || (NAMELESS_WRAPPER_ROLES.has(n.role) && !n.name);
   if (!isWrapperRole) return false;
   if (n.name) return false;
   if (isActionable(n)) return false;
@@ -65,9 +73,9 @@ function isCollapsibleWrapper(n: UINode): boolean {
 }
 
 /**
- * Rule 2 — wrapper collapse. Drop `generic`/`none`/nameless-`grp` nodes that
- * have no name, no affordance, no state, and ≤1 child; reparent the child.
- * Applied to a fixed point (collapsing one wrapper can expose another).
+ * Rule 2 — wrapper collapse. Drop `generic`/`none`/nameless-`grp`/nameless-`txt`
+ * nodes that have no name, no affordance, no state, and ≤1 child; reparent the
+ * child. Applied to a fixed point (collapsing one wrapper can expose another).
  */
 function collapseWrappers(tree: UITree): UITree {
   let nodes = tree.nodes;

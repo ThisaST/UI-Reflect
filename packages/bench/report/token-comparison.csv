@@ -1,4 +1,4 @@
 url,a_cl100k,a_o200k,a_nodes,a_error,b_cl100k,b_o200k,b_nodes,b_error,c_cl100k,c_o200k,c_nodes,c_error,a_vs_b_cl100k_pct,a_vs_b_o200k_pct,a_vs_c_o200k_pct
-https://example.com/,122,123,6,,53,53,5,,1463,1532,16,,-130.19,-132.08,91.97
-https://news.ycombinator.com/,1531,1544,78,,10076,10031,890,,155458,162507,1643,,84.81,84.61,99.05
-https://en.wikipedia.org/wiki/Web_accessibility,42413,42567,2011,,41501,41334,3029,,797251,831684,8539,,-2.20,-2.98,94.88
+https://example.com/,40,40,4,,53,53,5,,1467,1536,16,,24.53,24.53,97.40
+https://news.ycombinator.com/,491,501,76,,10028,9987,890,,155279,162331,1642,,95.10,94.98,99.69
+https://en.wikipedia.org/wiki/Web_accessibility,13884,13839,1976,,36639,36497,2645,,797255,831688,8539,,62.11,62.08,98.34
