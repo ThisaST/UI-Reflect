@@ -16,3 +16,4 @@ export {
   type Action,
 } from "./session.js";
 export { SnapshotStore } from "./snapshot-store.js";
+export { launchBrowser, type LaunchedBrowser } from "./launch-browser.js";

@@ -1,35 +1,58 @@
 /**
  * UI-Reflect MCP server — stdio entry.
  *
- * Connects raw CDP to a Chrome/Chromium exposing --remote-debugging-port, then
- * serves the four UI-Reflect tools over stdio.
+ * Self-contained: by default it LAUNCHES its own managed headless browser and
+ * talks raw CDP to it, so an MCP client can start it with no browser running.
  *
  * Env:
- *   UIR_CHROME_HOST  (default "localhost")
- *   UIR_CHROME_PORT  (default 9222)
+ *   UIR_CHROME_PORT    attach to an already-running browser on this port instead
+ *                      of launching one (host via UIR_CHROME_HOST, default localhost)
+ *   UIR_CHROME_BINARY  path to a Chrome/Edge/Chromium binary (else auto-detected)
+ *   UIR_HEADLESS       set to "0"/"false" to launch a visible browser
  *
- * Launch a browser first, e.g.:
- *   chrome --remote-debugging-port=9222 --user-data-dir=/tmp/uir-profile
- *
- * Then point an MCP client (Claude Desktop, MCP Inspector) at:
+ * Point an MCP client (Claude Desktop/Code, MCP Inspector) at:
  *   node --experimental-strip-types bin/server.ts
  */
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { connectCDP } from "@ui-reflect/reflect-web/node";
-import { buildServer, ReflectSession } from "../dist/index.js";
+import { buildServer, ReflectSession, launchBrowser } from "../dist/index.js";
 
 async function main(): Promise<void> {
-  const host = process.env.UIR_CHROME_HOST ?? "localhost";
-  const port = Number(process.env.UIR_CHROME_PORT ?? 9222);
+  const explicitPort = process.env.UIR_CHROME_PORT;
 
-  const { transport, close } = await connectCDP({ host, port });
+  let port: number;
+  let host = process.env.UIR_CHROME_HOST ?? "localhost";
+  let closeBrowser: (() => Promise<void>) | undefined;
+
+  if (explicitPort) {
+    port = Number(explicitPort);
+    console.error(`ui-reflect: attaching to existing browser at ${host}:${port}`);
+  } else {
+    const browser = await launchBrowser();
+    port = browser.port;
+    host = "localhost";
+    closeBrowser = browser.close;
+    console.error(`ui-reflect: launched managed browser on port ${port}`);
+  }
+
+  const { transport, close: closeCdp } = await connectCDP({ host, port });
   const session = new ReflectSession(transport);
   const server = buildServer(session);
 
   const shutdown = async () => {
     try {
-      await close();
+      // Ask a managed browser to close itself (clean, cross-platform), then drop
+      // the CDP client. Don't do this when attached to a user's own browser.
+      if (closeBrowser) {
+        try {
+          await transport.send("Browser.close");
+        } catch {
+          /* fall back to killing the process */
+        }
+      }
+      await closeCdp();
+      if (closeBrowser) await closeBrowser();
     } finally {
       process.exit(0);
     }
@@ -39,11 +62,11 @@ async function main(): Promise<void> {
 
   await server.connect(new StdioServerTransport());
   // stderr is safe for logs; stdout is the MCP transport.
-  console.error(`ui-reflect MCP server ready (CDP ${host}:${port})`);
+  console.error("ui-reflect MCP server ready");
 }
 
 main().catch((err) => {
   console.error("ui-reflect MCP server failed to start:", err?.message ?? err);
-  console.error("Is Chrome running with --remote-debugging-port? See bin/server.ts header.");
+  console.error("Set UIR_CHROME_BINARY to a Chrome/Edge path, or UIR_CHROME_PORT to attach to a running browser.");
   process.exit(1);
 });
