@@ -23,6 +23,9 @@ interface BaselineEntry {
   nodes: number;
   cl100k: number;
   o200k: number;
+  /** TEXT (serializeText) tokens — the actual product wire format. */
+  textCl100k: number;
+  textO200k: number;
 }
 type Baseline = Record<string, BaselineEntry>;
 
@@ -39,10 +42,13 @@ describe("token budget", () => {
 
   for (const { name, tree } of fixtures) {
     const s = serialize(tree);
+    const t = serializeText(tree);
     current[name] = {
       nodes: tree.nodes.length,
       cl100k: measureTokens(s, "cl100k_base"),
       o200k: measureTokens(s, "o200k_base"),
+      textCl100k: measureTokens(t, "cl100k_base"),
+      textO200k: measureTokens(t, "o200k_base"),
     };
   }
 
@@ -76,12 +82,26 @@ describe("token budget", () => {
       }
       expect(
         cur.o200k,
-        `${name} o200k grew: ${base.o200k} → ${cur.o200k}`,
+        `${name} JSON o200k grew: ${base.o200k} → ${cur.o200k}`,
       ).toBeLessThanOrEqual(Math.ceil(base.o200k * GROWTH_LIMIT));
       expect(
         cur.cl100k,
-        `${name} cl100k grew: ${base.cl100k} → ${cur.cl100k}`,
+        `${name} JSON cl100k grew: ${base.cl100k} → ${cur.cl100k}`,
       ).toBeLessThanOrEqual(Math.ceil(base.cl100k * GROWTH_LIMIT));
+      // The TEXT format is the actual product wire format — gate it too. Older
+      // baselines without TEXT columns are treated as needing a refresh.
+      if (base.textO200k === undefined) {
+        bootstrapped = true;
+      } else {
+        expect(
+          cur.textO200k,
+          `${name} TEXT o200k grew: ${base.textO200k} → ${cur.textO200k}`,
+        ).toBeLessThanOrEqual(Math.ceil(base.textO200k * GROWTH_LIMIT));
+        expect(
+          cur.textCl100k,
+          `${name} TEXT cl100k grew: ${base.textCl100k} → ${cur.textCl100k}`,
+        ).toBeLessThanOrEqual(Math.ceil(base.textCl100k * GROWTH_LIMIT));
+      }
     }
 
     // Establish/refresh the baseline for any fixture missing from it.

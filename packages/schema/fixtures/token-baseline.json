@@ -2,26 +2,36 @@
   "dashboard": {
     "nodes": 27,
     "cl100k": 536,
-    "o200k": 537
+    "o200k": 537,
+    "textCl100k": 172,
+    "textO200k": 172
   },
   "ecommerce": {
     "nodes": 38,
     "cl100k": 846,
-    "o200k": 842
+    "o200k": 842,
+    "textCl100k": 258,
+    "textO200k": 252
   },
   "form": {
     "nodes": 15,
     "cl100k": 355,
-    "o200k": 360
+    "o200k": 360,
+    "textCl100k": 115,
+    "textO200k": 115
   },
   "news": {
     "nodes": 24,
     "cl100k": 541,
-    "o200k": 539
+    "o200k": 539,
+    "textCl100k": 209,
+    "textO200k": 207
   },
   "spa": {
     "nodes": 17,
     "cl100k": 430,
-    "o200k": 430
+    "o200k": 430,
+    "textCl100k": 170,
+    "textO200k": 167
   }
 }

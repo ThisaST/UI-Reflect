@@ -12,10 +12,41 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
+
+/** Prefix for the throwaway browser profile dirs we create. */
+const PROFILE_PREFIX = "uir-profile-";
+
+/**
+ * Best-effort removal of stale managed-browser profile dirs left behind by prior
+ * server processes that didn't shut down cleanly (on Windows, MCP clients often
+ * kill the stub without our SIGTERM handler running). Only touches dirs older
+ * than `maxAgeMs` so a concurrently-starting server's active profile is spared;
+ * dirs still locked by a running browser simply fail to delete and are skipped.
+ */
+export function sweepStaleProfiles(maxAgeMs = 10 * 60 * 1000): void {
+  const root = tmpdir();
+  let entries: string[];
+  try {
+    entries = readdirSync(root);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  for (const name of entries) {
+    if (!name.startsWith(PROFILE_PREFIX)) continue;
+    const dir = join(root, name);
+    try {
+      if (now - statSync(dir).mtimeMs < maxAgeMs) continue;
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // locked (browser alive) or already gone — leave it
+    }
+  }
+}
 
 /** Common Chromium/Chrome/Edge locations, checked in order. */
 const CANDIDATES: string[] = [
@@ -99,7 +130,7 @@ async function waitForDevTools(port: number, timeoutMs = 20000): Promise<void> {
  */
 export async function launchBrowser(): Promise<LaunchedBrowser> {
   const bin = resolveBinary();
-  const userDataDir = mkdtempSync(join(tmpdir(), "uir-profile-"));
+  const userDataDir = mkdtempSync(join(tmpdir(), PROFILE_PREFIX));
   const port = await freePort();
 
   const args = [
@@ -112,18 +143,25 @@ export async function launchBrowser(): Promise<LaunchedBrowser> {
     "about:blank",
   ].filter(Boolean);
 
-  const child: ChildProcess = spawn(bin, args, {
-    stdio: "ignore",
-    // Detached so it survives the stub and we control it via CDP Browser.close.
-    detached: false,
-  });
+  // On Windows the launched process is a stub that exits while the real browser
+  // keeps running, so `child.kill()` is unreliable — the PRIMARY shutdown path
+  // is CDP `Browser.close` (see bin/server.ts). `child.kill()` here is only a
+  // best-effort backstop for the non-CDP error paths.
+  const child: ChildProcess = spawn(bin, args, { stdio: "ignore" });
   child.unref?.();
 
   const close = async (): Promise<void> => {
     try {
       if (child.pid && !child.killed) child.kill();
     } catch {
-      // best effort — the primary shutdown path is CDP Browser.close
+      // best effort — CDP Browser.close is the primary path
+    }
+    // Always remove the throwaway profile dir so it can't accumulate in tmp.
+    try {
+      rmSync(userDataDir, { recursive: true, force: true });
+    } catch {
+      // the browser may still hold a lock momentarily; a leftover temp dir is
+      // harmless and the OS reclaims tmp — don't fail shutdown over it.
     }
   };
 
