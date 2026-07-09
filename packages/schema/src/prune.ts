@@ -231,6 +231,46 @@ function dropInvisible(tree: UITree): UITree {
   return { ...tree, nodes: pruneUnreachable({ ...tree, nodes }, new Set()) };
 }
 
+/**
+ * Rule 7 — drop label-echo text. A `txt` leaf whose name exactly matches a
+ * sibling actionable control's name is that control's visible label rendered as
+ * separate static text (e.g. `<label>Email <input></label>` yields both a
+ * StaticText "Email" and a textbox named "Email"). The control already carries
+ * the name, so the standalone text is redundant — ARIA snapshots do the same,
+ * folding the label into the control's accessible name rather than emitting it
+ * twice. Runs before wrapper collapse so the now-only-child label wrapper can
+ * itself collapse away.
+ */
+function dropLabelEchoes(tree: UITree): UITree {
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  const drop = new Set<string>();
+
+  for (const parent of tree.nodes) {
+    const ch = parent.ch;
+    if (!ch || ch.length < 2) continue;
+
+    const controlNames = new Set<string>();
+    for (const cid of ch) {
+      const c = byId.get(cid);
+      if (c && isActionable(c) && c.name) controlNames.add(c.name);
+    }
+    if (controlNames.size === 0) continue;
+
+    for (const cid of ch) {
+      const c = byId.get(cid);
+      if (!c) continue;
+      const isLeafTxt = c.role === "txt" && (c.ch?.length ?? 0) === 0 && !hasState(c);
+      if (isLeafTxt && c.name && controlNames.has(c.name)) drop.add(c.id);
+    }
+  }
+  if (drop.size === 0) return tree;
+
+  const nodes = tree.nodes
+    .filter((n) => !drop.has(n.id))
+    .map((n) => (n.ch ? { ...n, ch: n.ch.filter((x) => !drop.has(x)) } : n));
+  return { ...tree, nodes: pruneUnreachable({ ...tree, nodes }, new Set()) };
+}
+
 /** Rule 5 — clamp name/val lengths (defensive; serialize also clamps). */
 function clampText(tree: UITree): UITree {
   const nodes = tree.nodes.map((n) => {
@@ -250,11 +290,13 @@ function clampText(tree: UITree): UITree {
 export const AFF_ORDER: Aff[] = ["c", "t", "s", "f", "h"];
 
 /**
- * Apply the full structural pruning pipeline. Order matters: collapse wrappers
- * first (exposes real siblings), then dedup, drop invisible, clamp text.
+ * Apply the full structural pruning pipeline. Order matters: drop label echoes
+ * first (so an emptied label wrapper can then collapse), collapse wrappers,
+ * drop invisible, dedup, clamp text.
  */
 export function prune(tree: UITree): UITree {
-  let t = collapseWrappers(tree);
+  let t = dropLabelEchoes(tree);
+  t = collapseWrappers(t);
   t = dropInvisible(t);
   t = dedupSiblings(t);
   t = clampText(t);

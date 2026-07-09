@@ -174,6 +174,33 @@ describe("serializeText — affordances (implied vs surfaced)", () => {
   });
 });
 
+describe("serializeText — refs mode (#id handles)", () => {
+  it("emits #id on actionable nodes only, never on the root", () => {
+    const t = tree([
+      { id: "root", role: "doc", name: "App", aff: ["f"], ch: ["a", "b"] },
+      { id: "a", role: "btn", name: "Go", aff: ["c"] },
+      { id: "b", role: "txt", name: "just text" },
+    ]);
+    const out = serializeText(t, { refs: true });
+    const lines = out.split("\n");
+    // root keeps its surfaced [f] affordance but gets NO #handle (never a target)
+    expect(lines[0]).toBe('doc "App" [f]');
+    expect(lines[0]).not.toContain("#");
+    // actionable button gets a handle
+    expect(lines[1]).toBe('  btn "Go" #a');
+    // non-actionable text gets none
+    expect(lines[2]).toBe('  txt "just text"');
+  });
+
+  it("omits all handles when refs is off (default)", () => {
+    const t = tree([
+      { id: "root", role: "doc", ch: ["a"] },
+      { id: "a", role: "btn", name: "Go", aff: ["c"] },
+    ]);
+    expect(serializeText(t)).not.toContain("#");
+  });
+});
+
 describe("textLineIds — line-index -> node id bridge", () => {
   it("maps every line index to the node id in DFS order", () => {
     const t = tree([

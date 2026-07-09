@@ -116,6 +116,45 @@ describe("prune — sibling dedup (rule 4)", () => {
   });
 });
 
+describe("prune — label-echo drop (rule 7)", () => {
+  it("drops a txt leaf that echoes a sibling control's name, then collapses the label wrapper", () => {
+    // <label>Email <input></label> → LabelText(txt) > [ txt "Email", inp "Email" ]
+    const t = tree([
+      { id: "root", role: "frm", ch: ["label"] },
+      { id: "label", role: "txt", ch: ["lt", "inp"] }, // nameless label wrapper
+      { id: "lt", role: "txt", name: "Email" },
+      { id: "inp", role: "inp", name: "Email", aff: ["t", "c"] },
+    ]);
+    const out = prune(t);
+    // the echoing static text is gone
+    expect(out.nodes.find((n) => n.id === "lt")).toBeUndefined();
+    // the now-only-child label wrapper collapsed too; the input reparents to root
+    expect(out.nodes.find((n) => n.id === "label")).toBeUndefined();
+    expect(out.nodes.find((n) => n.id === "root")!.ch).toEqual(["inp"]);
+    expect(out.nodes.find((n) => n.id === "inp")!.name).toBe("Email");
+  });
+
+  it("keeps standalone text that does not match any sibling control", () => {
+    const t = tree([
+      { id: "root", role: "frm", ch: ["hint", "inp"] },
+      { id: "hint", role: "txt", name: "We never share your email" },
+      { id: "inp", role: "inp", name: "Email", aff: ["t", "c"] },
+    ]);
+    const out = prune(t);
+    expect(out.nodes.find((n) => n.id === "hint")).toBeDefined();
+  });
+
+  it("does not drop a matching text when the sibling is not actionable", () => {
+    const t = tree([
+      { id: "root", role: "grp", ch: ["a", "b"] },
+      { id: "a", role: "txt", name: "Total" },
+      { id: "b", role: "txt", name: "Total" }, // both plain text — no control
+    ]);
+    const out = prune(t);
+    expect(out.nodes.filter((n) => n.name === "Total").length).toBe(2);
+  });
+});
+
 describe("prune — text clamp (rule 5)", () => {
   it("truncates overlong names", () => {
     const t = tree([

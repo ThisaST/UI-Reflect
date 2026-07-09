@@ -73,6 +73,14 @@ Only emit `aff` when the node is actionable — pure text/images omit it.
    ARIA-snapshot-aligned (Playwright's snapshot also omits `InlineTextBox`).
    Added after Phase 2 live-page testing showed ~50%+ of nodes on real pages
    were such redundant text layers.
+7. **Label-echo drop (schema pruner).** Drop a `txt` leaf whose name exactly
+   equals a sibling actionable control's name — it's the control's visible label
+   rendered as standalone static text (`<label>Email <input></label>` yields both
+   a StaticText "Email" and a textbox named "Email"). The control already carries
+   the name; ARIA snapshots fold the label into the control's accessible name
+   rather than emitting it twice. Runs before wrapper collapse so the emptied
+   label wrapper collapses away too. (The reflector also maps the `LabelText`
+   AX role to `txt`.)
 
 ## Serialization
 

@@ -119,10 +119,10 @@ function renderLine(n: UINode, depth: number, refs: boolean): string {
 
   if (n.off === 1) line += " [off]";
 
-  // Addressing handle: only on actionable nodes, so text/structure stay clean.
-  // The agent passes this id to `act` / `describe_element` (it is the node id
-  // the reflector's resolver already knows — no line-number counting).
-  if (refs && isActionable(n)) line += ` #${n.id}`;
+  // Addressing handle: only on actionable, non-root nodes, so text/structure
+  // stay clean. The agent passes this id to `act` / `describe_element` (it is
+  // the node id the reflector's resolver already knows — no line counting).
+  if (refs && depth > 0 && isActionable(n)) line += ` #${n.id}`;
 
   return line;
 }

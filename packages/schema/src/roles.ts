@@ -28,6 +28,7 @@ export const ROLE_TO_CODE: Readonly<Record<string, RoleCode>> = {
   StaticText: "txt",
   text: "txt",
   paragraph: "txt",
+  LabelText: "txt",
   heading: "hdg",
   list: "lst",
   listitem: "itm",

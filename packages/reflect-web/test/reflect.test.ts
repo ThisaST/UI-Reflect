@@ -226,6 +226,26 @@ describe("reflectAXTree — edge cases", () => {
     expect(t.nodes.find((n) => n.role === "btn")!.name).toBe("Close");
   });
 
+  it("collapses a <label> that echoes its input's name (LabelText → txt → gone)", () => {
+    nid = 0;
+    // <label>Email <input></label> AX shape: LabelText > [StaticText "Email", textbox "Email"]
+    const labelText = ax("StaticText", { name: "Email", backendId: 4 });
+    const input = ax("textbox", { name: "Email", backendId: 5, props: [["focusable", true]] });
+    const label = ax("LabelText", { backendId: 3, children: [labelText, input] });
+    const form = ax("form", { backendId: 2, children: [label] });
+    const root = ax("RootWebArea", { name: "Signup", backendId: 1, children: [form] });
+
+    const { tree: t } = reflectAXTree(flatten(root, form, label, labelText, input));
+    // the redundant "Email" static text and the LabelText wrapper are gone
+    expect(t.nodes.filter((n) => n.role === "txt").length).toBe(0);
+    expect(t.nodes.some((n) => n.role === "LabelText")).toBe(false);
+    // the input survives with its name, reparented under the form
+    const inp = t.nodes.find((n) => n.role === "inp")!;
+    expect(inp.name).toBe("Email");
+    const frm = t.nodes.find((n) => n.role === "frm")!;
+    expect(frm.ch).toContain(inp.id);
+  });
+
   it("default mode omits bbox entirely (lighter than ARIA)", () => {
     nid = 0;
     const btn = ax("button", { name: "X", backendId: 2 });
