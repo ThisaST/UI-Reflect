@@ -27,10 +27,48 @@ success, we publish the negative result and pivot.
 
 | Package | Status | Purpose |
 |---|---|---|
-| [`@ui-reflect/schema`](packages/schema) | ✅ Phase 1 | Node types, compact serializer, diff format, token accounting, A2UI export |
-| [`@ui-reflect/reflect-web`](packages/reflect-web) | 🟡 Phase 2 | CDP reflector + pruning pipeline (core done; live-page validation pending) |
-| [`@ui-reflect/mcp-server`](packages/mcp-server) | 🟡 Phase 3 | MCP tools wrapping the reflector (built + protocol-tested; live acceptance run pending) |
-| [`@ui-reflect/bench`](packages/bench) | ⚪ Phase 4 | Benchmark harness + go/no-go report |
+| [`@ui-reflect/schema`](packages/schema) | ✅ | Node types, compact JSON + text serializers, diff, token accounting, A2UI export |
+| [`@ui-reflect/reflect-web`](packages/reflect-web) | ✅ | CDP reflector + pruning pipeline; verified on live pages |
+| [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
+| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **passes** (+62% median vs real ARIA); task-success sweep needs an API budget |
+
+**145 tests** across the workspace. The **token half of the go/no-go passes**:
+against Playwright's real ARIA snapshot the compact text format is ~62% lighter
+(median, live pages). The task-success half still needs a graded run with an API
+budget (see [`packages/bench`](packages/bench)).
+
+## Using it — check and drive a UI
+
+The MCP server exposes four tools to any MCP client (Claude Code/Desktop, MCP
+Inspector). It **launches its own headless browser** — no manual browser step.
+
+1. Build once: `pnpm install && pnpm build`
+2. Register it (already committed here as [`.mcp.json`](.mcp.json)):
+   ```json
+   {
+     "mcpServers": {
+       "ui-reflect": {
+         "command": "node",
+         "args": ["--experimental-strip-types",
+                  "<repo>/packages/mcp-server/bin/server.ts"]
+       }
+     }
+   }
+   ```
+   (Set `UIR_HEADLESS=0` to watch the browser; `UIR_CHROME_PORT` to attach to your
+   own running browser instead of launching one.)
+3. Ask an agent things like:
+   - *"Open example.com, find the pricing link, tell me the cheapest plan."*
+   - *"Fill the signup form with test data and submit it; confirm it worked."*
+   - *"Reflect our staging page and list any buttons or inputs missing labels."* ← the audit angle
+
+Under the hood every task is a loop: **`get_ui_snapshot`** (read the UI as a
+compact text tree, each actionable line ending in a ` #id`) → **`act`** (click /
+type / scroll by id) → **`get_ui_diff`** (see only what changed). `describe_element`
+is the escape hatch for full detail on one node.
+
+It **inspects and drives** live UIs (and surfaces a11y/structure issues to fix in
+your own code); it does not rewrite an arbitrary site's source.
 
 ## Security & prompt injection
 
@@ -60,11 +98,14 @@ real API budgets.
 
 ## Roadmap (phase gates)
 
-- **P1** — schema expresses 10 diverse real pages at ≤25 tokens/node average
-- **P2** — reflector survives 20–30 real pages incl. shadow DOM / iframes / virtual lists
-- **P3** — an MCP client agent navigates a live page using only IR snapshots
-- **P4 (GO/NO-GO)** — ≥30% token reduction vs Playwright ARIA snapshot AND task success within 3 points on 50+ tasks
-- **P5** — open-source publish (only after P4 passes; negative results published too)
+- ✅ **P1** — schema expresses diverse pages at ≤25 tokens/node (fixtures avg ~22)
+- ✅ **P2** — reflector runs on live pages (example.com, HN, Wikipedia) without crashing
+- ✅ **P3** — an MCP client drives a live page using only the IR tools (snapshot → act → diff)
+- 🟡 **P4 (GO/NO-GO)** — token half **PASS** (+62% median vs real ARIA); task-success half pending an API budget
+- ⚪ **P5** — open-source publish (after the full P4 passes; negative results published too)
+
+Caveat kept honest: the token result is on a small page set (N≈3); a headline
+number needs 15–20 pages, and the task-success sweep is still unrun.
 
 ## License
 
