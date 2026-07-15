@@ -119,6 +119,16 @@ describe("act (security: id-gated, no blind clicks)", () => {
     const insert = t.sent.find((s) => s.method === "Input.insertText");
     expect(insert?.params?.text).toBe("hello");
   });
+
+  it("submit presses Enter (keyDown+keyUp) on the focused node — no click", async () => {
+    const { session, t } = newSession();
+    const snap = await session.snapshot();
+    const btnId = refFor(snap.ir, 'btn "Buy"');
+    await session.act(btnId, "submit");
+    const keyEvents = t.sent.filter((s) => s.method === "Input.dispatchKeyEvent");
+    expect(keyEvents.map((e) => e.params?.type)).toEqual(["keyDown", "keyUp"]);
+    expect(keyEvents.every((e) => e.params?.key === "Enter")).toBe(true);
+  });
 });
 
 describe("buildServer", () => {

@@ -131,7 +131,18 @@ interface UIDiff {
 }
 ```
 
-Diffing rule: match nodes by (role, name, structural path) heuristic across snapshots; when ambiguous, prefer emitting rm+add over a wrong match. IDs are NOT guaranteed stable across snapshots — document this loudly.
+Diffing rule: a **two-pass matcher** across snapshots.
+1. **Structural** — `role + path`: catches in-place field changes (a label flips,
+   a value fills, a button disables).
+2. **Content** — `role + name` among nodes still unmatched, only when the pair is
+   unique on both sides: recovers nodes that merely SHIFTED position. This matters
+   because a `generic` wrapper injected near the root (cookie banner, modal host)
+   pushes every descendant's path down a level; without the content pass the whole
+   tree churns as rm+add. (Observed live on a real storefront.)
+
+When neither pass yields a unique match, prefer rm+add over a wrong match — a wrong
+match silently misleads the agent. IDs are NOT guaranteed stable across snapshots
+— `ch` entries reference the id the client already holds; `add` nodes carry new ids.
 
 ## A2UI compatibility (authored subset)
 

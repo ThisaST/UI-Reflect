@@ -18,10 +18,15 @@ Use `@modelcontextprotocol/sdk` (TypeScript). Three tools, stdio transport for M
 - Input: `{ id: string }`
 - Output: full untruncated node — complete name/value text, all states, raw ARIA role, outerHTML excerpt (max 500 chars), and children expanded one level. Escape hatch for the compression's lossiness.
 
-### act (optional in MVP, include if time allows)
-- Input: `{ id: string, action: "click" | "type" | "scroll", text?: string }`
-- Uses the reflector's `resolve(id)`; falls back to `Input.dispatchMouseEvent` at bbox center.
-- If omitted, document how to pair the server with Playwright MCP for actions.
+### act
+- Input: `{ id: string, action: "click" | "type" | "scroll" | "submit", text?: string }`
+- Resolves the id to a live DOM node (`DOM.resolveNode`) and drives it:
+  click/scroll via `Runtime.callFunctionOn`, type via `Input.insertText`, and
+  **submit** by focusing the node and dispatching a real Enter key
+  (`Input.dispatchKeyEvent` keyDown+keyUp) — needed for search boxes / forms that
+  submit on Enter, which a click can't trigger. Added after driving a live site
+  exposed the gap.
+- Refuses ids absent from the current snapshot (no blind coordinate clicking).
 
 ## Server lifecycle
 

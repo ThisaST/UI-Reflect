@@ -67,6 +67,46 @@ describe("computeDiff / applyDiff", () => {
     expect((diff.rm ?? []).length + (diff.add ?? []).length).toBeGreaterThan(0);
   });
 
+  it("does NOT churn when a wrapper is injected near the root (content pass)", () => {
+    // Real-world case from driving a live site: a `generic` wrapper appears
+    // between root and everything, pushing every descendant's path down a level.
+    const kids: UITree["nodes"] = [
+      { id: "root", role: "doc", ch: ["nav", "main", "foot"] },
+      { id: "nav", role: "nav", name: "Primary", ch: ["home", "shop"] },
+      { id: "home", role: "lnk", name: "Home", aff: ["c"] },
+      { id: "shop", role: "lnk", name: "Shop", aff: ["c"] },
+      { id: "main", role: "main", ch: ["hd"] },
+      { id: "hd", role: "hdg", name: "Welcome" },
+      { id: "foot", role: "grp", name: "Footer", ch: ["priv"] },
+      { id: "priv", role: "lnk", name: "Privacy", aff: ["c"] },
+    ];
+    const prev = t(1, kids);
+    // next: identical content, but wrapped in a new generic + a new cookie note.
+    const next = t(2, [
+      { id: "root", role: "doc", ch: ["wrap"] },
+      { id: "wrap", role: "generic", ch: ["nav", "main", "foot", "cookie"] },
+      { id: "nav", role: "nav", name: "Primary", ch: ["home", "shop"] },
+      { id: "home", role: "lnk", name: "Home", aff: ["c"] },
+      { id: "shop", role: "lnk", name: "Shop", aff: ["c"] },
+      { id: "main", role: "main", ch: ["hd"] },
+      { id: "hd", role: "hdg", name: "Welcome" },
+      { id: "foot", role: "grp", name: "Footer", ch: ["priv"] },
+      { id: "priv", role: "lnk", name: "Privacy", aff: ["c"] },
+      { id: "cookie", role: "btn", name: "Accept All", aff: ["c"] },
+    ]);
+
+    const diff = computeDiff(prev, next);
+    // Only the genuinely-new nodes are added: the wrapper + the cookie button.
+    const addNames = (diff.add ?? []).map((n) => n.name ?? n.role).sort();
+    expect(addNames).toEqual(["Accept All", "generic"]);
+    // Nothing is removed — every content node was recovered by the content pass.
+    expect(diff.rm ?? []).toEqual([]);
+    // The named content nodes are neither added nor removed (no churn).
+    for (const name of ["Home", "Shop", "Welcome", "Privacy", "Primary", "Footer"]) {
+      expect((diff.add ?? []).some((n) => n.name === name)).toBe(false);
+    }
+  });
+
   it("applyDiff on a reset returns the full snapshot payload", () => {
     const prev = t(1, [{ id: "root", role: "doc" }]);
     const applied = applyDiff(prev, {

@@ -49,7 +49,7 @@ export interface DescribeEnvelope {
   outerHTML?: string;
 }
 
-export type Action = "click" | "type" | "scroll";
+export type Action = "click" | "type" | "scroll" | "submit";
 
 export class UnknownElementError extends Error {
   constructor(public readonly id: string) {
@@ -157,6 +157,11 @@ export class ReflectSession {
       await this.callOn(objectId, "function(){this.scrollIntoView({block:'center'});}");
     } else if (action === "click") {
       await this.callOn(objectId, "function(){this.scrollIntoView({block:'center'});this.click();}");
+    } else if (action === "submit") {
+      // Focus the element, then press Enter — submits a search box / form the way
+      // a keyboard user would (implicit form submission), which a click can't do.
+      await this.callOn(objectId, "function(){this.focus&&this.focus();}");
+      await this.pressEnter();
     } else {
       // type: focus + select existing, then insert text via the input pipeline.
       await this.callOn(objectId, "function(){this.focus&&this.focus();this.select&&this.select();}");
@@ -167,5 +172,17 @@ export class ReflectSession {
 
   private async callOn(objectId: string, functionDeclaration: string): Promise<void> {
     await this.transport.send("Runtime.callFunctionOn", { objectId, functionDeclaration });
+  }
+
+  /** Dispatch a real Enter keydown+keyup to the focused element. */
+  private async pressEnter(): Promise<void> {
+    const key = {
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    };
+    await this.transport.send("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", ...key });
+    await this.transport.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
   }
 }

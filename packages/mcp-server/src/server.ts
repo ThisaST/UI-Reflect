@@ -61,12 +61,13 @@ export function buildServer(session: ReflectSession): McpServer {
 
   server.tool(
     "act",
-    "Perform an action on a node addressed by its snapshot id: click, type (with `text`), or scroll. " +
-      "Refuses ids not present in the current snapshot version — no blind coordinate clicking. Call " +
-      "get_ui_diff afterward to see the effect.",
+    "Perform an action on a node addressed by its snapshot id: click, type (with `text`), scroll, or " +
+      "submit (focus the node and press Enter — use this to run a search box or submit a form that " +
+      "reacts to Enter, which a click cannot do). Refuses ids not present in the current snapshot " +
+      "version — no blind coordinate clicking. Call get_ui_diff afterward to see the effect.",
     {
       id: z.string(),
-      action: z.enum(["click", "type", "scroll"]),
+      action: z.enum(["click", "type", "scroll", "submit"]),
       text: z.string().optional(),
     },
     async (args) => {
