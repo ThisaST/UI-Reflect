@@ -3,13 +3,18 @@
 **A token-optimized UI reflection layer for AI agents.**
 
 UI-Reflect maps live web UIs into a compact intermediate representation (IR) so
-that AI agents perceive screens in **~30–40% fewer tokens than Playwright ARIA
-snapshots**, at equal or better task success.
+that AI agents perceive screens in far fewer tokens — **~62% fewer than
+Playwright's real ARIA snapshot** on live pages (measured) — while still being
+able to click, type, and submit.
 
 > This is a **perception / reflection layer**, not an authoring format. A2UI,
 > AG-UI, and MCP Apps own authoring. The authored subset of our schema stays
 > serializable to A2UI — publicly we are a *reflection profile*, complementary,
 > never a competitor.
+
+📖 **[Read the complete guide →](docs/GUIDE.md)** — build, how it works, and how to
+use it (MCP config, the four tools, the perceive→act→verify loop, the library API,
+and the audit workflow).
 
 ## Why
 
