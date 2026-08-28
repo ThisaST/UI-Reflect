@@ -13,18 +13,27 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "token-table": "pnpm build && node --experimental-strip-types bin/token-table.ts",
-    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+    "task-bench": "pnpm build && node --experimental-strip-types bin/task-bench.ts",
+    "task-report": "pnpm build && node --experimental-strip-types bin/task-report.ts",
+    "openai-preflight": "pnpm build && node --experimental-strip-types bin/openai-preflight.ts",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "perception-modes": "pnpm build && node --experimental-strip-types bin/perception-modes.ts",
+    "worked-example": "pnpm build && node --experimental-strip-types bin/worked-example.ts",
+    "session-bench": "pnpm build && node --experimental-strip-types bin/session-bench.ts"
   },
   "dependencies": {
     "@ui-reflect/schema": "workspace:*",
     "@ui-reflect/reflect-web": "workspace:*",
+    "@ui-reflect/mcp-server": "workspace:*",
     "playwright-core": "^1.49.0"
   },
   "devDependencies": {

@@ -18,7 +18,7 @@
  * a failed row stays in the report — no silent cherry-picking).
  */
 
-import { serialize, serializeText, measureBoth } from "@ui-reflect/schema";
+import { serialize, serializeText, measureBoth, type TextMode } from "@ui-reflect/schema";
 import type { CDPTransport, AXTreeResult } from "@ui-reflect/reflect-web";
 import { reflectPage } from "@ui-reflect/reflect-web/node";
 
@@ -77,6 +77,20 @@ export interface ReflectArmOptions {
    * JSON. Default "text".
    */
   format?: "text" | "json";
+  /**
+   * Prose rendering for the text format: "full" (legacy wrapper), "bare"
+   * (lossless, cheaper) or "outline" (prose withheld behind ` +<n>c #id`
+   * markers, retrieved via describe_element). Default "full" so the historical
+   * A-vs-B gate numbers stay comparable; the mode sweep varies it explicitly.
+   */
+  text?: TextMode;
+  /**
+   * Emit ` #id` addressing handles. Off by default so the historical A-vs-B
+   * token comparison stays like-for-like against plain ARIA YAML (which carries
+   * no refs). `"outline"` mode REQUIRES refs — deferred prose is only reachable
+   * through a handle — so measuring outline honestly means measuring it on.
+   */
+  refs?: boolean;
 }
 
 /**
@@ -94,7 +108,10 @@ export async function reflectArm(
       spatial: opts.spatial ?? false,
       settleMs: opts.settleMs ?? 800,
     });
-    const payload = (opts.format ?? "text") === "text" ? serializeText(tree) : serialize(tree);
+    const payload =
+      (opts.format ?? "text") === "text"
+        ? serializeText(tree, { text: opts.text ?? "full", refs: opts.refs ?? false })
+        : serialize(tree);
     return { arm: "A", payload, tokens: measureBoth(payload), nodes: tree.nodes.length };
   } catch (err) {
     return { arm: "A", payload: "", tokens: { ...ZERO }, error: errMessage(err) };

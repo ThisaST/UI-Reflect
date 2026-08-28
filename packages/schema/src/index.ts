@@ -52,9 +52,11 @@ export {
   textLineIds,
   impliedAff,
   isActionable,
+  isTextNode,
+  DEFAULT_TEXT_BUDGET,
   measureTextTokens,
 } from "./serialize-text.js";
-export type { SerializeTextOptions } from "./serialize-text.js";
+export type { SerializeTextOptions, TextMode } from "./serialize-text.js";
 
 export { computeDiff, applyDiff } from "./diff.js";
 

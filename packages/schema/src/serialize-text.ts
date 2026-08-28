@@ -94,8 +94,22 @@ export function isActionable(n: UINode): boolean {
 }
 
 /** Render one node to its single output line at the given tree depth. */
-function renderLine(n: UINode, depth: number, refs: boolean): string {
-  let line = "  ".repeat(depth) + n.role;
+function renderLine(n: UINode, depth: number, refs: boolean, mode: TextMode = "full"): string {
+  const indent = "  ".repeat(depth);
+
+  /*
+   * Bare prose: a text node carries no state, affordance, or ref — its whole
+   * payload is the content — so the `txt` tag and the surrounding quotes are
+   * pure overhead. Dropping them is lossless and measured ~5pp cheaper across
+   * 12 live pages, because text is the majority of a typical snapshot. The
+   * root is never bared: it anchors the tree.
+   */
+  if (mode !== "full" && depth > 0 && isTextNode(n)) {
+    const prose = n.name ? truncate(oneLine(n.name), NAME_MAX) : "";
+    if (prose.length > 0) return indent + prose;
+  }
+
+  let line = indent + n.role;
 
   const name = n.name ? truncate(oneLine(n.name), NAME_MAX) : "";
   if (name.length > 0) line += ` "${escapeName(name)}"`;
@@ -151,6 +165,51 @@ export interface SerializeTextOptions {
    * token-comparison (vs plain ARIA snapshot, which has no refs) leaves it off.
    */
   refs?: boolean;
+  /**
+   * How page text is rendered. Measured on 12 live pages (see
+   * packages/bench/report/token-comparison.md):
+   *
+   *   - `"full"`   — every text node on its own `txt "…"` line. Complete, and
+   *                  the most expensive: text is 55% of a typical payload.
+   *   - `"bare"`   — same information, but a text node renders as its content
+   *                  alone (no `txt` tag, no quotes). Lossless, ~5pp cheaper.
+   *   - `"outline"`— text nodes are omitted; each container that had text
+   *                  gains a ` +<n>c #id` marker saying how many characters are
+   *                  available and which id expands them. ~24pp cheaper again,
+   *                  and the reason the agent still knows the text is there.
+   *
+   * `"outline"` is only sound when the client can fetch the text back
+   * (`describe_element`), so it defaults to `"full"`.
+   */
+  text?: TextMode;
+  /**
+   * `"outline"` only: prose at or below this many characters stays inline
+   * instead of being deferred. Defaults to {@link DEFAULT_TEXT_BUDGET}. Set to
+   * 0 to defer every text node (measured to lose short answers — not advised).
+   */
+  textBudget?: number;
+}
+
+/** How page text is rendered — see {@link SerializeTextOptions.text}. */
+export type TextMode = "full" | "bare" | "outline";
+
+/**
+ * Default per-node prose threshold for `"outline"` mode, in characters.
+ *
+ * Chosen from the round-trip experiment in packages/bench: prose at or below
+ * this length is overwhelmingly the short factual strings extraction tasks read
+ * (prices, counts, labels), where inlining costs a few tokens and deferring
+ * risks losing the answer. Above it, prose is article body — the payload
+ * outline mode exists to defer.
+ */
+export const DEFAULT_TEXT_BUDGET = 200;
+
+/** Text-node roles whose content is page prose rather than a control label. */
+const TEXT_ROLES = new Set(["txt"]);
+
+/** True when this node is page prose (subject to the `text` mode). */
+export function isTextNode(n: UINode): boolean {
+  return TEXT_ROLES.has(n.role);
 }
 
 /**
@@ -159,9 +218,70 @@ export interface SerializeTextOptions {
  */
 export function serializeText(tree: UITree, opts: SerializeTextOptions = {}): string {
   const refs = opts.refs ?? false;
-  return walk(tree)
-    .map(({ node, depth }) => renderLine(node, depth, refs))
-    .join("\n");
+  const mode: TextMode = opts.text ?? "full";
+  const walked = walk(tree);
+
+  if (mode !== "outline") {
+    return walked.map(({ node, depth }) => renderLine(node, depth, refs, mode)).join("\n");
+  }
+
+  /*
+   * Outline: defer only prose that is worth deferring.
+   *
+   * Deferring EVERY text node was measured to be actively harmful: short
+   * strings ("11 results", a price, a caption) are most of what extraction
+   * tasks need, cost almost nothing to inline, and become unreachable once
+   * collapsed under a container the agent has to guess at. On text-light pages
+   * the markers even cost more than the prose they replaced.
+   *
+   * So a text node is inlined when it is at or below `textBudget`, and deferred
+   * only when it is genuinely large. Deferred prose is always reachable: a node
+   * is only allowed to defer if it can carry an addressing handle, and prose
+   * that would otherwise strand (notably directly under the un-addressable
+   * root) is inlined regardless of size.
+   */
+  const budget = opts.textBudget ?? DEFAULT_TEXT_BUDGET;
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  const depthOf = new Map(walked.map(({ node, depth }) => [node.id, depth]));
+
+  /** A node can hold deferred prose only if the agent can address it. */
+  const canDefer = (n: UINode): boolean => refs && (depthOf.get(n.id) ?? 0) > 0;
+
+  const deferred = new Set<string>();
+  const collapsedChars = new Map<string, number>();
+  for (const n of tree.nodes) {
+    if (!canDefer(n)) continue;
+    // Budget the container's TOTAL prose, not each node separately: names are
+    // already truncated per node, so the cost of a text-heavy region is driven
+    // by how MANY text nodes it holds, not how long any one of them is. A
+    // container with one short string (a price, a count) stays inline; an
+    // article section holding dozens of runs is what deferral is for.
+    const kids: UINode[] = [];
+    let chars = 0;
+    for (const cid of n.ch ?? []) {
+      const c = byId.get(cid);
+      if (!c || !isTextNode(c)) continue;
+      kids.push(c);
+      chars += (c.name ?? "").trim().length;
+    }
+    if (chars <= budget) continue; // small enough to keep inline and reachable
+    for (const c of kids) deferred.add(c.id);
+    collapsedChars.set(n.id, chars);
+  }
+
+  const out: string[] = [];
+  for (const { node, depth } of walked) {
+    if (deferred.has(node.id)) continue;
+    let line = renderLine(node, depth, refs, "bare");
+    const chars = collapsedChars.get(node.id);
+    if (chars !== undefined) {
+      line += ` +${chars}c`;
+      // Append a handle only when renderLine did not already emit one.
+      if (!isActionable(node)) line += ` #${node.id}`;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
 }
 
 /**

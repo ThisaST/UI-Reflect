@@ -1,0 +1,22 @@
+{
+  "taskId": "httpbin-pizza-form",
+  "arm": "A",
+  "success": false,
+  "judgeRationale": "The agent could not access the form due to a 503 error, and the final page perception shows only the error page without any of the required form values, so the form was not submitted.",
+  "steps": 1,
+  "perceptionInputTokens": 23,
+  "otherInputTokens": 555,
+  "outputTokens": 73,
+  "wallClockMs": 5624,
+  "usd": 0,
+  "finalAnswer": "The target pizza order form page is unavailable — the server returned a 503 Service Temporarily Unavailable response, so the form could not be filled or submitted.",
+  "transcript": [
+    "TASK httpbin-pizza-form | ARM A | model minimax-m3",
+    "GOAL: Fill the pizza order form with customer name 'Ada Lovelace', telephone '555-0100', email 'ada@example.com', choose size Medium, then submit the order.",
+    "START: https://httpbin.org/forms/post",
+    "--- step 1: perception (23 o200k tok) ---",
+    "doc \"503 Service Temporarily Unavailable\" [f]\n  hdg \"503 Service Temporarily Unavailable\"",
+    "model> done :: The target pizza order form page is unavailable — the server returned a 503 Service Temporarily Unavailable response, so the form could not be filled or submitted.",
+    "JUDGE: FAILURE — The agent could not access the form due to a 503 error, and the final page perception shows only the error page without any of the required form values, so the form was not submitted."
+  ]
+}

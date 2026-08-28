@@ -15,5 +15,6 @@ export {
   type DescribeEnvelope,
   type Action,
 } from "./session.js";
-export { SnapshotStore } from "./snapshot-store.js";
+export { SnapshotStore, DEFAULT_KEEP } from "./snapshot-store.js";
+export type { ResetReason } from "./snapshot-store.js";
 export { launchBrowser, sweepStaleProfiles, type LaunchedBrowser } from "./launch-browser.js";

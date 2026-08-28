@@ -215,3 +215,130 @@ describe("textLineIds — line-index -> node id bridge", () => {
     expect(serializeText(t).split("\n").length).toBe(ids.length);
   });
 });
+
+/* ---------------------------------------------------------------------------
+ * Text modes — the layered-perception encoding.
+ *
+ * `full` is the historical format. `bare` is a lossless re-encoding of prose.
+ * `outline` withholds prose but must never make it UNDISCOVERABLE: every
+ * container that lost text has to say how much it lost and how to get it back.
+ * ------------------------------------------------------------------------- */
+
+describe("serializeText — text modes", () => {
+  const page = tree([
+    { id: "root", role: "doc", name: "Home", ch: ["h", "p", "b"] },
+    { id: "h", role: "hdg", name: "Title" },
+    { id: "p", role: "grp", ch: ["t1", "t2"] },
+    { id: "t1", role: "txt", name: "Hello world" },
+    { id: "t2", role: "txt", name: "Second para" },
+    { id: "b", role: "btn", name: "Go", aff: ["c"] },
+  ]);
+
+  it("full mode keeps the txt tag and quotes (unchanged default)", () => {
+    const out = serializeText(page);
+    expect(out).toContain('txt "Hello world"');
+    expect(serializeText(page, { text: "full" })).toBe(out);
+  });
+
+  it("bare mode drops the txt tag and quotes but keeps every character of prose", () => {
+    const out = serializeText(page, { text: "bare" });
+    expect(out).not.toContain("txt ");
+    expect(out).toContain("Hello world");
+    expect(out).toContain("Second para");
+    // Non-prose nodes are untouched — only text rendering changes.
+    expect(out).toContain('hdg "Title"');
+    expect(out).toContain('btn "Go"');
+  });
+
+  it("bare mode is strictly cheaper than full but loses no prose", () => {
+    const full = serializeText(page, { text: "full" });
+    const bare = serializeText(page, { text: "bare" });
+    expect(bare.length).toBeLessThan(full.length);
+    for (const prose of ["Hello world", "Second para"]) {
+      expect(full).toContain(prose);
+      expect(bare).toContain(prose);
+    }
+  });
+
+  it("outline mode keeps SHORT prose inline — short answers must stay reachable", () => {
+    // page's prose totals 22 chars, far under the budget: deferring it would
+    // save almost nothing and risk losing the answer an extraction task needs.
+    const out = serializeText(page, { text: "outline", refs: true });
+    expect(out).toContain("Hello world");
+    expect(out).toContain("Second para");
+    expect(out).not.toContain("+22c");
+  });
+
+  const longPage = tree([
+    { id: "root", role: "doc", name: "Article", ch: ["sec"] },
+    { id: "sec", role: "grp", name: "Body", ch: ["p1", "p2"] },
+    { id: "p1", role: "txt", name: "A".repeat(150) },
+    { id: "p2", role: "txt", name: "B".repeat(150) },
+  ]);
+
+  it("outline mode defers prose once a container exceeds the budget", () => {
+    const out = serializeText(longPage, { text: "outline", refs: true });
+    expect(out).not.toContain("AAAA");
+    expect(out).not.toContain("BBBB");
+    expect(out).toContain("+300c #sec"); // 150 + 150, addressable for expansion
+  });
+
+  it("budgets a container's TOTAL prose, not each node separately", () => {
+    // Neither node alone exceeds 200, but together they do — and it is the
+    // count of text runs, not any single length, that drives the real cost.
+    const perNodeWouldNotDefer = 150;
+    expect(perNodeWouldNotDefer).toBeLessThan(200);
+    expect(serializeText(longPage, { text: "outline", refs: true })).toContain("+300c");
+  });
+
+  it("textBudget is tunable, and 0 defers everything deferrable", () => {
+    const out = serializeText(page, { text: "outline", refs: true, textBudget: 0 });
+    expect(out).not.toContain("Hello world");
+    expect(out).toContain("+22c #p");
+  });
+
+  it("never defers prose it could not hand back: root-level text stays inline", () => {
+    // The root carries no addressing handle, so prose directly under it has no
+    // expansion path — it must never be collapsed.
+    const t = tree([
+      { id: "root", role: "doc", name: "Doc", ch: ["tx"] },
+      { id: "tx", role: "txt", name: "C".repeat(500) },
+    ]);
+    const out = serializeText(t, { text: "outline", refs: true, textBudget: 0 });
+    expect(out).toContain("CCCC");
+    expect(out).not.toContain("#root");
+  });
+
+  it("never defers when refs are off (a marker with no handle is unreachable)", () => {
+    const out = serializeText(longPage, { text: "outline", refs: false, textBudget: 0 });
+    expect(out).toContain("AAAA");
+    expect(out).not.toContain("+300c");
+  });
+
+  it("outline mode never emits a duplicate ref on an actionable container", () => {
+    const t = tree([
+      { id: "root", role: "doc", ch: ["i"] },
+      { id: "i", role: "itm", name: "Row", aff: ["c"], ch: ["tx"] },
+      { id: "tx", role: "txt", name: "detail" },
+    ]);
+    const line = serializeText(t, { text: "outline", refs: true, textBudget: 0 })
+      .split("\n")
+      .find((l) => l.includes("itm"))!;
+    expect(line).toContain("+6c");
+    expect(line.match(/#i\b/g)).toHaveLength(1);
+  });
+
+  it("outline is cheaper than bare, which is cheaper than full, on text-heavy pages", () => {
+    const full = serializeText(longPage, { text: "full", refs: true }).length;
+    const bare = serializeText(longPage, { text: "bare", refs: true }).length;
+    const outline = serializeText(longPage, { text: "outline", refs: true }).length;
+    expect(bare).toBeLessThan(full);
+    expect(outline).toBeLessThan(bare);
+  });
+
+  it("refs still address controls in every mode", () => {
+    for (const text of ["full", "bare", "outline"] as const) {
+      expect(serializeText(page, { text, refs: true })).toContain('btn "Go" #b');
+    }
+  });
+});

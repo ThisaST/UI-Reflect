@@ -9,10 +9,13 @@ This document covers three things: **the build** (how the project is put
 together), **how it works** (the pipeline and the ideas behind it), and **how to
 use it** (as an MCP server or a library).
 
-> **Status:** the token half of the go/no-go **passes** — the compact text format
-> is ~62% lighter than Playwright's real ARIA snapshot on live pages. All four
-> packages are built and tested (147 tests). The task-success benchmark (does an
-> agent succeed *as often* on the compact format?) still needs an API budget.
+> **Status:** the token half of the go/no-go **passes at headline scale** — the
+> compact text format is 35.9% lighter at the median (mean 44.0%) than
+> Playwright's real ARIA snapshot across N=18 live pages. The first
+> live task-success sweep also **passes** (N=10 tasks, `minimax-m3` agent via
+> Ollama cloud: 8/10 vs 8/10 success, −73.2% median perception tokens vs the
+> ARIA-snapshot arm; `packages/bench/report/task-success.md`). All four packages
+> are built and tested (150 tests). Small N — the headline claim needs 50+ tasks.
 
 ---
 
@@ -52,16 +55,18 @@ Every time an AI agent looks at a screen it pays a token tax:
 | Screenshot | thousands of tokens/view | pixel parsing, no element addressing |
 | Raw DOM/HTML | ~4.8× an ARIA snapshot | verbose tags, classes, styles |
 | Playwright ARIA snapshot | current best-in-class | still not maximally compressed |
-| **UI-Reflect compact IR** | **~62% below ARIA** (measured) | the perception layer this project builds |
+| **UI-Reflect compact IR** | **~36% below ARIA** (median, N=18 live pages) | the perception layer this project builds |
 
 UI-Reflect is a **perception / reflection layer**, not an authoring format
 (A2UI, AG-UI, and MCP Apps own authoring). It reads an existing UI's accessibility
 tree, prunes and compresses it into a compact IR, and exposes it — plus the
 ability to act on it — over the Model Context Protocol (MCP).
 
-**The result so far:** against Playwright's *real* ARIA snapshot on live pages,
-the compact text IR is +24% (example.com), +95% (Hacker News), and +62%
-(Wikipedia) lighter — a **+62% median reduction**, clearing the ≥30% gate. It has
+**The result so far:** against Playwright's *real* ARIA snapshot on N=18 live
+pages, the compact text IR is a **35.9% median (44.0% mean) reduction**,
+clearing the ≥30% gate — with a wide, honest spread: +94.8% (Hacker News),
++87.0% (books.toscrape), +62–72% (Wikipedia articles), but ~break-even on some
+already-compact docs pages and −13.3% (worse) on playwright.dev. It has
 been demonstrated end-to-end driving a real storefront: reflect a page → audit it
 → search, fill forms, and submit → confirm via diff.
 
@@ -203,7 +208,7 @@ There are two wire formats:
 vs 53 tokens → gate FAIL). The text format removes exactly that per-node
 repetition — indentation carries the hierarchy, no keys, no ids except a small
 handle on actionable nodes. It is ~66% smaller than JSON on the fixtures and flips
-the benchmark to a **+62% median win** over real ARIA.
+the benchmark to a **35.9% median win** (N=18 live pages) over real ARIA.
 
 Text grammar, one line per node:
 
@@ -436,6 +441,12 @@ pnpm --filter @ui-reflect/reflect-web reflect:sample https://example.com [--spat
 # writes packages/bench/report/token-comparison.{md,csv}
 pnpm --filter @ui-reflect/bench token-table [url ...] [--port 9222]
 
+# Run the LIVE task-success benchmark (costs real API usage; self-launches a
+# browser). Writes packages/bench/report/task-success.{md,csv} + transcripts/.
+OLLAMA_API_KEY=... pnpm --filter @ui-reflect/bench task-bench \
+  [--model minimax-m3] [--judge gpt-oss:120b] [--arms A,B] \
+  [--limit N] [--max-steps 15] [--out report]
+
 # Start the MCP server standalone (self-launches a browser)
 pnpm --filter @ui-reflect/mcp-server start
 ```
@@ -464,7 +475,10 @@ Read by the MCP server / managed browser:
   `onOpaqueRegion` hook where a vision parser could plug in later (not built).
 - **Virtualized lists** show only rendered rows, annotated `(virtualized, N of M)`
    — never claimed complete.
-- The **task-success** benchmark half is unrun (needs an API budget).
+- The **task-success** result is small-N (10 tasks, one model family, a
+  hand-curated Online-Mind2Web-style task set — the official set is auth-gated);
+  the headline claim needs 50+ tasks. Arm A ran full-snapshot-per-step; diff
+  mode would reduce it further and is unexercised in the sweep.
 
 ---
 

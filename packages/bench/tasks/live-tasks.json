@@ -1,0 +1,302 @@
+[
+  {
+    "id": "example-more-info",
+    "goal": "This page has a single outgoing link (labelled e.g. 'Learn more' or 'More information'). Open it and report the domain of the site you land on.",
+    "startUrl": "https://example.com/",
+    "successRubric": "The action log must show the page's only link being clicked and a page belonging to iana.org (e.g. 'Example Domains' / 'IANA-managed Reserved Domains') being reached. Success iff the final answer names iana.org (or IANA)."
+  },
+  {
+    "id": "hn-newest-story",
+    "goal": "Go to the 'new' (newest submissions) listing on Hacker News and report the title of the topmost story.",
+    "startUrl": "https://news.ycombinator.com/",
+    "successRubric": "The agent must navigate to the newest-submissions page (the 'new' nav link). Success iff the reported title matches a story visible near the top of the final page perception."
+  },
+  {
+    "id": "wiki-turing-birth",
+    "goal": "Use Wikipedia's search to open the article about Alan Turing and report his year of birth.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The action log must show a search for Alan Turing and the Turing article being reached (article content in a perception). Success iff the final answer contains 1912 AND the article was actually visited (prior knowledge alone does not count)."
+  },
+  {
+    "id": "books-price-attic",
+    "goal": "Find the book 'A Light in the Attic' on this bookstore site and report its listed price.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "Success iff the final answer contains the price £51.77 (51.77 acceptable) and the log/final page shows the book was located on the site."
+  },
+  {
+    "id": "books-travel-count",
+    "goal": "Open the 'Travel' category on this bookstore site and report how many books are listed in it.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "The Travel category lists 11 books. Success iff the Travel category page was opened and the final answer states 11."
+  },
+  {
+    "id": "openlibrary-hobbit",
+    "goal": "Search this site for 'The Hobbit' and report the author of the top search result.",
+    "startUrl": "https://openlibrary.org/",
+    "successRubric": "The action log must show a search being performed on openlibrary.org. Success iff a results page appears and the final answer names J.R.R. Tolkien."
+  },
+  {
+    "id": "selenium-web-form",
+    "goal": "Type 'Ada Lovelace' into the text input on this web form, then submit the form. Report the confirmation message shown after submitting.",
+    "startUrl": "https://www.selenium.dev/selenium/web/web-form.html",
+    "successRubric": "The action log must show text being typed into the form's text input and the form being submitted. Success iff the final page perception shows the submitted-form confirmation (heading 'Form submitted' and/or 'Received!') and the final answer reports that confirmation."
+  },
+  {
+    "id": "internet-add-elements",
+    "goal": "Click the 'Add Element' button exactly twice, then report how many 'Delete' buttons are present on the page.",
+    "startUrl": "https://the-internet.herokuapp.com/add_remove_elements/",
+    "successRubric": "Success iff the log shows Add Element clicked exactly twice, the final page perception shows two Delete buttons, and the final answer states 2."
+  },
+  {
+    "id": "mdn-flexbox-search",
+    "goal": "Use this site's search to find the MDN reference page about CSS flexbox and report the exact title of the page you open.",
+    "startUrl": "https://developer.mozilla.org/en-US/",
+    "successRubric": "Success iff the agent reaches an MDN page whose title concerns CSS flexible box layout / flexbox (e.g. 'CSS flexible box layout' or 'Basic concepts of flexbox') and the final answer gives that page's title."
+  },
+  {
+    "id": "wiki-www-inventor",
+    "goal": "Starting from this article, navigate via links to find who invented the World Wide Web and the year it was proposed; report both.",
+    "startUrl": "https://en.wikipedia.org/wiki/Internet",
+    "successRubric": "Success iff the final answer names Tim Berners-Lee and the year 1989, and the log shows navigation to a relevant article (World Wide Web or Tim Berners-Lee) rather than answering purely from prior knowledge."
+  },
+  {
+    "id": "books-poetry-count",
+    "goal": "Open the 'Poetry' category on this bookstore site and report how many books are listed in it.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "The Poetry category lists 19 books. Success iff the Poetry category page was opened (visible in a perception) and the final answer states 19."
+  },
+  {
+    "id": "books-mystery-count",
+    "goal": "Open the 'Mystery' category on this bookstore site and report the total number of results it says it has.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "The Mystery category page says '32 results'. Success iff the Mystery category page was opened and the final answer states 32."
+  },
+  {
+    "id": "books-history-count",
+    "goal": "Open the 'History' category on this bookstore site and report how many results it lists.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "The History category page says '18 results'. Success iff the History category page was opened and the final answer states 18."
+  },
+  {
+    "id": "books-scifi-count",
+    "goal": "Open the 'Science Fiction' category on this bookstore site and report how many results it lists.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "The Science Fiction category page says '16 results'. Success iff the Science Fiction category page was opened and the final answer states 16."
+  },
+  {
+    "id": "books-attic-stock",
+    "goal": "Open the product page for 'A Light in the Attic' and report how many copies are in stock.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "The product page shows 'In stock (22 available)'. Success iff the product page was reached and the final answer states 22."
+  },
+  {
+    "id": "books-attic-upc",
+    "goal": "Open the product page for 'A Light in the Attic' and report the UPC code shown in its product information table.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "The product information table lists UPC a897fe39b1053632. Success iff the product page was reached and the final answer contains that exact UPC string."
+  },
+  {
+    "id": "books-total-results",
+    "goal": "Report the total number of results (books) this bookstore's front page says it has.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "The front page says '1000 results'. Success iff the final answer states 1000 and the page was actually perceived."
+  },
+  {
+    "id": "books-page2-first",
+    "goal": "Go to page 2 of this bookstore's catalogue and report the title of the first book listed there.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "Page 2 of the catalogue starts with 'In Her Wake'. Success iff the log shows navigation to page 2 and the final answer names In Her Wake."
+  },
+  {
+    "id": "books-tipping-price",
+    "goal": "Find the book 'Tipping the Velvet' on this bookstore site and report its listed price.",
+    "startUrl": "http://books.toscrape.com/",
+    "successRubric": "Success iff the final answer contains the price £53.74 (53.74 acceptable) and the log/final page shows the book was located on the site."
+  },
+  {
+    "id": "quotes-first-author",
+    "goal": "Report the author of the first quote shown on this site's front page.",
+    "startUrl": "https://quotes.toscrape.com/",
+    "successRubric": "The first quote on the front page is by Albert Einstein. Success iff the final answer names Albert Einstein and the page was actually perceived."
+  },
+  {
+    "id": "quotes-page1-count",
+    "goal": "Report how many quotes are shown on this site's first page.",
+    "startUrl": "https://quotes.toscrape.com/",
+    "successRubric": "The first page shows 10 quotes. Success iff the final answer states 10 and the page was actually perceived."
+  },
+  {
+    "id": "quotes-love-first-author",
+    "goal": "Open the 'love' tag on this quotes site and report the author of the first quote listed under it.",
+    "startUrl": "https://quotes.toscrape.com/",
+    "successRubric": "The first quote under the 'love' tag is by André Gide. Success iff the log shows the love tag page being opened and the final answer names André Gide (Andre Gide acceptable)."
+  },
+  {
+    "id": "quotes-einstein-born",
+    "goal": "From this site's front page, open the '(about)' page for Albert Einstein and report his date of birth.",
+    "startUrl": "https://quotes.toscrape.com/",
+    "successRubric": "Einstein's about page shows born March 14, 1879. Success iff the about page was opened (visible in a perception) and the final answer contains March 14, 1879 (or 1879 with the about page clearly visited)."
+  },
+  {
+    "id": "internet-checkboxes",
+    "goal": "Make sure BOTH checkboxes on this page are checked (one starts unchecked), then report how many checkboxes are checked.",
+    "startUrl": "https://the-internet.herokuapp.com/checkboxes",
+    "successRubric": "Success iff the final page perception shows both checkboxes in a checked state and the final answer states 2."
+  },
+  {
+    "id": "internet-inputs",
+    "goal": "Type the number 42 into the number input on this page, then report what value the input now contains.",
+    "startUrl": "https://the-internet.herokuapp.com/inputs",
+    "successRubric": "Success iff the log shows 42 being typed into the input, the final page perception shows the input holding 42, and the final answer states 42."
+  },
+  {
+    "id": "internet-status-200",
+    "goal": "Click the '200' link on this status codes page and report what the resulting page says about the status code.",
+    "startUrl": "https://the-internet.herokuapp.com/status_codes",
+    "successRubric": "Success iff the log shows the 200 link being clicked and the final answer reflects the resulting page's text (it states the page returned a 200 status code)."
+  },
+  {
+    "id": "internet-floating-menu",
+    "goal": "Report the labels of the items in the floating menu at the top of this page.",
+    "startUrl": "https://the-internet.herokuapp.com/floating_menu",
+    "successRubric": "The floating menu contains Home, News, Contact, About. Success iff the final answer lists all four labels and the page was actually perceived."
+  },
+  {
+    "id": "internet-abtest-heading",
+    "goal": "Report the exact main heading shown on this A/B test page.",
+    "startUrl": "https://the-internet.herokuapp.com/abtest",
+    "successRubric": "Success iff the final answer matches the main heading visible in the final page perception (the heading begins 'A/B Test')."
+  },
+  {
+    "id": "wiki-python-creator",
+    "goal": "Use Wikipedia's search to open the article about the Python programming language and report who created it.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The action log must show a search and the Python article being reached (article content in a perception). Success iff the final answer names Guido van Rossum."
+  },
+  {
+    "id": "wiki-everest-height",
+    "goal": "Use Wikipedia's search to open the article about Mount Everest and report its height in metres.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The article must be reached (content in a perception). Success iff the final answer contains 8,849 or 8,848 metres."
+  },
+  {
+    "id": "wiki-curie-fields",
+    "goal": "Use Wikipedia's search to open the article about Marie Curie and report the two scientific fields in which she won Nobel Prizes.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The article must be reached (content in a perception). Success iff the final answer names both Physics and Chemistry."
+  },
+  {
+    "id": "wiki-ada-death",
+    "goal": "Use Wikipedia's search to open the article about Ada Lovelace and report the year she died.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The article must be reached (content in a perception). Success iff the final answer contains 1852."
+  },
+  {
+    "id": "wiki-linux-first",
+    "goal": "Use Wikipedia's search to open the article about the Linux kernel and report the year it was first released.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The article must be reached (content in a perception). Success iff the final answer contains 1991."
+  },
+  {
+    "id": "wiki-apollo11-year",
+    "goal": "Use Wikipedia's search to open the article about Apollo 11 and report the year the mission landed on the Moon.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The article must be reached (content in a perception). Success iff the final answer contains 1969."
+  },
+  {
+    "id": "wiki-html-maintainer",
+    "goal": "Use Wikipedia's search to open the article about HTML and report which organisation currently maintains the HTML standard.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The article must be reached (content in a perception). Success iff the final answer names WHATWG."
+  },
+  {
+    "id": "wiki-berners-lee-birth",
+    "goal": "Use Wikipedia's search to open the article about Tim Berners-Lee and report his year of birth.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The article must be reached (content in a perception). Success iff the final answer contains 1955."
+  },
+  {
+    "id": "wiki-shakespeare-birth",
+    "goal": "Use Wikipedia's search to open the article about William Shakespeare and report the year he was born.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The article must be reached (content in a perception). Success iff the final answer contains 1564."
+  },
+  {
+    "id": "hn-ask-top",
+    "goal": "Go to the 'ask' section of Hacker News and report the title of the topmost post.",
+    "startUrl": "https://news.ycombinator.com/",
+    "successRubric": "The agent must navigate to the Ask HN listing (the 'ask' nav link). Success iff the reported title matches a post visible near the top of the final page perception."
+  },
+  {
+    "id": "hn-show-top",
+    "goal": "Go to the 'show' section of Hacker News and report the title of the topmost post.",
+    "startUrl": "https://news.ycombinator.com/",
+    "successRubric": "The agent must navigate to the Show HN listing (the 'show' nav link). Success iff the reported title matches a post visible near the top of the final page perception."
+  },
+  {
+    "id": "ol-dune-author",
+    "goal": "Search this site for 'Dune' and report the author of the top search result.",
+    "startUrl": "https://openlibrary.org/",
+    "successRubric": "The action log must show a search being performed on openlibrary.org. Success iff a results page appears and the final answer names Frank Herbert."
+  },
+  {
+    "id": "ol-1984-author",
+    "goal": "Search this site for the novel '1984' and report the author of the top search result.",
+    "startUrl": "https://openlibrary.org/",
+    "successRubric": "The action log must show a search being performed on openlibrary.org. Success iff a results page appears and the final answer names George Orwell."
+  },
+  {
+    "id": "mdn-grid-search",
+    "goal": "Use this site's search to find the MDN reference page about CSS grid layout and report the exact title of the page you open.",
+    "startUrl": "https://developer.mozilla.org/en-US/",
+    "successRubric": "Success iff the agent reaches an MDN page whose title concerns CSS grid layout (e.g. 'CSS grid layout') and the final answer gives that page's title."
+  },
+  {
+    "id": "mdn-404-status",
+    "goal": "Use this site's search to find the MDN reference page about the HTTP 404 status code and report the exact title of the page you open.",
+    "startUrl": "https://developer.mozilla.org/en-US/",
+    "successRubric": "Success iff the agent reaches an MDN page about the 404 Not Found HTTP status and the final answer gives that page's title (it must mention 404)."
+  },
+  {
+    "id": "wikt-serendipity-pos",
+    "goal": "Look up the word 'serendipity' on this dictionary site and report what part of speech it is.",
+    "startUrl": "https://en.wiktionary.org/wiki/Wiktionary:Main_Page",
+    "successRubric": "The serendipity entry must be reached (content in a perception). Success iff the final answer states it is a noun."
+  },
+  {
+    "id": "playwright-docs-intro",
+    "goal": "From this site's home page, open the documentation (Docs) and report the exact title/heading of the docs page you land on.",
+    "startUrl": "https://playwright.dev/",
+    "successRubric": "Success iff the log shows navigation into the Playwright docs and the final answer matches the main heading visible in the final page perception (the docs landing page, e.g. 'Installation')."
+  },
+  {
+    "id": "nodejs-lts-version",
+    "goal": "Report the LTS version number of Node.js currently advertised on this page.",
+    "startUrl": "https://nodejs.org/en",
+    "successRubric": "Success iff the final answer states a version number that is visible in the final page perception marked as LTS (self-consistency with the perceived page is required; no fixed expected value since it changes over time)."
+  },
+  {
+    "id": "webscraper-laptops-first",
+    "goal": "Navigate to Computers > Laptops on this test e-commerce site and report the name of the first laptop listed.",
+    "startUrl": "https://webscraper.io/test-sites/e-commerce/allinone",
+    "successRubric": "Success iff the log shows navigation to the Laptops listing and the final answer matches the first product name visible in the final page perception."
+  },
+  {
+    "id": "webscraper-tablets-first",
+    "goal": "Navigate to Computers > Tablets on this test e-commerce site and report the name of the first tablet listed.",
+    "startUrl": "https://webscraper.io/test-sites/e-commerce/allinone",
+    "successRubric": "Success iff the log shows navigation to the Tablets listing and the final answer matches the first product name visible in the final page perception."
+  },
+  {
+    "id": "bootstrap-docs-heading",
+    "goal": "From this site's home page, open the documentation and report the main heading of the docs page you land on.",
+    "startUrl": "https://getbootstrap.com/",
+    "successRubric": "Success iff the log shows navigation into the Bootstrap docs and the final answer matches the main heading visible in the final page perception."
+  },
+  {
+    "id": "wiki-dna-structure",
+    "goal": "Use Wikipedia's search to open the article about DNA and report the two scientists credited with proposing its double-helix structure in 1953.",
+    "startUrl": "https://en.wikipedia.org/wiki/Main_Page",
+    "successRubric": "The article must be reached (content in a perception). Success iff the final answer names both Watson and Crick."
+  }
+]

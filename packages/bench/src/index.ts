@@ -23,8 +23,17 @@ export type {
 } from "./token-table.js";
 export { assembleRow, runTokenTable } from "./token-table.js";
 
-export type { Proportion } from "./stats.js";
-export { wilsonInterval, mean, median, pctReduction } from "./stats.js";
+export type { Proportion, PairedTable, PairedDifference } from "./stats.js";
+export {
+  wilsonInterval,
+  mean,
+  median,
+  pctReduction,
+  pairedTable,
+  mcnemarExactP,
+  pairedDifference,
+  pairedHalfWidthAt,
+} from "./stats.js";
 
 export type { ReportMeta, TokenSummary } from "./report.js";
 export {
@@ -35,7 +44,7 @@ export {
   renderCsv,
 } from "./report.js";
 
-// Phase 4b (stub — interfaces only, no model calls).
+// Phase 4b — the live task-success runner.
 export type {
   Task,
   TokenUsage,
@@ -45,5 +54,48 @@ export type {
   JudgeResult,
   TaskResult,
   RunTaskDeps,
+  LiveAction,
+  ArmDriver,
 } from "./task-runner.js";
-export { runTask, MockModel } from "./task-runner.js";
+export {
+  runTask,
+  MockModel,
+  parseAction,
+  formatAction,
+  buildSystemPrompt,
+  MAX_STEPS_CAP,
+} from "./task-runner.js";
+
+export type { OllamaModelOptions } from "./ollama-model.js";
+export { OllamaModel } from "./ollama-model.js";
+
+export type { OpenAICompatOptions, ProviderSpec } from "./openai-compat.js";
+export { OpenAICompatModel } from "./openai-compat.js";
+
+export type { OpenAIModelOptions } from "./openai-model.js";
+export {
+  OpenAIModel,
+  OPENAI_PRICE_TABLE,
+  listOpenAIModels,
+  projectSweepCostUsd,
+} from "./openai-model.js";
+
+export type { BudgetSnapshot } from "./budget.js";
+export { BudgetGuard, costUsd } from "./budget.js";
+
+export type { LivePage, LiveLocator } from "./live-drivers.js";
+export { ArmADriver, ArmBDriver } from "./live-drivers.js";
+
+export { makeLlmJudge, parseJudgeReply } from "./judge.js";
+
+export type { TaskBenchMeta, ArmTaskSummary, TaskGateVerdict, FailureKind } from "./task-report.js";
+export {
+  SUCCESS_GATE_MARGIN,
+  TASK_TOKEN_GATE_THRESHOLD,
+  summarizeTasks,
+  taskGate,
+  renderTaskMarkdown,
+  renderTaskCsv,
+  classifyFailure,
+  failureTaxonomy,
+} from "./task-report.js";

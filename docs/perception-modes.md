@@ -1,0 +1,148 @@
+# Layered perception — design and evidence
+
+The competitive landscape moved in 2026: `browser-use` dropped Playwright for
+raw CDP, Playwright shipped a CLI that is ~4× cheaper than Playwright MCP, and
+Vercel Labs shipped `agent-browser` (Rust, direct CDP, accessibility tree with
+`@e1` refs). Public write-ups credit `agent-browser` with "200–400 tokens per
+page", which reads like a direct threat to this project's premise.
+
+**It is not, and the measurements say why.** `agent-browser`'s cheap number comes
+from its `-i` (interactive-only) mode, which discards page prose. At equal
+information content our encoding is *substantially* cheaper than theirs. Their
+advantage is layering, not encoding — so this project added layering.
+
+## The three prose modes
+
+| Mode | Prose | Use |
+|---|---|---|
+| `full` | `txt "…"` wrapper on every text node | legacy; parsers that expect it |
+| `bare` | text content alone, no wrapper or quotes | **default** — lossless, cheaper |
+| `outline` | deferred behind ` +<n>c #id` markers | navigation-heavy work on text-heavy pages |
+
+`bare` is a pure win: a text node carries no state, affordance, or ref, so the
+`txt` tag and quotes are pure overhead.
+
+`outline` defers prose and marks each container with how many characters it is
+holding and which id returns them (`describe_element`). It is **not** a simple
+"drop the text" filter, because that was measured to be actively harmful — see
+below.
+
+## What the measurements actually showed
+
+Measured on 18 live pages, `o200k_base`, reproducible via
+`pnpm --filter @ui-reflect/bench perception-modes`:
+
+| Comparison | Median |
+|---|---:|
+| `bare` vs Playwright ARIA (like-for-like, no refs either side) | **40.8%** |
+| `outline` vs Playwright ARIA (refs on our side only — conservative) | **34.8%** |
+| `bare` vs `agent-browser` full snapshot (**equal information**) | **41.8%** |
+| `outline` vs `agent-browser` full snapshot | **52.0%** |
+| `outline` vs `agent-browser -i` (their most aggressive mode) | −12.3% |
+
+The last row is the honest one to keep in view: their `-i` is ~12% smaller than
+our `outline`, because it throws away short factual strings — prices, counts,
+table cells — that our round-trip test showed are exactly what extraction tasks
+read. We chose not to match that number. Whether the trade is correct is a
+task-success question, not a token question, and it is unresolved until the
+task sweep runs.
+
+### Three findings that changed the design
+
+1. **Whitespace is free.** Switching to 1-space indent saved **0.1%**, and
+   depth-capping saved **0.0%** — BPE already merges runs of spaces. Two
+   "obvious" optimizations, both worthless. Only measurement caught it.
+2. **Prose is 55.4% of a payload** (interactive elements 26%, headings 2.6%).
+   That is where the budget is, and it is why `bare` and `outline` target it.
+3. **Naive deferral loses answers.** Deferring every text node scored well on
+   tokens and then failed the round-trip test: prose directly under the root has
+   no handle (the root deliberately carries none), so it became unreachable, and
+   on text-light pages the markers cost *more* than the prose they replaced
+   (85 tokens vs 83).
+
+Hence the container-level **text budget** (`DEFAULT_TEXT_BUDGET`, 200 chars):
+prose is deferred only when a container holds enough of it to be worth
+deferring, only when that container can carry a handle, and never when it would
+strand the text. Budgeting per *container* rather than per *node* matters
+because names are already truncated at `NAME_MAX`, so a region's cost is driven
+by how many text runs it holds, not how long any one of them is.
+
+The result is a mode that is sound rather than merely small: on the Alan Turing
+article, `outline` saves 22% while leaving the infobox — including the birth
+year a typical task asks for — inline and directly readable.
+
+## Reproducing
+
+```bash
+chrome --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/uir
+pnpm --filter @ui-reflect/bench perception-modes --port 9222
+```
+
+For the `agent-browser` comparison, `packages/bench/bin/collect-agent-browser.sh`
+collects its snapshots (`npm i agent-browser`) in `full`, `compact`,
+`interactive`, and `interactive+urls` modes over the same page list.
+
+## Still open
+
+`outline` is verified for **token cost** and **answer reachability**, not yet for
+**task success**. The Phase 4b sweep must run all three modes before any mode
+becomes the recommended default for agent workloads.
+
+---
+
+# Worked example — a whole agent session, costed
+
+Everything above measures a *single* snapshot. An agent does not take one
+snapshot: it perceives, acts, and re-perceives. `pnpm --filter @ui-reflect/bench
+worked-example` replays two realistic flows and charges every strategy for the
+whole session. It is also the first thing here to exercise `get_ui_diff`, which
+the docs had long claimed was "the biggest multi-turn saver" without evidence.
+
+## Flow 1 — storefront browse (cross-page)
+
+`books.toscrape.com`: home → Travel category → a product → back to Travel.
+
+| | Playwright ARIA | ours `bare` | ours `diff` |
+|---|---:|---:|---:|
+| session total | 12,900 | **3,268** | 3,268 |
+
+**74.7% cheaper over the session.** `diff` matches `bare` and beats it nowhere:
+every step is a new document, so the diff baseline resets and each "diff" is
+really a full read. The report labels each one *(reset → full read)* rather than
+quietly banking it as a saving.
+
+## Flow 2 — form completion (same-page)
+
+`selenium.dev/selenium/web/web-form.html`: fill three fields, submit.
+
+| | Playwright ARIA | ours `bare` | ours `diff` |
+|---|---:|---:|---:|
+| session total | 1,257 | 1,290 | **456** |
+| reduction | — | **−2.6%** | **63.7%** |
+
+Two things worth stating plainly:
+
+1. **Our full snapshot LOSES to ARIA here (−2.6%).** On a small, control-dense
+   page there is no prose to compress and our `#id` handles are pure added
+   weight. A single headline median hides this; the flow makes it obvious.
+2. **The diff turns that loss into a 63.7% win.** Individual steps cost 43, 43
+   and 39 tokens against ARIA's 308, 311 and 314 — roughly 7× cheaper per step,
+   because a filled field is a handful of changed nodes, not a document.
+
+## What this implies for using the library
+
+The right strategy is workload-dependent, and the two flows point opposite ways:
+
+- **Navigation-heavy work** (browsing, search, link-following): the snapshot
+  itself is the win. `diff` cannot help across documents.
+- **In-page work** (forms, filters, expanding panels, live-updating widgets):
+  take one snapshot, then `get_ui_diff`. This is where the multi-turn claim is
+  real, and where a full re-read is most wasteful.
+- **Text-heavy pages**: add `outline` and expand with `describe_element`.
+
+A caveat found while building this: perceiving the same step several different
+ways inside one session evicts the diff baseline (only the last few snapshots
+are retained), which makes every diff look like a reset. The benchmark therefore
+runs each strategy as an independent pass, and `ReflectSession.render()` exists
+so a caller can re-serialize the stored snapshot in another mode without
+spending a capture.

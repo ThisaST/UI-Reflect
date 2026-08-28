@@ -42,6 +42,57 @@ Same model, same prompt template, same action space, same max-steps across arms.
 - Report success as x/N with a 95% Wilson interval; 50 tasks gives wide intervals — say so.
 - Token reduction: report median and mean %, per-task distribution plot.
 - Publish the harness, task list, prompts, raw transcripts (redact nothing except keys). Reproducibility is the entire credibility play.
+- **Success is PAIRED, not two independent samples.** Both arms run the same
+  task list, so the A−B difference must be reported with a paired interval
+  (Newcombe score interval) and an exact McNemar test on the discordant pairs.
+  Two separate per-arm Wilson intervals describe each arm but say nothing about
+  the difference, which is what the gate actually claims.
+
+### ⚠️ The 3-point margin is not reachable at 50 tasks
+
+Measured from the harness's own paired-interval implementation
+(`pairedHalfWidthAt`), the achievable 95% half-width on the A−B difference is:
+
+| tasks | arms never disagree | 10% discordance | 20% discordance |
+|---:|---:|---:|---:|
+| 50 | ±6.3 pts | ±9.9 pts | ±12.7 pts |
+| 100 | ±3.2 pts | ±6.7 pts | ±8.9 pts |
+| 200 | ±1.6 pts | ±4.6 pts | ±6.2 pts |
+| 400 | ±0.8 pts | ±3.2 pts | ±4.4 pts |
+| 800 | ±0.4 pts | ±2.2 pts | ±3.1 pts |
+
+So at the planned 50 tasks the interval is 2–4× wider than the margin it is
+supposed to test. **A 50-task sweep cannot demonstrate "within 3 points."** It
+can only demonstrate "no evidence of a difference," which is a weaker and
+different claim.
+
+Three honest options, in order of preference:
+
+1. **Reframe the criterion** to what the sample supports: *no statistically
+   detectable success difference (McNemar p > 0.05), with the paired interval
+   published*. This is achievable at 50 tasks and is what the report now states.
+2. **Scale to ~400–800 tasks** if the literal 3-point claim is required. Note
+   the cost scales with it.
+3. **Widen the margin** to something 50 tasks can resolve (~10 points) and say
+   so explicitly.
+
+The report flags any PASS whose paired interval still admits a regression worse
+than the margin as `UNDERPOWERED`, so this cannot be quietly glossed over.
+
+### Judge blinding
+
+The judge grades partly from the final page state. Handing it that state in each
+arm's own perception format would let the judge's parsing preference land
+directly on the success metric. Both drivers therefore expose an identical
+arm-neutral rendering (`document.body.innerText`) that is what the judge
+actually sees; the report states how many episodes were graded blind.
+
+### Failure taxonomy
+
+Failures are classified so the report distinguishes evidence about the
+perception format (`addressing`, weakly `step-budget`) from losses any
+perception layer would have taken (`site-error`, `wrong-answer`,
+`harness-error`). A tie in raw success counts can hide very different stories.
 
 ## Report output
 
@@ -51,3 +102,48 @@ Same model, same prompt template, same action space, same max-steps across arms.
 |---|---|---|---|---|
 
 Headline sentence template: "UI-Reflect delivered X% median token reduction vs Playwright ARIA snapshots at Y vs Z task success (N=…, model=…)."
+
+
+## Multi-turn session benchmark (`session-bench`)
+
+Everything above measures a single snapshot. That is not the unit of cost an
+agent pays — it perceives, acts, and re-perceives, several times per task. The
+multi-turn benchmark measures **cumulative perception cost** across realistic
+flows, under four strategies (Playwright ARIA, our `bare`, our `outline`, and
+`bare` + `get_ui_diff`).
+
+```bash
+chrome --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/uir
+pnpm --filter @ui-reflect/bench session-bench --port 9222 --reps 3
+```
+
+Design decisions that make the numbers trustworthy:
+
+- **Flows are grouped by archetype**, and there is deliberately **no single
+  headline average across them**. Cross-page navigation resets the diff
+  baseline; same-page mutation is where diffing pays. A mean over both
+  describes no real workload.
+- **Each strategy runs as an independent pass on its own session.** Perceiving
+  one step several ways inside one session consumes snapshot versions and
+  perturbs the diff baseline — an early version of this benchmark did exactly
+  that and reported every diff as a reset.
+- **A reset diff is charged as the full re-read it actually is**, and labelled
+  as such, rather than being quietly banked as a saving.
+- **Repetitions** (`--reps`) capture run-to-run spread on live pages; tables
+  report median with min–max.
+- **Unaddressable steps are recorded**, never silently dropped.
+
+Output: `report/session-bench.md` (with methodology, environment capture, and
+per-step detail) and `report/session-bench.csv` (per-repetition raw totals).
+
+### Related fix: diff baseline durability
+
+Building this surfaced a real product bug. `SnapshotStore` retained only 3
+snapshots, so a client that perceived a couple of extra times between diffs had
+its baseline evicted and silently received a full re-read — precisely the cost
+`get_ui_diff` exists to avoid. Retention is now `DEFAULT_KEEP = 10` and
+constructor-configurable, and `get_ui_diff` returns a `resetReason` of
+`navigated` (normal), `evicted` (the caller is paying full-read prices and
+should re-baseline), or `unknown-version` (caller error). `ReflectSession.render()`
+re-serializes the stored snapshot in another prose mode without spending a
+capture.

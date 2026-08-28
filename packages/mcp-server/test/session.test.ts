@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { type UIDiff } from "@ui-reflect/schema";
 import { ReflectSession, UnknownElementError } from "../src/session.js";
+import { SnapshotStore } from "../src/snapshot-store.js";
 import { buildServer } from "../src/server.js";
 import { FakeTransport, refFor, shopTreeA, shopTreeB } from "./fake-transport.js";
 
@@ -29,6 +30,39 @@ describe("get_ui_snapshot", () => {
     const { session } = newSession();
     expect((await session.snapshot()).v).toBe(1);
     expect((await session.snapshot()).v).toBe(2);
+  });
+});
+
+describe("render (non-capturing re-serialization)", () => {
+  it("returns undefined before anything has been captured", () => {
+    const { session } = newSession();
+    expect(session.render()).toBeUndefined();
+  });
+
+  it("re-serializes the stored snapshot WITHOUT bumping the version", async () => {
+    const { session } = newSession();
+    const snap = await session.snapshot();
+    expect(snap.v).toBe(1);
+    session.render();
+    session.render({ text: "outline" });
+    // The whole point: looking again is free. A capture here would evict the
+    // diff baseline and silently turn the next diff into a full reset.
+    expect((await session.snapshot()).v).toBe(2);
+  });
+
+  it("honours the prose mode and keeps #id handles addressable", async () => {
+    const { session } = newSession();
+    await session.snapshot();
+    for (const text of ["full", "bare", "outline"] as const) {
+      expect(session.render({ text })).toMatch(/btn "Buy" #\S+/);
+    }
+  });
+
+  it("renders the SAME page state the last capture saw", async () => {
+    const { session, t } = newSession();
+    const captured = (await session.snapshot()).ir;
+    t.axTree = shopTreeB(); // page changed, but we have not re-captured
+    expect(session.render({ text: "full" })).toBe(captured);
   });
 });
 
@@ -67,6 +101,56 @@ describe("get_ui_diff", () => {
     t.axTree = shopTreeB();
     const env = await session.diff(1);
     expect(env.reset).toBeUndefined();
+  });
+});
+
+describe("diff baseline durability (regression)", () => {
+  it("does NOT reset just because the caller perceived a few extra times", async () => {
+    // Regression: the store retained only 3 snapshots, so a client that looked
+    // at the page a couple of extra times between diffs had its baseline
+    // evicted and silently received a full re-read — precisely the cost
+    // get_ui_diff exists to avoid.
+    const { session } = newSession();
+    const base = (await session.snapshot()).v;
+    for (let i = 0; i < 4; i++) await session.snapshot();
+    const d = await session.diff(base);
+    expect(d.reset).toBeUndefined();
+    expect(d.resetReason).toBeUndefined();
+  });
+
+  it("reports WHY it reset so a caller can tell normal from wasteful", async () => {
+    const store = new SnapshotStore(3);
+    const t = (n: number) => ({ v: 0, root: "root", nodes: [{ id: "root", role: "doc", name: `s${n}` }] });
+    const v1 = store.record(t(1), new Map());
+    for (let i = 2; i <= 5; i++) store.record(t(i), new Map());
+    const evicted = store.diffFrom(v1);
+    expect(evicted.reset).toBe(true);
+    expect(evicted.reason).toBe("evicted");
+
+    const store2 = new SnapshotStore();
+    const a = store2.record(t(1), new Map());
+    store2.markNavigated();
+    store2.record(t(2), new Map());
+    const navigated = store2.diffFrom(a);
+    expect(navigated.reset).toBe(true);
+    expect(navigated.reason).toBe("navigated");
+
+    // A version that never existed is a caller error, not an eviction.
+    expect(store2.diffFrom(9999).reason).toBe("unknown-version");
+  });
+
+  it("surfaces a navigation reset through the session envelope", async () => {
+    const { session, t } = newSession();
+    const base = (await session.snapshot()).v;
+    t.emit("Page.frameNavigated", { frame: { id: "main" } });
+    const d = await session.diff(base);
+    expect(d.reset).toBe(true);
+    expect(d.resetReason).toBe("navigated");
+  });
+
+  it("rejects a retention cap too small to diff at all", () => {
+    expect(() => new SnapshotStore(1)).toThrow(/keep must be an integer >= 2/);
+    expect(() => new SnapshotStore(2.5)).toThrow(/keep must be an integer >= 2/);
   });
 });
 

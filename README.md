@@ -3,9 +3,15 @@
 **A token-optimized UI reflection layer for AI agents.**
 
 UI-Reflect maps live web UIs into a compact intermediate representation (IR) so
-that AI agents perceive screens in far fewer tokens — **~62% fewer than
-Playwright's real ARIA snapshot** on live pages (measured) — while still being
-able to click, type, and submit.
+that AI agents perceive screens in far fewer tokens — **~41% fewer (median,
+N=18 live pages) than Playwright's real ARIA snapshot**, and **~42% fewer than
+`agent-browser` at equal information content** — while still being able to
+click, type, and submit.
+
+Prose is layered: `bare` (default, lossless) ships every character; `outline`
+defers article text behind ` +<n>c #id` markers that `describe_element` expands.
+See [`docs/perception-modes.md`](docs/perception-modes.md) for the measurements
+and the three findings that shaped the design.
 
 > This is a **perception / reflection layer**, not an authoring format. A2UI,
 > AG-UI, and MCP Apps own authoring. The authored subset of our schema stays
@@ -35,12 +41,18 @@ success, we publish the negative result and pivot.
 | [`@ui-reflect/schema`](packages/schema) | ✅ | Node types, compact JSON + text serializers, diff, token accounting, A2UI export |
 | [`@ui-reflect/reflect-web`](packages/reflect-web) | ✅ | CDP reflector + pruning pipeline; verified on live pages |
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
-| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **passes** (+62% median vs real ARIA); task-success sweep needs an API budget |
+| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **passes** (40.8% median vs real ARIA, 41.8% vs `agent-browser`, N=18 pages); pilot task-success sweep shows no detectable difference (N=10, underpowered) — 50-task sweep in progress |
 
-**145 tests** across the workspace. The **token half of the go/no-go passes**:
-against Playwright's real ARIA snapshot the compact text format is ~62% lighter
-(median, live pages). The task-success half still needs a graded run with an API
-budget (see [`packages/bench`](packages/bench)).
+**202 tests** across the workspace. The **token half of the go/no-go passes**:
+against Playwright's real ARIA snapshot the default `bare` format is **40.8%
+lighter at the median (N=18 live pages)** — gate is ≥30%. The spread is wide and
+honest: +94% on Hacker News and +87% on content listings, +62–72% on Wikipedia
+articles, but roughly break-even on a few already-compact doc sites. Against
+`agent-browser` (Rust/CDP, the closest competitor) we are **41.8% lighter at
+equal information content**; its `-i` mode is ~12% lighter than our `outline`
+because it discards short factual text we measured to be answer-bearing. See
+[`docs/perception-modes.md`](docs/perception-modes.md) and
+[`packages/bench/report/perception-modes.md`](packages/bench/report/perception-modes.md).
 
 ## Using it — check and drive a UI
 
@@ -71,6 +83,13 @@ Under the hood every task is a loop: **`get_ui_snapshot`** (read the UI as a
 compact text tree, each actionable line ending in a ` #id`) → **`act`** (click /
 type / scroll by id) → **`get_ui_diff`** (see only what changed). `describe_element`
 is the escape hatch for full detail on one node.
+
+Which perception to use is **workload-dependent**, and measured end-to-end in
+[`worked-example.md`](packages/bench/report/worked-example.md): a 4-step
+storefront browse costs **74.7% less** than Playwright ARIA using snapshots
+alone, while a 4-step form fill is **2.6% *worse*** on snapshots — and **63.7%
+better** once you switch to `get_ui_diff`. Snapshot for navigation, diff for
+in-page work.
 
 It **inspects and drives** live UIs (and surfaces a11y/structure issues to fix in
 your own code); it does not rewrite an arbitrary site's source.
@@ -106,11 +125,24 @@ real API budgets.
 - ✅ **P1** — schema expresses diverse pages at ≤25 tokens/node (fixtures avg ~22)
 - ✅ **P2** — reflector runs on live pages (example.com, HN, Wikipedia) without crashing
 - ✅ **P3** — an MCP client drives a live page using only the IR tools (snapshot → act → diff)
-- 🟡 **P4 (GO/NO-GO)** — token half **PASS** (+62% median vs real ARIA); task-success half pending an API budget
-- ⚪ **P5** — open-source publish (after the full P4 passes; negative results published too)
+- 🟡 **P4 (GO/NO-GO)** — token half **PASS at headline scale** (40.8% median for the default `bare` mode vs real ARIA, N=18 live pages; 41.8% vs `agent-browser` at equal information); task-success pilot shows **no detectable difference** (N=10 live tasks, `minimax-m3` via Ollama cloud: A 8/10 vs B 8/10, McNemar p=1.00, paired 95% CI ±21.8 pts — underpowered for the 3-point margin) at −73.2% median perception tokens; the 50-task sweep is in progress (paced by free-tier API quota windows)
+- ⚪ **P5** — open-source publish (after P4 holds at headline scale; negative results published too)
 
-Caveat kept honest: the token result is on a small page set (N≈3); a headline
-number needs 15–20 pages, and the task-success sweep is still unrun.
+Caveats kept honest:
+
+- The token win varies hugely by page type — huge on content-dense pages
+  (HN +94.8%, Wikipedia articles +62–72%), negative on one already-compact docs
+  page (playwright.dev −13.3%). A single median hides that; the full table is
+  published.
+- **The gate's "task success within 3 points" is not reachable at 50 tasks.**
+  The paired 95% interval on the A−B difference is ±6–13 points at that sample
+  size (see the power table in
+  [`docs/benchmark-harness.md`](docs/benchmark-harness.md)); resolving 3 points
+  needs ~400–800 tasks. The pilot's Δ 0.0 pts carries a 95% CI of ±21.8 points —
+  it is evidence of *no detectable difference*, not of equivalence, and the
+  report now labels such results `UNDERPOWERED` rather than a clean PASS.
+- Still single-model (`minimax-m3`); a second model family is needed before any
+  headline claim.
 
 ## License
 

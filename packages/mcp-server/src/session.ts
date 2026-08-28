@@ -9,16 +9,29 @@
  * descriptions or thrown error messages — those are trusted context.
  */
 
-import { serializeText, type UINode, type UITree } from "@ui-reflect/schema";
+import { serializeText, type TextMode, type UINode, type UITree } from "@ui-reflect/schema";
 import { ElementResolver, type CDPTransport } from "@ui-reflect/reflect-web";
 import { reflectPage } from "@ui-reflect/reflect-web/node";
-import { SnapshotStore } from "./snapshot-store.js";
+import { SnapshotStore, type ResetReason } from "./snapshot-store.js";
 
 const TRUST = "untrusted-page-content" as const;
 
 export interface SnapshotArgs {
   url?: string;
   spatial?: boolean;
+  /**
+   * How page prose is rendered.
+   *
+   *   - `"bare"` (default) — every character of text, encoded without the
+   *     redundant `txt "…"` wrapper. Lossless and ~5% cheaper than `"full"`.
+   *   - `"full"` — the legacy wrapper form; kept for callers that parse it.
+   *   - `"outline"` — prose is withheld and each container that held text is
+   *     marked ` +<n>c #id`. Roughly 2x cheaper again on content-heavy pages.
+   *     Only sound because `describe_element(id)` returns that container's text
+   *     verbatim — an agent reads the outline to navigate, then expands the one
+   *     region it actually needs.
+   */
+  text?: TextMode;
 }
 
 export interface SnapshotEnvelope {
@@ -38,6 +51,12 @@ export interface DiffEnvelope {
   trust: typeof TRUST;
   v: number;
   reset?: true;
+  /**
+   * Why the diff had to fall back to a full snapshot. `"navigated"` is normal.
+   * `"evicted"` means the baseline aged out — the caller is paying full-read
+   * prices for a diff and should re-baseline on the returned `v`.
+   */
+  resetReason?: ResetReason;
   /** serialized UIDiff (or full snapshot when reset) */
   diff: string;
 }
@@ -97,17 +116,40 @@ export class ReflectSession {
     const tree = await this.capture(args);
     // Compact text format with #id handles on actionable nodes — the token
     // savings that beat ARIA live here (see docs/schema-spec.md, Phase 4).
-    return { trust: TRUST, v: tree.v, fmt: "text", ir: serializeText(tree, { refs: true }) };
+    // Default is "bare": lossless, and measurably cheaper than the wrapper form.
+    return {
+      trust: TRUST,
+      v: tree.v,
+      fmt: "text",
+      ir: serializeText(tree, { refs: true, text: args.text ?? "bare" }),
+    };
+  }
+
+  /**
+   * Re-serialize the CURRENT stored snapshot without touching the page.
+   *
+   * Every capture bumps the snapshot version, and only the last few versions
+   * are retained for diffing — so re-reading the page merely to look at it in
+   * another prose mode silently invalidates a diff baseline. This renders what
+   * is already stored, costing no CDP round-trip and no version.
+   *
+   * Returns undefined when nothing has been captured yet.
+   */
+  render(opts: { text?: TextMode } = {}): string | undefined {
+    const cur = this.store.current;
+    if (!cur) return undefined;
+    return serializeText(cur.tree, { refs: true, text: opts.text ?? "bare" });
   }
 
   /** get_ui_diff — changed nodes since `since` (or a reset full snapshot). */
   async diff(since: number, spatial = false): Promise<DiffEnvelope> {
     await this.capture({ spatial });
-    const { diff, reset } = this.store.diffFrom(since);
+    const { diff, reset, reason } = this.store.diffFrom(since);
     return {
       trust: TRUST,
       v: this.store.currentVersion,
       ...(reset ? { reset: true as const } : {}),
+      ...(reason ? { resetReason: reason } : {}),
       diff: JSON.stringify(diff),
     };
   }
