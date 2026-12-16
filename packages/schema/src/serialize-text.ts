@@ -39,7 +39,7 @@
 
 import type { Aff, UINode, UITree } from "./types.js";
 import { NAME_MAX, VAL_MAX, normalizeState, truncate } from "./serialize.js";
-import { AFF_ORDER } from "./prune.js";
+import { AFF_ORDER, sentinelParent } from "./prune.js";
 import { measureTokens, type Encoding } from "./tokens.js";
 
 /**
@@ -86,11 +86,16 @@ function escapeName(s: string): string {
 }
 
 /**
- * A node an agent can act on: it either carries an explicit affordance or its
- * role implies one. Only these get a `#id` ref in `refs` mode.
+ * A node an agent can act on: it carries an explicit affordance, its role
+ * implies one, or it is a `…×N more` collapse sentinel (acting on it expands
+ * the list). Only these get a `#id` ref in `refs` mode. A sentinel copies the
+ * role of the items it hides, which may be inert (`row`), so without its own
+ * clause a folded table on Hacker News had no handle and could never expand.
  */
 export function isActionable(n: UINode): boolean {
-  return (n.aff?.length ?? 0) > 0 || impliedAff(n.role).length > 0;
+  return (
+    (n.aff?.length ?? 0) > 0 || impliedAff(n.role).length > 0 || sentinelParent(n.id) !== undefined
+  );
 }
 
 /** Render one node to its single output line at the given tree depth. */

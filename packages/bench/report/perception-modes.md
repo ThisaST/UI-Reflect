@@ -13,12 +13,12 @@
 
 | Mode | Median reduction | Mean | Information |
 |---|---:|---:|---|
-| `bare-norefs` | **41.2%** | 47.1% | complete, no handles (not what an agent receives) |
-| `full` | **22.0%** | 29.0% | complete (legacy encoding) |
-| `bare` | **28.4%** | 35.1% | complete (lossless re-encoding) |
-| `outline` | **38.1%** | 40.0% | prose deferred, retrievable by id |
-| `agent` | **28.4%** | 35.3% | **what an agent receives**; long lists folded, expandable by id |
-| `expanded` | **24.6%** | 25.9% | agent snapshot with every list expanded (equal information) |
+| `bare-norefs` | **41.4%** | 47.5% | complete, no handles (not what an agent receives) |
+| `full` | **22.1%** | 29.4% | complete (legacy encoding) |
+| `bare` | **28.6%** | 35.7% | complete (lossless re-encoding) |
+| `outline` | **38.1%** | 40.3% | prose deferred, retrievable by id |
+| `agent` | **28.6%** | 35.7% | **what an agent receives**; long lists folded, expandable by id |
+| `expanded` | **24.8%** | 24.0% | agent snapshot with every list expanded (equal information) |
 
 ## Per page (o200k tokens)
 
@@ -26,19 +26,19 @@
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | example.com/ | 245 | 138 | 158 | 141 | 141 | 141 | 141 | 0 |
 | en.wikipedia.org/wiki/Web_accessibility | 33881 | 11180 | 15324 | 13795 | 12093 | 13795 | 22642 | 96 |
-| news.ycombinator.com/ | 9247 | 492 | 639 | 596 | 596 | 596 | 596 | 89 |
-| developer.mozilla.org/en-US/docs/Web/HTML | 5727 | 2992 | 3946 | 3653 | 3584 | 3623 | 3623 | 0 |
+| news.ycombinator.com/ | 9247 | 492 | 646 | 603 | 603 | 603 | 4931 | 89 |
+| developer.mozilla.org/en-US/docs/Web/HTML | 5727 | 2970 | 3916 | 3623 | 3584 | 3623 | 3623 | 0 |
 | playwright.dev/docs/aria-snapshots | 8030 | 7788 | 10725 | 8794 | 8115 | 8794 | 8794 | 0 |
-| en.wikipedia.org/wiki/Alan_Turing | 96468 | 24127 | 32800 | 29200 | 22911 | 29200 | 62649 | 370 |
-| en.wikipedia.org/wiki/Internet | 85327 | 24183 | 34223 | 30520 | 24851 | 30514 | 55875 | 289 |
+| en.wikipedia.org/wiki/Alan_Turing | 121188 | 24127 | 32807 | 29207 | 22918 | 29207 | 63770 | 370 |
+| en.wikipedia.org/wiki/Internet | 85321 | 24177 | 34231 | 30528 | 24859 | 30528 | 55891 | 289 |
 | books.toscrape.com/ | 4657 | 553 | 736 | 684 | 684 | 684 | 3923 | 64 |
 | quotes.toscrape.com/ | 1434 | 775 | 1102 | 1001 | 732 | 1001 | 1001 | 0 |
 | the-internet.herokuapp.com/ | 4033 | 2874 | 3664 | 3492 | 3492 | 3492 | 3492 | 0 |
-| openlibrary.org/ | 4173 | 2561 | 3385 | 3299 | 3299 | 3299 | 3299 | 0 |
+| openlibrary.org/ | 4200 | 2556 | 3380 | 3294 | 3294 | 3294 | 3294 | 0 |
 | nodejs.org/en | 1464 | 1096 | 1544 | 1348 | 1040 | 1348 | 1348 | 0 |
-| getbootstrap.com/docs/5.3/getting-started/introduction/ | 4792 | 3219 | 4376 | 3668 | 2914 | 3668 | 3917 | 10 |
-| webscraper.io/test-sites/e-commerce/allinone | 988 | 629 | 782 | 725 | 725 | 725 | 725 | 0 |
+| getbootstrap.com/docs/5.3/getting-started/introduction/ | 4799 | 3221 | 4434 | 3670 | 2913 | 3669 | 3918 | 10 |
+| webscraper.io/test-sites/e-commerce/allinone | 1001 | 635 | 791 | 731 | 731 | 731 | 731 | 0 |
 | en.wiktionary.org/wiki/serendipity | 5112 | 2563 | 3586 | 3273 | 3133 | 3273 | 3435 | 9 |
 | www.selenium.dev/selenium/web/web-form.html | 303 | 217 | 302 | 301 | 301 | 301 | 301 | 0 |
 | www.iana.org/ | 1096 | 720 | 989 | 973 | 973 | 973 | 973 | 0 |
-| developer.mozilla.org/en-US/ | 3182 | 2010 | 2672 | 2525 | 2465 | 2465 | 2465 | 0 |
+| developer.mozilla.org/en-US/ | 3182 | 1966 | 2672 | 2465 | 2465 | 2465 | 2465 | 0 |

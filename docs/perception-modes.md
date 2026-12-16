@@ -36,10 +36,10 @@ through `ReflectSession` (the object behind `get_ui_snapshot`):
 
 | Comparison (vs Playwright ARIA) | Median |
 |---|---:|
-| `get_ui_snapshot` as served: `bare`, `#id` handles, long lists folded | **28.4%** |
-| the same with every folded list expanded (equal information) | **24.6%** |
+| `get_ui_snapshot` as served: `bare`, `#id` handles, long lists folded | **28.6%** |
+| the same with every folded list expanded (equal information) | **24.8%** |
 | `outline`, with handles | **38.1%** |
-| `bare` without handles (encoding only; not what an agent receives) | 41.2% |
+| `bare` without handles (encoding only; not what an agent receives) | 41.4% |
 
 The first row is the one that counts for an agent, and it is below the 30%
 gate. The last row is the comparison the earlier 40.8% headline used: it left

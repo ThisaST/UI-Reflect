@@ -96,6 +96,10 @@ async function agentPath(
     for (const id of ids) await session.act(id, "click");
     ir = (await session.snapshot({})).ir; // no url: a url would reset expansions
   }
+  // A sentinel without a handle cannot be expanded at all: fail loudly rather
+  // than report a partly folded page as "expanded".
+  const unexpandable = ir.match(/^.*…×\d+ more.*$/m);
+  if (unexpandable) throw new Error(`sentinel with no handle: ${unexpandable[0].trim()}`);
   return { agent, expanded: measureTokens(ir, "o200k_base"), hidden };
 }
 
