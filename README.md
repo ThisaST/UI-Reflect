@@ -43,7 +43,7 @@ success, we publish the negative result and pivot.
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
 | [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **below the 30% gate** on agent snapshots (28.6% median vs real ARIA, 24.8% with lists expanded, N=18 pages; re-measured 2026-12-16); 50-task success sweep on Claude Opus 5.5 after fixes: A 50/50 vs B 47/50 (same tasks that informed the fixes; held-out set still needed) |
 
-**235 tests** across the workspace. **The token half of the go/no-go is below
+**236 tests** across the workspace. **The token half of the go/no-go is below
 the gate on the snapshot agents actually receive.** Re-measured 2026-12-16 on
 18 live pages (o200k, Playwright's ARIA snapshot captured in the same loop),
 the median saving against Playwright's real ARIA snapshot is:
