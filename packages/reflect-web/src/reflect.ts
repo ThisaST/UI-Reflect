@@ -55,6 +55,8 @@ export interface ReflectOptions {
   onOpaqueRegion?: (backendId: number, bbox: BBox | undefined) => void;
   /** Snapshot version to stamp on the tree. */
   version?: number;
+  /** Parent ids whose `…×N more` collapse is lifted (see schema `sentinelParent`). */
+  expand?: ReadonlySet<string>;
 }
 
 export interface ReflectResult {
@@ -228,7 +230,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
 
   // Canonical structural pruning lives in the schema package so the wire tree is
   // pruned exactly once and both sides agree.
-  const tree = prune(rawTree);
+  const tree = prune(rawTree, { expand: opts.expand });
 
   // Keep the resolution map in sync with pruned-away ids.
   const survivingIds = new Set(tree.nodes.map((n) => n.id));

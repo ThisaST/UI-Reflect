@@ -45,7 +45,9 @@ export {
   DEDUP_KEEP,
   AFF_ORDER,
   prune,
+  sentinelParent,
 } from "./prune.js";
+export type { PruneOptions } from "./prune.js";
 
 export {
   serializeText,

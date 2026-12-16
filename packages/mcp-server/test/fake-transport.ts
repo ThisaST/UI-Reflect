@@ -96,6 +96,26 @@ export function shopTreeA(): { nodes: AXNodeLite[] } {
   };
 }
 
+/** A category sidebar: 20 unnamed list items, each with a different link. */
+export function categoryTree(): { nodes: AXNodeLite[] } {
+  const items: AXNodeLite[] = [];
+  const ids: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const item = String(100 + i);
+    const link = String(200 + i);
+    ids.push(item);
+    items.push(node(item, "listitem", { backendDOMNodeId: Number(item), childIds: [link] }));
+    items.push(node(link, "link", { name: `Category ${i}`, backendDOMNodeId: Number(link) }));
+  }
+  return {
+    nodes: [
+      node("1", "RootWebArea", { name: "Books", backendDOMNodeId: 1, childIds: ["2"] }),
+      node("2", "list", { backendDOMNodeId: 2, childIds: ids }),
+      ...items,
+    ],
+  };
+}
+
 /** Same page after an action: button relabeled + a Cart link added. */
 export function shopTreeB(): { nodes: AXNodeLite[] } {
   return {

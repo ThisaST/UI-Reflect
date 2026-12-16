@@ -18,6 +18,8 @@ export interface ReflectPageOptions {
   version?: number;
   /** Milliseconds to wait after navigation for the page to settle. */
   settleMs?: number;
+  /** Parent ids whose `…×N more` collapse is lifted (see schema `sentinelParent`). */
+  expand?: ReadonlySet<string>;
 }
 
 export interface ReflectPageResult extends ReflectResult {
@@ -105,6 +107,7 @@ export async function reflectPage(
     geometry,
     viewport,
     version: opts.version,
+    expand: opts.expand,
   });
 
   return { ...result, rawAX };

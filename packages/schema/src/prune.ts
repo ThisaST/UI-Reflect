@@ -115,12 +115,30 @@ function sameShape(a: UINode, b: UINode): boolean {
   return (a.aff ?? []).join("") === (b.aff ?? []).join("");
 }
 
+/** Sentinel ids are `<parentId>~more<seq>`; this returns `<parentId>`. */
+const SENTINEL_RE = /^(.+)~more\d+$/;
+
 /**
- * Rule 4 — sibling dedup. For a run of >10 visually-identical children, keep
- * the first 3 and replace the rest with one sentinel `…×N more` node. The full
- * list stays fetchable via `describe_element` (the sentinel is not the truth).
+ * The parent id a collapse sentinel stands for, or undefined if `id` is not a
+ * sentinel. Pass that parent id in `PruneOptions.expand` to get the list back
+ * in full (the MCP server does this when an agent acts on the sentinel).
  */
-function dedupSiblings(tree: UITree): UITree {
+export function sentinelParent(id: string): string | undefined {
+  return SENTINEL_RE.exec(id)?.[1];
+}
+
+/**
+ * Rule 4 — sibling dedup. For a run of >10 shape-identical children, keep the
+ * first 3 and replace the rest with one sentinel `…×N more` node. Shape is the
+ * child's OWN role/name/affordances, so a run of unnamed list items whose
+ * links differ still collapses: the sentinel is a deferral, not proof the
+ * hidden items are uninteresting. Parents listed in `expand` are left whole —
+ * that is how a collapsed list is fetched (act on the sentinel's id).
+ */
+function dedupSiblings(input: UITree, expand: ReadonlySet<string> = new Set()): UITree {
+  // Work on shallow copies of the parents: the loop below rewrites `ch`, and
+  // prune() must never mutate the caller's tree.
+  const tree: UITree = { ...input, nodes: input.nodes.map((n) => (n.ch ? { ...n } : n)) };
   const byId = new Map(tree.nodes.map((n) => [n.id, n]));
   const keep = new Set<string>();
   const sentinels: UINode[] = [];
@@ -129,6 +147,7 @@ function dedupSiblings(tree: UITree): UITree {
   for (const parent of tree.nodes) {
     const ch = parent.ch;
     if (!ch || ch.length <= DEDUP_THRESHOLD) continue;
+    if (expand.has(parent.id)) continue;
 
     const newCh: string[] = [];
     let i = 0;
@@ -289,16 +308,21 @@ function clampText(tree: UITree): UITree {
 /** Freeze the affordance array order for stable output. */
 export const AFF_ORDER: Aff[] = ["c", "t", "s", "f", "h"];
 
+export interface PruneOptions {
+  /** Parent ids whose children must not be collapsed into a `…×N more` sentinel. */
+  expand?: ReadonlySet<string>;
+}
+
 /**
  * Apply the full structural pruning pipeline. Order matters: drop label echoes
  * first (so an emptied label wrapper can then collapse), collapse wrappers,
  * drop invisible, dedup, clamp text.
  */
-export function prune(tree: UITree): UITree {
+export function prune(tree: UITree, opts: PruneOptions = {}): UITree {
   let t = dropLabelEchoes(tree);
   t = collapseWrappers(t);
   t = dropInvisible(t);
-  t = dedupSiblings(t);
+  t = dedupSiblings(t, opts.expand);
   t = clampText(t);
   return t;
 }

@@ -142,7 +142,7 @@ export function formatAction(a: LiveAction): string {
  * this keeps narrative sentences that happen to start with a verb from parsing
  * as actions.
  */
-const TARGET_RE = /^(#?[\w.-]+|[A-Za-z]+\s+"[^"]+"|"[^"]+")$/;
+const TARGET_RE = /^(#?[\w.~-]+|[A-Za-z]+\s+"[^"]*"|"[^"]+")$/;
 
 /** Parse ONE cleaned line into an action, or null. */
 function lineToAction(rawLine: string): LiveAction | null {
@@ -257,7 +257,9 @@ const ARM_PERCEPTION_DOC: Record<"A" | "B", { format: string; target: string }> 
     target: [
       "<target> is the id WITHOUT the '#', e.g. `click e12`. Only ids present in",
       "the LATEST perception are valid — ids change between snapshots, so never",
-      "reuse an id from an older snapshot.",
+      "reuse an id from an older snapshot. A line reading `…×N more #e17~more0`",
+      "stands for N collapsed list items: `click e17~more0` expands that list in",
+      "the next perception.",
     ].join("\n"),
   },
   B: {
@@ -269,7 +271,9 @@ const ARM_PERCEPTION_DOC: Record<"A" | "B", { format: string; target: string }> 
     target: [
       '<target> is `<role> "<accessible name>"`, e.g. `click link "Pricing"` or',
       'type textbox "Search" :: shoes`. Use the role and a distinctive substring',
-      "of the name exactly as they appear in the snapshot.",
+      "of the name exactly as they appear in the snapshot. For an element with no",
+      'accessible name use an empty name, e.g. `click checkbox ""`: it targets the',
+      "first unnamed element of that role.",
     ].join("\n"),
   },
 };

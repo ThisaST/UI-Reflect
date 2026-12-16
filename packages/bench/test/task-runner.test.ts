@@ -44,6 +44,19 @@ const TASK: Task = {
   successRubric: "Answer contains the heading text.",
 };
 
+describe("parseAction — targets the sweep showed were wrongly rejected", () => {
+  it("accepts a collapse-sentinel id", () => {
+    expect(parseAction("click e17~more0")).toEqual({ kind: "click", target: "e17~more0" });
+  });
+  it("accepts an empty-name role target", () => {
+    expect(parseAction('type spinbutton "" :: 42')).toEqual({ kind: "type", target: 'spinbutton ""', text: "42" });
+    expect(parseAction('click checkbox ""')).toEqual({ kind: "click", target: 'checkbox ""' });
+  });
+  it("still rejects an empty bare-text target", () => {
+    expect(parseAction('click ""')).toBeNull();
+  });
+});
+
 describe("parseAction", () => {
   it("parses the plain grammar", () => {
     expect(parseAction("click e12")).toEqual({ kind: "click", target: "e12" });

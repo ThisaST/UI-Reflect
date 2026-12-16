@@ -71,8 +71,34 @@ export class ArmADriver implements ArmDriver {
  * judge sees identically-shaped evidence regardless of arm. `innerText` (not
  * `textContent`) because it respects visibility and layout, i.e. it reflects
  * what a user would actually see.
+ *
+ * innerText carries no form state (a checked box or a typed value is invisible
+ * in it), so a FORM STATE section comes first: one line per visible input, select
+ * or textarea with its label and current value / checked state. Without it the
+ * judge could not verify form tasks for either arm.
  */
-const GROUND_TRUTH_EXPR = "document.body ? document.body.innerText : ''";
+export const GROUND_TRUTH_EXPR = `(() => {
+  const text = document.body ? document.body.innerText : "";
+  const label = (el) => {
+    const l = el.labels && el.labels[0] ? el.labels[0].innerText : "";
+    return (el.getAttribute("aria-label") || l || el.placeholder || el.name || el.id || "").trim().slice(0, 60);
+  };
+  const lines = [];
+  for (const el of document.querySelectorAll("input, select, textarea")) {
+    if (lines.length >= 100) break;
+    const type = (el.type || el.tagName).toLowerCase();
+    if (type === "hidden" || type === "submit" || type === "button" || type === "reset" || type === "image") continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) continue;
+    const state = type === "checkbox" || type === "radio"
+      ? (el.checked ? "checked" : "unchecked")
+      : JSON.stringify(String(el.value).slice(0, 200));
+    lines.push("- " + type + ' "' + label(el) + '": ' + state);
+  }
+  // Form state first: the judge's page excerpt is length-capped, and a long
+  // page must not push the form state out of it.
+  return lines.length ? "=== FORM STATE ===\\n" + lines.join("\\n") + "\\n\\n=== PAGE TEXT ===\\n" + text : text;
+})()`;
 
 /* ------------------------------- Arm B ---------------------------------- */
 
@@ -88,7 +114,7 @@ export interface LiveLocator {
 export interface LivePage {
   goto(url: string, opts?: { waitUntil?: "load" | "domcontentloaded"; timeout?: number }): Promise<unknown>;
   locator(selector: string): { ariaSnapshot(): Promise<string> };
-  getByRole(role: string, opts?: { name?: string }): LiveLocator;
+  getByRole(role: string, opts?: { name?: string | RegExp; exact?: boolean }): LiveLocator;
   getByText(text: string): LiveLocator;
   mouse: { wheel(dx: number, dy: number): Promise<void> };
   evaluate(expression: string): Promise<unknown>;
@@ -110,11 +136,18 @@ export class ArmBDriver implements ArmDriver {
     return this.page.locator("body").ariaSnapshot();
   }
 
-  /** `role "name"` → getByRole(role, { name }); bare text falls back to getByText. */
+  /**
+   * `role "name"` → getByRole(role, { name }); `role ""` → the first element of
+   * that role with NO accessible name (ARIA snapshots print unnamed elements as
+   * a bare role, so that is the only handle the agent has); bare text falls
+   * back to getByText.
+   */
   private resolve(target: string): LiveLocator {
-    const m = /^([A-Za-z]+)\s+"([\s\S]+)"\s*$/.exec(target.trim());
+    const m = /^([A-Za-z]+)\s+"([\s\S]*)"\s*$/.exec(target.trim());
     if (m) {
-      return this.page.getByRole(m[1]!.toLowerCase(), { name: m[2]! }).first();
+      const role = m[1]!.toLowerCase();
+      if (m[2] === "") return this.page.getByRole(role, { name: /^$/ }).first();
+      return this.page.getByRole(role, { name: m[2]! }).first();
     }
     return this.page.getByText(target.trim().replace(/^"|"$/g, "")).first();
   }

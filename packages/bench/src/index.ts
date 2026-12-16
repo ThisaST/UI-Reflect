@@ -87,7 +87,7 @@ export type { BudgetSnapshot } from "./budget.js";
 export { BudgetGuard, costUsd } from "./budget.js";
 
 export type { LivePage, LiveLocator } from "./live-drivers.js";
-export { ArmADriver, ArmBDriver } from "./live-drivers.js";
+export { ArmADriver, ArmBDriver, GROUND_TRUTH_EXPR } from "./live-drivers.js";
 
 export { makeLlmJudge, parseJudgeReply } from "./judge.js";
 
