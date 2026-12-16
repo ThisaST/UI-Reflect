@@ -35,6 +35,16 @@ describe("MCP protocol round-trip", () => {
     expect(names).toEqual(["act", "describe_element", "get_ui_diff", "get_ui_snapshot"]);
   });
 
+  it("reports the package's real version in serverInfo", async () => {
+    const fake = new FakeTransport();
+    fake.axTree = shopTreeA();
+    const client = await connectedClient(fake);
+    const { readFileSync } = await import("node:fs");
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    expect(client.getServerVersion()).toMatchObject({ name: "ui-reflect", version: pkg.version });
+    expect(pkg.version).not.toBe("0.0.0");
+  });
+
   it("get_ui_snapshot returns the untrusted IR envelope over the wire", async () => {
     const fake = new FakeTransport();
     fake.axTree = shopTreeA();

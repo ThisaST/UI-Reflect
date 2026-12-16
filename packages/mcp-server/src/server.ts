@@ -6,9 +6,13 @@
  * tool RESULT only.
  */
 
+import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ReflectSession, UnknownElementError, type Action } from "./session.js";
+
+/** Reported in MCP serverInfo; read from package.json so it tracks releases. */
+const VERSION = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
 
 /** JSON text result helper. */
 function json(value: unknown) {
@@ -21,7 +25,7 @@ function fail(message: string) {
 }
 
 export function buildServer(session: ReflectSession): McpServer {
-  const server = new McpServer({ name: "ui-reflect", version: "0.0.0" });
+  const server = new McpServer({ name: "ui-reflect", version: VERSION });
 
   server.tool(
     "get_ui_snapshot",

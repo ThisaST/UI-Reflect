@@ -59,12 +59,11 @@ pnpm --filter @ui-reflect/mcp-server start
 #    env: UIR_CHROME_HOST (default localhost), UIR_CHROME_PORT (default 9222)
 ```
 
-Point an MCP client at `node --experimental-strip-types bin/server.ts`, or
-inspect with:
+Point an MCP client at `npx -y @ui-reflect/mcp-server` (once published) or, from
+a built checkout, `node packages/mcp-server/dist/cli.js`. Inspect with:
 
 ```bash
-npx @modelcontextprotocol/inspector node --experimental-strip-types \
-  packages/mcp-server/bin/server.ts
+npx @modelcontextprotocol/inspector node packages/mcp-server/dist/cli.js
 ```
 
 ## Phase 3 gate (human, real browser)

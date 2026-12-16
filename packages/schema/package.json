@@ -1,8 +1,33 @@
 {
   "name": "@ui-reflect/schema",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Compact UI reflection IR — canonical node schema, serializer, pruning, diff, token metering and A2UI export",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ThisaST/UI-Reflect.git",
+    "directory": "packages/schema"
+  },
+  "homepage": "https://github.com/ThisaST/UI-Reflect/tree/main/packages/schema#readme",
+  "bugs": {
+    "url": "https://github.com/ThisaST/UI-Reflect/issues"
+  },
+  "keywords": [
+    "ui",
+    "accessibility",
+    "ai-agents",
+    "llm",
+    "token-efficiency",
+    "a2ui"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -15,7 +40,8 @@
   },
   "files": [
     "dist",
-    "fixtures"
+    "fixtures",
+    "src"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",

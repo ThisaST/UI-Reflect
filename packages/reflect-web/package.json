@@ -1,8 +1,32 @@
 {
   "name": "@ui-reflect/reflect-web",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "CDP web reflector: maps a live page's accessibility tree into the UI-Reflect compact IR",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ThisaST/UI-Reflect.git",
+    "directory": "packages/reflect-web"
+  },
+  "homepage": "https://github.com/ThisaST/UI-Reflect/tree/main/packages/reflect-web#readme",
+  "bugs": {
+    "url": "https://github.com/ThisaST/UI-Reflect/issues"
+  },
+  "keywords": [
+    "cdp",
+    "chrome-devtools-protocol",
+    "accessibility-tree",
+    "ai-agents",
+    "web-automation"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,7 +41,10 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist"],
+  "files": [
+    "dist",
+    "src"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",

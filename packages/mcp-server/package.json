@@ -1,8 +1,32 @@
 {
   "name": "@ui-reflect/mcp-server",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "MCP server exposing UI-Reflect IR tools: get_ui_snapshot, get_ui_diff, describe_element, act",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ThisaST/UI-Reflect.git",
+    "directory": "packages/mcp-server"
+  },
+  "homepage": "https://github.com/ThisaST/UI-Reflect/tree/main/packages/mcp-server#readme",
+  "bugs": {
+    "url": "https://github.com/ThisaST/UI-Reflect/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "browser-automation",
+    "accessibility"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "sideEffects": true,
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -14,15 +38,18 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "ui-reflect-mcp": "bin/server.ts"
+    "ui-reflect-mcp": "./dist/cli.js"
   },
-  "files": ["dist", "bin"],
+  "files": [
+    "dist",
+    "src"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "start": "pnpm build && node --experimental-strip-types bin/server.ts",
+    "start": "pnpm build && node dist/cli.js",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
