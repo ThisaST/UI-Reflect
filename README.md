@@ -59,15 +59,20 @@ because it discards short factual text we measured to be answer-bearing. See
 The MCP server exposes four tools to any MCP client (Claude Code/Desktop, MCP
 Inspector). It **launches its own headless browser** — no manual browser step.
 
-1. Build once: `pnpm install && pnpm build`
-2. Register it (already committed here as [`.mcp.json`](.mcp.json)):
+1. Register it with your MCP client. Once `@ui-reflect/mcp-server` is on npm
+   (not published yet; see [`RELEASING.md`](RELEASING.md)):
+   ```json
+   { "mcpServers": { "ui-reflect": { "command": "npx", "args": ["-y", "@ui-reflect/mcp-server"] } } }
+   ```
+2. From a checkout, build once (`pnpm install && pnpm build`) and point the
+   client at the compiled entry (the repo's [`.mcp.json`](.mcp.json) uses the
+   equivalent `bin/server.ts` dev wrapper):
    ```json
    {
      "mcpServers": {
        "ui-reflect": {
          "command": "node",
-         "args": ["--experimental-strip-types",
-                  "<repo>/packages/mcp-server/bin/server.ts"]
+         "args": ["<repo>/packages/mcp-server/dist/cli.js"]
        }
      }
    }

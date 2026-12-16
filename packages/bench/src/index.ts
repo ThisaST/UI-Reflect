@@ -80,6 +80,9 @@ export {
   projectSweepCostUsd,
 } from "./openai-model.js";
 
+export type { AnthropicModelOptions, ClaudeEffort, MessagesClient } from "./anthropic-model.js";
+export { AnthropicModel, ANTHROPIC_PRICE_TABLE, classifyError } from "./anthropic-model.js";
+
 export type { BudgetSnapshot } from "./budget.js";
 export { BudgetGuard, costUsd } from "./budget.js";
 

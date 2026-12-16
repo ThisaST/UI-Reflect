@@ -31,9 +31,10 @@
     "session-bench": "pnpm build && node --experimental-strip-types bin/session-bench.ts"
   },
   "dependencies": {
-    "@ui-reflect/schema": "workspace:*",
-    "@ui-reflect/reflect-web": "workspace:*",
+    "@anthropic-ai/sdk": "^1.21.0",
     "@ui-reflect/mcp-server": "workspace:*",
+    "@ui-reflect/reflect-web": "workspace:*",
+    "@ui-reflect/schema": "workspace:*",
     "playwright-core": "^1.49.0"
   },
   "devDependencies": {

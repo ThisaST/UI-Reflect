@@ -323,8 +323,7 @@ step. It's already registered for this repo in [`.mcp.json`](../.mcp.json):
   "mcpServers": {
     "ui-reflect": {
       "command": "node",
-      "args": ["--experimental-strip-types",
-               "<repo>/packages/mcp-server/bin/server.ts"]
+      "args": ["<repo>/packages/mcp-server/dist/cli.js"]
     }
   }
 }
@@ -334,7 +333,7 @@ step. It's already registered for this repo in [`.mcp.json`](../.mcp.json):
   and approve the server when prompted.
 - **Claude Desktop** — add the same block to `claude_desktop_config.json`.
 - **MCP Inspector** —
-  `npx @modelcontextprotocol/inspector node --experimental-strip-types packages/mcp-server/bin/server.ts`
+  `npx @modelcontextprotocol/inspector node packages/mcp-server/dist/cli.js`
 
 Then just ask in natural language: *"Open example.com and tell me the cheapest
 plan"*, *"Fill the signup form and submit it"*, *"List any buttons or inputs
@@ -446,6 +445,13 @@ pnpm --filter @ui-reflect/bench token-table [url ...] [--port 9222]
 OLLAMA_API_KEY=... pnpm --filter @ui-reflect/bench task-bench \
   [--model minimax-m3] [--judge gpt-oss:120b] [--arms A,B] \
   [--limit N] [--max-steps 15] [--out report]
+
+# Same, on Claude (metered: needs a hard --budget-usd cap shared by agent + judge;
+# --effort sets output_config.effort, default medium; no refusal fallback, so
+# each arm runs on exactly one model).
+ANTHROPIC_API_KEY=... pnpm --filter @ui-reflect/bench task-bench \
+  --provider anthropic --model claude-opus-5-5 --judge claude-opus-5-5 \
+  --budget-usd 60 [--effort medium] --out report/claude-opus-5-5
 
 # Start the MCP server standalone (self-launches a browser)
 pnpm --filter @ui-reflect/mcp-server start

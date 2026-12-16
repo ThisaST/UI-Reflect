@@ -4,8 +4,10 @@
  * snapshot) agents over the same self-launched managed browser, grades each
  * episode with an LLM judge, and writes the report + full transcripts.
  *
- * Costs REAL API usage. Requires OLLAMA_API_KEY (Ollama cloud, OpenAI-compatible
- * endpoint). Arms are interleaved per task (A,B per task, not all-A then all-B)
+ * Costs REAL API usage. Needs the provider's key in the environment:
+ * ANTHROPIC_API_KEY (--provider anthropic, Claude via the official SDK),
+ * OPENAI_API_KEY (--provider openai) or OLLAMA_API_KEY (default, Ollama cloud).
+ * Metered providers (anthropic, openai) run under a hard --budget-usd cap. Arms are interleaved per task (A,B per task, not all-A then all-B)
  * so live-site drift doesn't bias one arm.
  *
  * Usage:
@@ -13,6 +15,9 @@
  *     [--model deepseek-v4-flash] [--judge deepseek-v4-pro] \
  *     [--tasks tasks/live-tasks.json] [--arms A,B] [--limit N] [--offset N] \
  *     [--max-steps 15] [--settle-ms 800] [--out report]
+ *   ANTHROPIC_API_KEY=... pnpm --filter @ui-reflect/bench task-bench \
+ *     --provider anthropic --model claude-opus-5-5 --judge claude-opus-5-5 \
+ *     --budget-usd 60 [--effort medium] --out report/claude-opus-5-5
  *
  * Imports the BUILT dist (runs under `node --experimental-strip-types`, which
  * does not rewrite relative .ts imports — same convention as token-table.ts).
@@ -25,6 +30,7 @@ import { connectCDP } from "@ui-reflect/reflect-web/node";
 import { launchBrowser } from "@ui-reflect/mcp-server";
 import { chromium } from "playwright-core";
 import {
+  AnthropicModel,
   ArmADriver,
   ArmBDriver,
   BudgetGuard,
@@ -52,19 +58,26 @@ function flag(name: string): string | undefined {
 
 async function main(): Promise<void> {
   const provider = (flag("--provider") ?? "ollama").toLowerCase();
-  if (provider !== "ollama" && provider !== "openai") {
-    console.error(`unknown --provider "${provider}" (expected: ollama | openai)`);
+  if (provider !== "ollama" && provider !== "openai" && provider !== "anthropic") {
+    console.error(`unknown --provider "${provider}" (expected: ollama | openai | anthropic)`);
     process.exit(1);
   }
-  const keyEnv = provider === "openai" ? "OPENAI_API_KEY" : "OLLAMA_API_KEY";
+  const keyEnv =
+    provider === "openai" ? "OPENAI_API_KEY" : provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OLLAMA_API_KEY";
   if (!process.env[keyEnv]) {
     console.error(`${keyEnv} is not set — refusing to start a paid run.`);
     console.error(`Set it in your shell (never in a file): export ${keyEnv}=...`);
     process.exit(1);
   }
 
-  const modelId = flag("--model") ?? (provider === "openai" ? "gpt-4o-mini" : "minimax-m3");
-  const judgeId = flag("--judge") ?? (provider === "openai" ? "gpt-4o-mini" : "gpt-oss:120b");
+  const defaults: Record<string, [string, string]> = {
+    openai: ["gpt-4o-mini", "gpt-4o-mini"],
+    anthropic: ["claude-opus-5-5", "claude-opus-5-5"],
+    ollama: ["minimax-m3", "gpt-oss:120b"],
+  };
+  const modelId = flag("--model") ?? defaults[provider]![0];
+  const judgeId = flag("--judge") ?? defaults[provider]![1];
+  const effort = (flag("--effort") ?? "medium") as "low" | "medium" | "high" | "xhigh" | "max";
   const tasksPath = resolve(here, flag("--tasks") ?? "../tasks/live-tasks.json");
   const arms = (flag("--arms") ?? "A,B").split(",").map((s) => s.trim().toUpperCase()) as ArmId[];
   const limit = Number(flag("--limit") ?? Infinity);
@@ -86,15 +99,32 @@ async function main(): Promise<void> {
   let model;
   let judgeModel;
   let budget: BudgetGuard | undefined;
-  if (provider === "openai") {
+  const priceIn = flag("--price-in");
+  const priceOut = flag("--price-out");
+  const priceOverride =
+    priceIn !== undefined && priceOut !== undefined
+      ? { input: Number(priceIn), output: Number(priceOut) }
+      : undefined;
+  if (provider === "anthropic") {
     const budgetUsd = Number(flag("--budget-usd") ?? 3);
     budget = new BudgetGuard(budgetUsd);
-    const priceIn = flag("--price-in");
-    const priceOut = flag("--price-out");
-    const priceOverride =
-      priceIn !== undefined && priceOut !== undefined
-        ? { input: Number(priceIn), output: Number(priceOut) }
-        : undefined;
+    model = new AnthropicModel(modelId, {
+      budget,
+      effort,
+      ...(priceOverride ? { pricePerMTokens: priceOverride } : {}),
+    });
+    judgeModel = new AnthropicModel(judgeId, {
+      budget,
+      effort,
+      ...(priceOverride ? { pricePerMTokens: priceOverride } : {}),
+    });
+    console.log(
+      `budget: HARD cap $${budgetUsd.toFixed(2)} shared by agent+judge | effort=${effort} | ` +
+        `agent $${model.pricePerMTokens.input}/$${model.pricePerMTokens.output} per 1M in/out`,
+    );
+  } else if (provider === "openai") {
+    const budgetUsd = Number(flag("--budget-usd") ?? 3);
+    budget = new BudgetGuard(budgetUsd);
     model = new OpenAIModel(modelId, { budget, ...(priceOverride ? { pricePerMTokens: priceOverride } : {}) });
     judgeModel = new OpenAIModel(judgeId, {
       budget,
@@ -210,7 +240,11 @@ async function main(): Promise<void> {
     dateISO: new Date().toISOString().slice(0, 10),
     maxSteps,
     notes: [
-      "provider: Ollama cloud (subscription billing — USD column is 0; token counts are the cost signal)",
+      provider === "anthropic"
+        ? `provider: Anthropic Messages API (metered; effort=${effort}; adaptive thinking; no refusal fallback, so one model per arm). Perception tokens are the o200k-proportional share of Claude's billed input`
+        : provider === "openai"
+          ? "provider: OpenAI (metered)"
+          : "provider: Ollama cloud (subscription billing — USD column is 0; token counts are the cost signal)",
       "tasks: hand-curated Online-Mind2Web-STYLE login-free set (the official OM2W task list is auth-gated on HuggingFace); documented deviation",
       "Arm A ran in full-snapshot-per-step mode; get_ui_diff would reduce Arm A further and is unexercised here",
       "Arm C (raw AXTree) excluded from task runs — it is the token-table strawman; the gate is A vs B",
@@ -223,6 +257,13 @@ async function main(): Promise<void> {
   writeFileSync(join(outDir, "task-success.csv"), csv);
 
   console.log(`\nwrote ${join(outDir, "task-success.md")} and .csv (+ transcripts/)`);
+  if (budget) {
+    const s = budget.snapshot();
+    console.log(
+      `spend: $${s.spentUsd.toFixed(4)} of $${s.capUsd.toFixed(2)} cap over ${s.calls} calls ` +
+        `(${s.inputTokens} in / ${s.outputTokens} out tokens)`,
+    );
+  }
   const summaries = summarizeTasks(results);
   if (summaries.some((s) => s.arm === "A") && summaries.some((s) => s.arm === "B")) {
     console.log(`\nGATE: ${taskGate(summaries, results).detail}`);
