@@ -41,9 +41,9 @@ success, we publish the negative result and pivot.
 | [`@ui-reflect/schema`](packages/schema) | ✅ | Node types, compact JSON + text serializers, diff, token accounting, A2UI export |
 | [`@ui-reflect/reflect-web`](packages/reflect-web) | ✅ | CDP reflector + pruning pipeline; verified on live pages |
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
-| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **passes** (40.8% median vs real ARIA, 41.8% vs `agent-browser`, N=18 pages); pilot task-success sweep shows no detectable difference (N=10, underpowered) — 50-task sweep in progress |
+| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **passes** (40.8% median vs real ARIA, 41.8% vs `agent-browser`, N=18 pages); 50-task success sweep on Claude Opus 5.5: A 45/50 vs B 46/50, no detectable difference (underpowered for the 3-point margin) |
 
-**202 tests** across the workspace. The **token half of the go/no-go passes**:
+**222 tests** across the workspace. The **token half of the go/no-go passes**:
 against Playwright's real ARIA snapshot the default `bare` format is **40.8%
 lighter at the median (N=18 live pages)** — gate is ≥30%. The spread is wide and
 honest: +94% on Hacker News and +87% on content listings, +62–72% on Wikipedia
@@ -130,7 +130,7 @@ real API budgets.
 - ✅ **P1** — schema expresses diverse pages at ≤25 tokens/node (fixtures avg ~22)
 - ✅ **P2** — reflector runs on live pages (example.com, HN, Wikipedia) without crashing
 - ✅ **P3** — an MCP client drives a live page using only the IR tools (snapshot → act → diff)
-- 🟡 **P4 (GO/NO-GO)** — token half **PASS at headline scale** (40.8% median for the default `bare` mode vs real ARIA, N=18 live pages; 41.8% vs `agent-browser` at equal information); task-success pilot shows **no detectable difference** (N=10 live tasks, `minimax-m3` via Ollama cloud: A 8/10 vs B 8/10, McNemar p=1.00, paired 95% CI ±21.8 pts — underpowered for the 3-point margin) at −73.2% median perception tokens; the 50-task sweep is in progress (paced by free-tier API quota windows)
+- 🟡 **P4 (GO/NO-GO)** — token half **PASS at headline scale** (40.8% median for the default `bare` mode vs real ARIA, N=18 live pages; 41.8% vs `agent-browser` at equal information); 50-task success sweep on **Claude Opus 5.5** (agent and judge, effort medium) shows **no detectable difference**: A 45/50 (90%) vs B 46/50 (92%), Δ −2.0 pts, paired 95% CI [−12.5, +8.1], McNemar p=1.00 — underpowered for the 3-point margin — at **−75.7% median perception tokens** and $4.87 vs $13.24 total spend per arm ([report](packages/bench/report/claude-opus-5-5/task-success.md)). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
 - ⚪ **P5** — open-source publish (after P4 holds at headline scale; negative results published too)
 
 Caveats kept honest:
@@ -146,8 +146,18 @@ Caveats kept honest:
   needs ~400–800 tasks. The pilot's Δ 0.0 pts carries a 95% CI of ±21.8 points —
   it is evidence of *no detectable difference*, not of equivalence, and the
   report now labels such results `UNDERPOWERED` rather than a clean PASS.
-- Still single-model (`minimax-m3`); a second model family is needed before any
-  headline claim.
+- Two model families now (`minimax-m3` pilot, Claude Opus 5.5 at N=50); both
+  show no detectable difference, neither resolves 3 points.
+- **Found in the Claude sweep — Arm A's 3 format failures are one bug.** On
+  books.toscrape.com the pruner collapses 50 category links into 3 plus a
+  `…×47 more` sentinel. The target category was among the hidden ones, and the
+  sentinel shows a `#e17~more0` handle that nothing can act on or expand. The
+  agent spent all 15 steps trying to click it. Arm B's 2 format failures are
+  the harness grammar rejecting empty-name role targets (`spinbutton ""`).
+- **Judge evidence gap:** the blinded judge reads `document.body.innerText`,
+  which holds no checkbox state or input values. Arm A's two remaining failures
+  (internet-checkboxes, internet-inputs) were graded failures for that reason,
+  not because the agent was seen to fail.
 
 ## License
 

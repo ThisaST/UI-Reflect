@@ -65,14 +65,36 @@ export function classifyFailure(r: TaskResult): FailureKind | undefined {
   if (/50[0-9] |503|Service Temporarily Unavailable|ERR_|net::|navigation failed|PERCEPTION ERROR/i.test(t)) {
     return "site-error";
   }
-  if (/-> ERROR:/.test(t)) {
-    // The agent issued actions the driver could not carry out — the classic
-    // "the format did not let me address that element" failure.
+  if (/-> ERROR:/.test(t) || rejectedTargetSteps(r.transcript) >= 2) {
+    // The agent issued actions the driver could not carry out, or kept writing
+    // actions whose target the grammar rejects (e.g. a `#e17~more0` collapse
+    // sentinel, or an empty-name role target) — either way, the format did not
+    // let it address the element it wanted. Two or more such steps, so one
+    // stray malformed reply doesn't count.
     return "addressing";
   }
   if (r.finalAnswer !== undefined) return "wrong-answer";
   if (/step budget exhausted|episode ended without/.test(t)) return "step-budget";
   return "no-answer";
+}
+
+/**
+ * Count steps where the model's reply ENDED in an action line (click/type/
+ * submit + something) that the harness still rejected as "no valid action".
+ * That is an addressing attempt with a target the grammar or perception could
+ * not express — not prose, and not a missing answer.
+ */
+export function rejectedTargetSteps(transcript: string[]): number {
+  let n = 0;
+  for (let i = 0; i + 1 < transcript.length; i++) {
+    const reply = transcript[i]!;
+    if (!reply.startsWith("model>")) continue;
+    if (!/no valid action line/.test(transcript[i + 1]!)) continue;
+    const lines = reply.slice("model>".length).trim().split("\n").map((l) => l.trim()).filter(Boolean);
+    const last = (lines[lines.length - 1] ?? "").replace(/^`+|`+$/g, "");
+    if (/^(click|type|submit)\s+\S/i.test(last)) n++;
+  }
+  return n;
 }
 
 /** Failure counts per arm, keyed by kind. */

@@ -100,5 +100,6 @@ export {
   renderTaskMarkdown,
   renderTaskCsv,
   classifyFailure,
+  rejectedTargetSteps,
   failureTaxonomy,
 } from "./task-report.js";

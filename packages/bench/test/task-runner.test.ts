@@ -19,6 +19,7 @@ import {
 import { parseJudgeReply } from "../src/judge.js";
 import {
   classifyFailure,
+  rejectedTargetSteps,
   failureTaxonomy,
   renderTaskCsv,
   renderTaskMarkdown,
@@ -484,6 +485,47 @@ describe("failure taxonomy", () => {
       transcript: ["--- step 1 ---", "503 Service Temporarily Unavailable"],
     });
     expect(classifyFailure(r)).toBe("site-error");
+  });
+
+  it("counts repeated rejected-target actions as addressing, even with a final answer", () => {
+    // Shape seen in the Claude sweep: the agent keeps trying to click a
+    // collapse sentinel the grammar rejects, then gives up with an answer.
+    const stuck = (n: number) =>
+      Array.from({ length: n }, (_, i) => [
+        `model> The category list is collapsed, so I'll expand it.\n\nclick e17~more0`,
+        `step ${i + 1}: (no valid action line in your reply — reply with exactly one action)`,
+      ]).flat();
+    const r = fakeResult({ success: false, finalAnswer: "could not find it", transcript: stuck(3) });
+    expect(rejectedTargetSteps(r.transcript)).toBe(3);
+    expect(classifyFailure(r)).toBe("addressing");
+
+    // An empty-name role target counts the same way.
+    const b = fakeResult({
+      success: false,
+      transcript: [
+        `model> Unnamed spinbutton.\n\ntype spinbutton "" :: 42`,
+        "step 1: (no valid action line in your reply — reply with exactly one action)",
+        `model> Again.\n\ntype spinbutton "" :: 42`,
+        "step 2: (no valid action line in your reply — reply with exactly one action)",
+        "step budget exhausted",
+      ],
+    });
+    expect(classifyFailure(b)).toBe("addressing");
+  });
+
+  it("does not treat one malformed reply or plain prose as addressing", () => {
+    const r = fakeResult({
+      success: false,
+      finalAnswer: "12",
+      transcript: [
+        `model> I think the answer is twelve.`,
+        "step 1: (no valid action line in your reply — reply with exactly one action)",
+        `model> click e17~more0`,
+        "step 2: (no valid action line in your reply — reply with exactly one action)",
+      ],
+    });
+    expect(rejectedTargetSteps(r.transcript)).toBe(1);
+    expect(classifyFailure(r)).toBe("wrong-answer");
   });
 
   it("separates a wrong answer from a perception failure", () => {

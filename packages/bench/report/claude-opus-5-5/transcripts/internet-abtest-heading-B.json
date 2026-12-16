@@ -1,0 +1,24 @@
+{
+  "taskId": "internet-abtest-heading",
+  "arm": "B",
+  "success": true,
+  "judgeRationale": "The final page perception shows the main heading 'A/B Test Control', which exactly matches the agent's final answer 'A/B Test Control'.",
+  "steps": 1,
+  "perceptionInputTokens": 271,
+  "otherInputTokens": 443,
+  "outputTokens": 30,
+  "wallClockMs": 3166,
+  "usd": 0.003456,
+  "finalAnswer": "A/B Test Control",
+  "judgeBlinded": true,
+  "transcript": [
+    "TASK internet-abtest-heading | ARM B | model claude-opus-5-5",
+    "GOAL: Report the exact main heading shown on this A/B test page.",
+    "START: https://the-internet.herokuapp.com/abtest",
+    "--- step 1: perception (177 o200k tok) ---",
+    "- link \"Skip to content\":\n  - /url: \"#content\"\n- 'link \"The Internet: home\"':\n  - /url: /\n  - text: The Internet powered by Sauce Labs\n- region \"Messages\"\n- main:\n  - heading \"A/B Test Control\" [level=3]\n  - paragraph: Also known as split testing. This is a way in which businesses are able to simultaneously test and learn different versions of a page to see which text and/or functionality works best towards a desired outcome (e.g. a user action such as a click-through).\n- contentinfo:\n  - text: Powered by\n  - link \"Elemental Selenium\":\n    - /url: https://elementalselenium.com/\n  - text: and\n  - link \"Sauce Labs\":\n    - /url: https://saucelabs.com/",
+    "model> The main heading on the page is \"A/B Test Control\".\n\ndone :: A/B Test Control",
+    "JUDGE EVIDENCE: arm-neutral page text (blinded)",
+    "JUDGE: SUCCESS — The final page perception shows the main heading 'A/B Test Control', which exactly matches the agent's final answer 'A/B Test Control'."
+  ]
+}
