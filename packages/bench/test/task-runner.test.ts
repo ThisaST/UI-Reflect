@@ -541,6 +541,18 @@ describe("failure taxonomy", () => {
     expect(classifyFailure(r)).toBe("wrong-answer");
   });
 
+  it("does not mistake a 503 inside page content (an ISBN) for a site error", () => {
+    const r = fakeResult({
+      success: false,
+      transcript: [`- link "Borrow": /url: /borrow/ia/isbn_9781892005038?ref=ol`, "step 1: type searchbox \"Search\" :: Dune -> ok"],
+    });
+    expect(classifyFailure(r)).not.toBe("site-error");
+    const real = fakeResult({ success: false, transcript: ["HTTP 503 Service Unavailable"] });
+    expect(classifyFailure(real)).toBe("site-error");
+    const net = fakeResult({ success: false, transcript: ["step 2: click e3 -> ERROR: net::ERR_CONNECTION_RESET"] });
+    expect(classifyFailure(net)).toBe("site-error");
+  });
+
   it("separates a wrong answer from a perception failure", () => {
     const r = fakeResult({
       success: false,

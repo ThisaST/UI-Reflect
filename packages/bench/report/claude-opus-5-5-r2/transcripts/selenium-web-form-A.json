@@ -1,0 +1,32 @@
+{
+  "taskId": "selenium-web-form",
+  "arm": "A",
+  "success": true,
+  "judgeRationale": "The action log shows 'Ada Lovelace' typed into input e6 (step 1) and a click on e54 to submit the form (step 2). The final page shows the heading 'Form submitted' and the text 'Received!', and the final answer reports that confirmation.",
+  "steps": 3,
+  "perceptionInputTokens": 933,
+  "otherInputTokens": 1924,
+  "outputTokens": 147,
+  "wallClockMs": 8373,
+  "usd": 0.014368,
+  "finalAnswer": "The form was submitted with 'Ada Lovelace'. Confirmation shown: \"Form submitted\" — \"Received!\"",
+  "judgeBlinded": true,
+  "transcript": [
+    "TASK selenium-web-form | ARM A | model claude-opus-5-5",
+    "GOAL: Type 'Ada Lovelace' into the text input on this web form, then submit the form. Report the confirmation message shown after submitting.",
+    "START: https://www.selenium.dev/selenium/web/web-form.html",
+    "--- step 1: perception (301 o200k tok) ---",
+    "doc \"Web form\" [f]\n  main [s] #e1\n    hdg \"Web form\"\n    frm\n      inp \"Text input\" #e6\n      inp \"Password\" #e10\n      inp \"Textarea\" #e14\n      inp \"Disabled input\" [disabled] #e18\n      inp \"Readonly input\": Readonly input #e22\n        Readonly input\n      lnk \"Return to index\" #e26\n      sel \"Dropdown (select)\": Open this select menu #e29\n        MenuListPopup\n          option \"Open this select menu\" [selected] [c] #e31\n          option \"One\" [c] #e32\n          option \"Two\" [c] #e33\n          option \"Three\" [c] #e34\n      sel \"Dropdown (datalist)\" #e37\n      btn \"File input\": No file chosen #e41\n      generic\n        chk \"Checked checkbox\" [x] #e44\n        chk \"Default checkbox\" #e47\n      rad \"Checked radio\" [x] #e50\n      rad \"Default radio\" #e52\n      btn \"Submit\" #e53\n      generic\n        ColorWell \"Color picker\": #563d7c [f] #e57\n        inp \"Date picker\" #e60\n        slider \"Example range\": 5 [c] #e64",
+    "model> Typing the name into the \"Text input\" field first.\n\ntype e6 :: Ada Lovelace",
+    "step 1: type e6 :: Ada Lovelace -> ok",
+    "--- step 2: perception (311 o200k tok) ---",
+    "doc \"Web form\" [f]\n  main [s] #e1\n    hdg \"Web form\"\n    frm\n      inp \"Text input\": Ada Lovelace #e6\n        Ada Lovelace\n      inp \"Password\" #e11\n      inp \"Textarea\" #e15\n      inp \"Disabled input\" [disabled] #e19\n      inp \"Readonly input\": Readonly input #e23\n        Readonly input\n      lnk \"Return to index\" #e27\n      sel \"Dropdown (select)\": Open this select menu #e30\n        MenuListPopup\n          option \"Open this select menu\" [selected] [c] #e32\n          option \"One\" [c] #e33\n          option \"Two\" [c] #e34\n          option \"Three\" [c] #e35\n      sel \"Dropdown (datalist)\" #e38\n      btn \"File input\": No file chosen #e42\n      generic\n        chk \"Checked checkbox\" [x] #e45\n        chk \"Default checkbox\" #e48\n      rad \"Checked radio\" [x] #e51\n      rad \"Default radio\" #e53\n      btn \"Submit\" #e54\n      generic\n        ColorWell \"Color picker\": #563d7c [f] #e58\n        inp \"Date picker\" #e61\n        slider \"Example range\": 5 [c] #e65",
+    "model> The text field e6 now holds \"Ada Lovelace\", so the form can be submitted with the Submit button.\n\nclick e54",
+    "step 2: click e54 -> ok",
+    "--- step 3: perception (30 o200k tok) ---",
+    "doc \"Web form - target page\" [f]\n  main [s] #e1\n    hdg \"Form submitted\"\n    Received!",
+    "model> The form was submitted and the page shows the heading \"Form submitted\" with the message \"Received!\"\n\ndone :: The form was submitted with 'Ada Lovelace'. Confirmation shown: \"Form submitted\" — \"Received!\"",
+    "JUDGE EVIDENCE: arm-neutral page text (blinded)",
+    "JUDGE: SUCCESS — The action log shows 'Ada Lovelace' typed into input e6 (step 1) and a click on e54 to submit the form (step 2). The final page shows the heading 'Form submitted' and the text 'Received!', and the final answer reports that confirmation."
+  ]
+}

@@ -35,7 +35,7 @@ the discordant pairs carry information about a difference.
 
 > ⚠️ **Underpowered for the 3-point claim.** The paired interval reaches -12.5 pts, so this run cannot rule out a regression larger than the gate's 3-point margin. At n=50 pairs the achievable half-width is ~13 pts. "Within 3 points" is a claim this sample size cannot support — the gate's success half should be read as "no evidence of a difference", not "proven equivalent".
 
-> Judge blinding: all 100 episodes graded from the arm-neutral page rendering (`document.body.innerText`, identical extraction for both arms), so the judge could not tell the arms apart from the page evidence.
+> Judge blinding: all 100 episodes graded from the arm-neutral page rendering (identical extraction for both arms: `document.body.innerText`, preceded by a FORM STATE section from runs on or after 2026-12-16 r2), so the judge could not tell the arms apart from the page evidence.
 
 ## Failure taxonomy
 
@@ -43,8 +43,7 @@ the discordant pairs carry information about a difference.
 |---|---|---:|---|
 | A | could not find or address the target element — perception-format evidence | 3 | books-poetry-count, books-history-count, books-scifi-count |
 | A | answered, but wrongly — the page was seen; not a format failure | 2 | internet-checkboxes, internet-inputs |
-| B | could not find or address the target element — perception-format evidence | 2 | internet-checkboxes, internet-inputs |
-| B | site error (5xx / navigation failed) — symmetric, not about the format | 1 | webscraper-tablets-first |
+| B | could not find or address the target element — perception-format evidence | 3 | internet-checkboxes, internet-inputs, webscraper-tablets-first |
 | B | answered, but wrongly — the page was seen; not a format failure | 1 | hn-newest-story |
 
 > Only `addressing` (and weakly `step-budget`) failures are evidence about the perception format. `site-error`, `wrong-answer`, and `harness-error` losses would have happened to any perception layer and should not be read as either arm's fault.

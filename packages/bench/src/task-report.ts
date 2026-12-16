@@ -62,7 +62,13 @@ export function classifyFailure(r: TaskResult): FailureKind | undefined {
   if (/CRASH:|MODEL ERROR:|judge error:/i.test(t) || /judge error:/i.test(r.judgeRationale)) {
     return "harness-error";
   }
-  if (/50[0-9] |503|Service Temporarily Unavailable|ERR_|net::|navigation failed|PERCEPTION ERROR/i.test(t)) {
+  // Anchored: page text is in the transcript too, and an unanchored "503"
+  // matched inside an ISBN (9781892005038) and mislabelled a failure.
+  if (
+    /\b50[0-9]\b[^\n]{0,40}(error|unavailable|gateway|service|internal|timeout)|Service (Temporarily )?Unavailable|net::ERR_|\bERR_[A-Z_]{3,}\b|navigation failed|PERCEPTION ERROR/i.test(
+      t,
+    )
+  ) {
     return "site-error";
   }
   if (/-> ERROR:/.test(t) || rejectedTargetSteps(r.transcript) >= 2) {
@@ -339,7 +345,8 @@ export function renderTaskMarkdown(results: readonly TaskResult[], meta: TaskBen
     } else {
       lines.push(
         `> Judge blinding: all ${results.length} episodes graded from the arm-neutral page rendering ` +
-          `(\`document.body.innerText\`, identical extraction for both arms), so the judge could not ` +
+          `(identical extraction for both arms: \`document.body.innerText\`, preceded by a FORM STATE ` +
+          `section from runs on or after 2026-12-16 r2), so the judge could not ` +
           `tell the arms apart from the page evidence.`,
         "",
       );

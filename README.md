@@ -41,9 +41,9 @@ success, we publish the negative result and pivot.
 | [`@ui-reflect/schema`](packages/schema) | ✅ | Node types, compact JSON + text serializers, diff, token accounting, A2UI export |
 | [`@ui-reflect/reflect-web`](packages/reflect-web) | ✅ | CDP reflector + pruning pipeline; verified on live pages |
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
-| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **passes** (40.8% median vs real ARIA, 41.8% vs `agent-browser`, N=18 pages); 50-task success sweep on Claude Opus 5.5: A 45/50 vs B 46/50, no detectable difference (underpowered for the 3-point margin) |
+| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **passes** (40.8% median vs real ARIA, 41.8% vs `agent-browser`, N=18 pages); 50-task success sweep on Claude Opus 5.5 after fixes: A 50/50 vs B 47/50 (same tasks that informed the fixes; held-out set still needed) |
 
-**222 tests** across the workspace. The **token half of the go/no-go passes**:
+**235 tests** across the workspace. The **token half of the go/no-go passes**:
 against Playwright's real ARIA snapshot the default `bare` format is **40.8%
 lighter at the median (N=18 live pages)** — gate is ≥30%. The spread is wide and
 honest: +94% on Hacker News and +87% on content listings, +62–72% on Wikipedia
@@ -130,7 +130,7 @@ real API budgets.
 - ✅ **P1** — schema expresses diverse pages at ≤25 tokens/node (fixtures avg ~22)
 - ✅ **P2** — reflector runs on live pages (example.com, HN, Wikipedia) without crashing
 - ✅ **P3** — an MCP client drives a live page using only the IR tools (snapshot → act → diff)
-- 🟡 **P4 (GO/NO-GO)** — token half **PASS at headline scale** (40.8% median for the default `bare` mode vs real ARIA, N=18 live pages; 41.8% vs `agent-browser` at equal information); 50-task success sweep on **Claude Opus 5.5** (agent and judge, effort medium) shows **no detectable difference**: A 45/50 (90%) vs B 46/50 (92%), Δ −2.0 pts, paired 95% CI [−12.5, +8.1], McNemar p=1.00 — underpowered for the 3-point margin — at **−75.7% median perception tokens** and $4.87 vs $13.24 total spend per arm ([report](packages/bench/report/claude-opus-5-5/task-success.md)). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
+- 🟡 **P4 (GO/NO-GO)** — token half **PASS at headline scale** (40.8% median for the default `bare` mode vs real ARIA, N=18 live pages; 41.8% vs `agent-browser` at equal information); 50-task success sweeps on **Claude Opus 5.5** (agent and judge, effort medium): run 1 A 45/50 vs B 46/50 (Δ −2.0 pts, CI [−12.5, +8.1]; [report](packages/bench/report/claude-opus-5-5/task-success.md)); after fixing the three issues run 1 exposed, run 2 **A 50/50 vs B 47/50** (Δ +6.0 pts, paired 95% CI [−1.3, +16.2], McNemar p=0.25) at **−75.4% median perception tokens** and $4.64 vs $12.16 agent spend ([report](packages/bench/report/claude-opus-5-5-r2/task-success.md)). Run 2's interval clears the −3-point margin, but on the same 50 tasks whose failures shaped the fixes, so it is not yet a clean claim (see caveats). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
 - ⚪ **P5** — open-source publish (after P4 holds at headline scale; negative results published too)
 
 Caveats kept honest:
@@ -146,18 +146,23 @@ Caveats kept honest:
   needs ~400–800 tasks. The pilot's Δ 0.0 pts carries a 95% CI of ±21.8 points —
   it is evidence of *no detectable difference*, not of equivalence, and the
   report now labels such results `UNDERPOWERED` rather than a clean PASS.
-- Two model families now (`minimax-m3` pilot, Claude Opus 5.5 at N=50); both
-  show no detectable difference, neither resolves 3 points.
-- **Found in the Claude sweep — Arm A's 3 format failures are one bug.** On
-  books.toscrape.com the pruner collapses 50 category links into 3 plus a
-  `…×47 more` sentinel. The target category was among the hidden ones, and the
-  sentinel shows a `#e17~more0` handle that nothing can act on or expand. The
-  agent spent all 15 steps trying to click it. Arm B's 2 format failures are
-  the harness grammar rejecting empty-name role targets (`spinbutton ""`).
-- **Judge evidence gap:** the blinded judge reads `document.body.innerText`,
-  which holds no checkbox state or input values. Arm A's two remaining failures
-  (internet-checkboxes, internet-inputs) were graded failures for that reason,
-  not because the agent was seen to fail.
+- **Run 2 is not held out.** Its fixes came from reading run 1's failures on
+  the same 50 tasks: collapsed lists became expandable (Arm A's 3 format
+  failures), empty-name role targets became legal (Arm B's 2), and the judge
+  gained a FORM STATE section (`innerText` has no checkbox or input state). Both
+  arms got a fix, but Arm A's mattered more. A fresh task set is needed before
+  claiming "within 3 points".
+- **Collapsed lists are deferral, not equal information.** The default
+  snapshot folds runs of >10 same-shape siblings into `…×N more #id` (agents
+  expand it by acting on the id). On 7 of the 18 token-table pages that hides
+  list content: Hacker News stories 4–92, 47 bookstore categories, 96–370
+  Wikipedia entries. With every list expanded, the median saving vs Playwright
+  ARIA on those 18 pages drops from 25.1% to 19.4% (measured on the snapshots
+  agents actually receive, with `#id` handles). That differs from the token
+  table's methodology (no handles, older captures), so the 40.8% headline needs
+  re-measuring on agent-equivalent snapshots. The task sweeps already count
+  exactly what each agent saw.
+- Two model families now (`minimax-m3` pilot, Claude Opus 5.5 at N=50).
 
 ## License
 
