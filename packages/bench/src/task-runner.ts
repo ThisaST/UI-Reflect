@@ -357,6 +357,19 @@ const OUTLINE_DOC = [
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * The harness itself died: the browser connection closed, or the model API
+ * stayed unreachable after the SDK's retries. Like quota exhaustion this says
+ * nothing about either arm, so runTask throws instead of recording a failure
+ * (one lost browser once turned 21 later episodes into bogus failures).
+ */
+const HARNESS_LOST_RE =
+  /WebSocket is not open|Target (page, context or browser )?(has been )?closed|browser has disconnected|Connection error|ECONNRESET|socket hang up/i;
+
+function assertHarnessAlive(text: string): void {
+  if (HARNESS_LOST_RE.test(text)) throw new Error(`harness lost: ${text.slice(0, 200)}`);
+}
+
 function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -420,6 +433,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
   try {
     perception = await deps.driver.start(task.startUrl);
   } catch (err) {
+    assertHarnessAlive(errMessage(err));
     perception = `PERCEPTION ERROR: ${errMessage(err)}`;
   }
 
@@ -434,6 +448,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
       // Provider quota exhaustion is a harness-level condition, not an agent
       // failure — propagate so the sweep aborts instead of recording junk.
       if (err instanceof Error && /quota exhausted/.test(err.message)) throw err;
+      assertHarnessAlive(errMessage(err));
       // A model/API failure ends the episode; the judge sees what happened.
       const msg = `MODEL ERROR: ${errMessage(err)}`;
       transcript.push(msg);
@@ -479,6 +494,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
       transcript.push(`step ${steps}: ${shown} -> ${ok}`);
       log(`  step ${steps}: ${shown} -> ok`);
     } catch (err) {
+      assertHarnessAlive(errMessage(err));
       const msg = errMessage(err).slice(0, 300);
       history.push(`step ${steps}: ${shown} -> ERROR: ${msg}`);
       transcript.push(`step ${steps}: ${shown} -> ERROR: ${msg}`);
@@ -487,6 +503,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
 
     await sleep(settleMs);
     perception = await stablePerceive(deps.driver, settleMs);
+    assertHarnessAlive(perception.startsWith("PERCEPTION ERROR") ? perception : "");
     // A `read` result rides in the perception, so its tokens are counted as
     // perception tokens (what the arm's format cost), not as history.
     if (observation !== undefined) perception = `${observation}\n\n${perception}`;

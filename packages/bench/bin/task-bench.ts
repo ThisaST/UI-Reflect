@@ -144,11 +144,26 @@ async function main(): Promise<void> {
   }
   const judge = makeLlmJudge(judgeModel);
 
-  // One managed browser for everything (UIR_* env vars respected).
-  const browser = await launchBrowser();
-  const cdp = await connectCDP({ port: browser.port });
-  const pw = await chromium.connectOverCDP(`http://127.0.0.1:${browser.port}`);
-  const pwContext = pw.contexts()[0] ?? (await pw.newContext());
+  // One managed browser (UIR_* env vars respected), relaunched if it dies.
+  type Browser = Awaited<ReturnType<typeof launchBrowser>>;
+  let browser!: Browser;
+  let cdp!: Awaited<ReturnType<typeof connectCDP>>;
+  let pw!: Awaited<ReturnType<typeof chromium.connectOverCDP>>;
+  let pwContext!: Awaited<ReturnType<typeof pw.newContext>>;
+  const openBrowser = async (): Promise<void> => {
+    browser = await launchBrowser();
+    cdp = await connectCDP({ port: browser.port });
+    pw = await chromium.connectOverCDP(`http://127.0.0.1:${browser.port}`);
+    pwContext = pw.contexts()[0] ?? (await pw.newContext());
+  };
+  const closeBrowser = async (): Promise<void> => {
+    await pw.close().catch(() => {});
+    await cdp.close().catch(() => {});
+    await browser.close().catch(() => {});
+  };
+  await openBrowser();
+  /** Relaunches allowed per episode after the harness (browser/API link) dies. */
+  const MAX_HARNESS_RETRIES = 2;
 
   const transcriptsDir = join(outDir, "transcripts");
   mkdirSync(transcriptsDir, { recursive: true });
@@ -158,8 +173,9 @@ async function main(): Promise<void> {
     for (const task of tasks) {
       for (const arm of arms) {
         console.log(`\n▶ ${task.id} — arm ${arm}`);
-        let result: TaskResult;
+        let result!: TaskResult;
         let pwPage: LivePage | undefined;
+        for (let attempt = 0; ; attempt++) {
         try {
           let driver: ArmDriver;
           if (arm === "A") {
@@ -182,7 +198,19 @@ async function main(): Promise<void> {
           if (pwPage) await (pwPage as unknown as { close(): Promise<void> }).close().catch(() => {});
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          if (/quota exhausted|budget exhausted/.test(msg)) {
+          if (/harness lost/.test(msg) && attempt < MAX_HARNESS_RETRIES) {
+            // The browser or API link died mid-episode. Nothing from this
+            // attempt is recorded: relaunch and run the episode again from
+            // scratch. (Spend on the lost attempt still counts against the cap.)
+            if (pwPage) await (pwPage as unknown as { close(): Promise<void> }).close().catch(() => {});
+            pwPage = undefined;
+            console.error(`  ⚠ ${msg.slice(0, 160)} — relaunching the browser and retrying ${task.id} (attempt ${attempt + 2})`);
+            await closeBrowser();
+            await new Promise((r) => setTimeout(r, 5000));
+            await openBrowser();
+            continue;
+          }
+          if (/quota exhausted|budget exhausted|harness lost/.test(msg)) {
             // Provider quota ran out mid-sweep. Abort WITHOUT recording this
             // episode — a quota failure says nothing about either arm. Resume
             // from this task once the quota window resets, then rebuild the
@@ -220,6 +248,8 @@ async function main(): Promise<void> {
             transcript: [`CRASH: ${msg}`],
           };
         }
+        break;
+        }
         results.push(result);
         writeFileSync(
           join(transcriptsDir, `${task.id}-${arm}.json`),
@@ -231,9 +261,7 @@ async function main(): Promise<void> {
       }
     }
   } finally {
-    await pw.close().catch(() => {});
-    await cdp.close().catch(() => {});
-    await browser.close().catch(() => {});
+    await closeBrowser();
   }
 
   const meta = {

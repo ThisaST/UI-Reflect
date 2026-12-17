@@ -225,6 +225,25 @@ describe("runTask", () => {
     ).rejects.toThrow(/quota exhausted/);
   });
 
+  it("aborts (throws) when the browser connection dies instead of recording a failure", async () => {
+    const driver: ArmDriver = {
+      arm: "A",
+      start: async () => {
+        throw new Error("WebSocket is not open: readyState 3 (CLOSED)");
+      },
+      perceive: async () => "",
+      execute: async () => {},
+    };
+    await expect(
+      runTask(TASK, "A", {
+        model: new MockModel(["done :: x"]),
+        driver,
+        judge: async () => ({ success: false, rationale: "must never grade a dead browser" }),
+        settleMs: 0,
+      }),
+    ).rejects.toThrow(/harness lost/);
+  });
+
   it("runs perceive→act→done, accounts tokens, and grades", async () => {
     const { driver, executed } = fakeDriver("A", [
       'doc "Home"\n  btn "Go" #e1',
