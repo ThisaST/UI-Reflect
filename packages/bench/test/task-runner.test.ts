@@ -203,7 +203,7 @@ describe("outline mode — the `read` action", () => {
     expect(seen[1]!.startsWith("=== TEXT OF #e7 ===\nborn 23 June 1912")).toBe(true);
     expect(result.transcript.join("\n")).toContain("read e7 -> ok (text is at the top of the next perception)");
     expect(result.perceptionInputTokens).toBe(seen[0]!.length + seen[1]!.length);
-  });
+  }, 20_000); // first token measurement loads the tokenizer (~2 s, more under load)
 });
 
 describe("runTask", () => {
