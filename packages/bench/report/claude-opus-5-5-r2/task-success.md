@@ -7,6 +7,7 @@
 - tasks: hand-curated Online-Mind2Web-STYLE login-free set (the official OM2W task list is auth-gated on HuggingFace); documented deviation
 - report rebuilt from the run's saved transcripts (task-report); no episode was re-run
 - Arm A ran in full-snapshot-per-step mode; get_ui_diff would reduce Arm A further and is unexercised here
+- Arm A text mode: bare (the get_ui_snapshot default)
 - Arm C (raw AXTree) excluded from task runs — it is the token-table strawman; the gate is A vs B
 
 ## Arm summary

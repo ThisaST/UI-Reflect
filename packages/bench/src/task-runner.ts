@@ -530,6 +530,9 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
         transcript.push("(ground-truth page text was empty — judge fell back to arm-specific perception; this episode was NOT graded blind)");
       }
     } catch (err) {
+      // A dead browser here would leave the episode graded on arm-specific
+      // evidence; re-run it instead (task-bench relaunches the browser).
+      assertHarnessAlive(errMessage(err));
       transcript.push(
         `(ground-truth extraction failed: ${errMessage(err)} — judge fell back to arm-specific perception; this episode was NOT graded blind)`,
       );

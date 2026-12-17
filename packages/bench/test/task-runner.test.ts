@@ -244,6 +244,21 @@ describe("runTask", () => {
     ).rejects.toThrow(/harness lost/);
   });
 
+  it("aborts when the browser dies before the judge's page text is read", async () => {
+    const { driver } = fakeDriver("A", ['doc "Home"\n  btn "Go" #e1']);
+    driver.groundTruth = async () => {
+      throw new Error("WebSocket is not open: readyState 3 (CLOSED)");
+    };
+    await expect(
+      runTask(TASK, "A", {
+        model: new MockModel(["done :: x"]),
+        driver,
+        judge: async () => ({ success: true, rationale: "must not grade on unblinded evidence" }),
+        settleMs: 0,
+      }),
+    ).rejects.toThrow(/harness lost/);
+  });
+
   it("runs perceive→act→done, accounts tokens, and grades", async () => {
     const { driver, executed } = fakeDriver("A", [
       'doc "Home"\n  btn "Go" #e1',

@@ -11,7 +11,7 @@
  *   pnpm --filter @ui-reflect/bench task-report \
  *     [--model minimax-m3] [--judge gpt-oss:120b] \
  *     [--tasks tasks/live-tasks.json] [--arms A,B] [--out report] \
- *     [--provider ollama|openai|anthropic] [--effort medium] [--date YYYY-MM-DD] [--resumed]
+ *     [--provider ollama|openai|anthropic] [--effort medium] [--date YYYY-MM-DD] [--resumed] [--text bare|outline]
  *
  * Imports the BUILT dist (runs under `node --experimental-strip-types`, which
  * does not rewrite relative .ts imports — same convention as task-bench.ts).
@@ -43,6 +43,7 @@ function main(): void {
   const provider = (flag("--provider") ?? "ollama").toLowerCase();
   const effort = flag("--effort") ?? "medium";
   const resumed = process.argv.includes("--resumed") || provider === "ollama";
+  const textMode = flag("--text") ?? "bare";
   const tasksPath = resolve(here, flag("--tasks") ?? "../tasks/live-tasks.json");
   const arms = (flag("--arms") ?? "A,B").split(",").map((s) => s.trim().toUpperCase()) as ArmId[];
   const outDir = resolve(here, "..", flag("--out") ?? "report");
@@ -93,10 +94,13 @@ function main(): void {
       "tasks: hand-curated Online-Mind2Web-STYLE login-free set (the official OM2W task list is auth-gated on HuggingFace); documented deviation",
       ...(resumed
         ? [
-            "sweep spanned multiple provider-quota windows: task-bench aborts on quota-429 without recording the episode and is resumed with --offset; this report is assembled from the merged transcripts",
+            "sweep ran in several parts: task-bench aborts without recording the episode on quota or budget exhaustion or a lost browser/API connection, and is resumed with --offset; this report is assembled from the merged transcripts",
           ]
         : ["report rebuilt from the run's saved transcripts (task-report); no episode was re-run"]),
       "Arm A ran in full-snapshot-per-step mode; get_ui_diff would reduce Arm A further and is unexercised here",
+      textMode === "outline"
+        ? "Arm A text mode: OUTLINE — long prose held back behind ` +<n>c #id`; the agent can `read <id>` (describe_element) and the read text is counted as perception tokens"
+        : "Arm A text mode: bare (the get_ui_snapshot default)",
       "Arm C (raw AXTree) excluded from task runs — it is the token-table strawman; the gate is A vs B",
     ],
   };

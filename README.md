@@ -43,7 +43,7 @@ success, we publish the negative result and pivot.
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
 | [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **below the 30% gate** on agent snapshots (28.6% median vs real ARIA, 24.8% with lists expanded, N=18 pages; re-measured 2026-12-16); 50-task success sweep on Claude Opus 5.5 after fixes: A 50/50 vs B 47/50 (same tasks that informed the fixes; held-out set still needed) |
 
-**236 tests** across the workspace. **The token half of the go/no-go is below
+**242 tests** across the workspace. **The token half of the go/no-go is below
 the gate on the snapshot agents actually receive.** Re-measured 2026-12-16 on
 18 live pages (o200k, Playwright's ARIA snapshot captured in the same loop),
 the median saving against Playwright's real ARIA snapshot is:
@@ -143,7 +143,7 @@ real API budgets.
 - ✅ **P1** — schema expresses diverse pages at ≤25 tokens/node (fixtures avg ~22)
 - ✅ **P2** — reflector runs on live pages (example.com, HN, Wikipedia) without crashing
 - ✅ **P3** — an MCP client drives a live page using only the IR tools (snapshot → act → diff)
-- 🟡 **P4 (GO/NO-GO)** — token half **below the gate on agent snapshots**: 28.6% median vs real ARIA for `get_ui_snapshot` as served, 24.8% with every folded list expanded, 38.1% for `outline` (N=18 live pages, re-measured 2026-12-16; the old 40.8% left out the `#id` handles); per-task in the sweeps agents saw ~75% fewer perception tokens, on a different page mix; 50-task success sweeps on **Claude Opus 5.5** (agent and judge, effort medium): run 1 A 45/50 vs B 46/50 (Δ −2.0 pts, CI [−12.5, +8.1]; [report](packages/bench/report/claude-opus-5-5/task-success.md)); after fixing the three issues run 1 exposed, run 2 **A 50/50 vs B 47/50** (Δ +6.0 pts, paired 95% CI [−1.3, +16.2], McNemar p=0.25) at **−75.4% median perception tokens** and $4.64 vs $12.16 agent spend ([report](packages/bench/report/claude-opus-5-5-r2/task-success.md)). Run 2's interval clears the −3-point margin, but on the same 50 tasks whose failures shaped the fixes, so it is not yet a clean claim (see caveats). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
+- 🟡 **P4 (GO/NO-GO)** — token half **below the gate on agent snapshots**: 28.6% median vs real ARIA for `get_ui_snapshot` as served, 24.8% with every folded list expanded, 38.1% for `outline` (N=18 live pages, re-measured 2026-12-16; the old 40.8% left out the `#id` handles); per-task in the sweeps agents saw ~75% fewer perception tokens, on a different page mix; 50-task success sweeps on **Claude Opus 5.5** (agent and judge, effort medium): run 1 A 45/50 vs B 46/50 (Δ −2.0 pts, CI [−12.5, +8.1]; [report](packages/bench/report/claude-opus-5-5/task-success.md)); after fixing the three issues run 1 exposed, run 2 **A 50/50 vs B 47/50** (Δ +6.0 pts, paired 95% CI [−1.3, +16.2], McNemar p=0.25) at **−75.4% median perception tokens** and $4.64 vs $12.16 agent spend ([report](packages/bench/report/claude-opus-5-5-r2/task-success.md)). Run 2's interval clears the −3-point margin, but on the same 50 tasks whose failures shaped the fixes, so it is not yet a clean claim (see caveats). **`outline` mode** (Arm A only, 2026-12-17, with a `read <id>` action for held-back text): **50/50**, but total perception tokens over the sweep are the same as `bare` (1.018M vs 1.020M) and spend is $4.73 vs $4.64 ([report](packages/bench/report/claude-opus-5-5-outline/task-success.md)). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
 - ⚪ **P5** — open-source publish (after P4 holds at headline scale; negative results published too)
 
 Caveats kept honest:
@@ -175,6 +175,14 @@ Caveats kept honest:
   role (Hacker News's table rows) got no handle and could not be expanded at
   all; every sentinel now carries one. The task sweeps count exactly what each
   agent saw, folded or expanded.
+- **`outline` keeps success but does not save tokens in practice.** On the 39
+  tasks where it took as many steps as `bare` it used 13% fewer perception
+  tokens; on long Wikipedia articles the agent needed a `read`, which costs an
+  extra step, and each step re-sends the whole page, cancelling the saving.
+  So the 38.1% page-level figure for `outline` does not carry over to tasks.
+  The outline run was Arm A only, a day after run 2, and compared with run 2's
+  Arm B; one episode (wiki-apollo11-year) was graded from Arm A's own snapshot
+  because the browser connection dropped just before judging.
 - Two model families now (`minimax-m3` pilot, Claude Opus 5.5 at N=50).
 
 ## License
