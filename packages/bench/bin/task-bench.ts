@@ -14,7 +14,7 @@
  *   OLLAMA_API_KEY=... pnpm --filter @ui-reflect/bench task-bench \
  *     [--model deepseek-v4-flash] [--judge deepseek-v4-pro] \
  *     [--tasks tasks/live-tasks.json] [--arms A,B] [--limit N] [--offset N] \
- *     [--max-steps 15] [--settle-ms 800] [--out report]
+ *     [--max-steps 15] [--settle-ms 800] [--text bare|outline] [--out report]
  *   ANTHROPIC_API_KEY=... pnpm --filter @ui-reflect/bench task-bench \
  *     --provider anthropic --model claude-opus-5-5 --judge claude-opus-5-5 \
  *     --budget-usd 60 [--effort medium] --out report/claude-opus-5-5
@@ -83,6 +83,8 @@ async function main(): Promise<void> {
   const limit = Number(flag("--limit") ?? Infinity);
   const offset = Number(flag("--offset") ?? 0);
   const maxSteps = Number(flag("--max-steps") ?? 15);
+  const textMode = (flag("--text") ?? "bare") as "bare" | "outline";
+  if (textMode !== "bare" && textMode !== "outline") throw new Error(`--text must be bare or outline, got ${textMode}`);
   const settleMs = Number(flag("--settle-ms") ?? 800);
   const outDir = resolve(here, "..", flag("--out") ?? "report");
 
@@ -161,7 +163,7 @@ async function main(): Promise<void> {
         try {
           let driver: ArmDriver;
           if (arm === "A") {
-            driver = new ArmADriver(cdp.transport);
+            driver = new ArmADriver(cdp.transport, textMode);
           } else if (arm === "B") {
             const page = await pwContext.newPage();
             pwPage = page as unknown as LivePage;
@@ -247,6 +249,9 @@ async function main(): Promise<void> {
           : "provider: Ollama cloud (subscription billing — USD column is 0; token counts are the cost signal)",
       "tasks: hand-curated Online-Mind2Web-STYLE login-free set (the official OM2W task list is auth-gated on HuggingFace); documented deviation",
       "Arm A ran in full-snapshot-per-step mode; get_ui_diff would reduce Arm A further and is unexercised here",
+      textMode === "outline"
+        ? "Arm A text mode: OUTLINE — long prose held back behind ` +<n>c #id`; the agent can `read <id>` (describe_element) and the read text is counted as perception tokens"
+        : "Arm A text mode: bare (the get_ui_snapshot default)",
       "Arm C (raw AXTree) excluded from task runs — it is the token-table strawman; the gate is A vs B",
     ],
   };

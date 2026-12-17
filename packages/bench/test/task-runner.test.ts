@@ -155,6 +155,57 @@ function fakeDriver(arm: "A" | "B", perceptions: string[]): {
   };
 }
 
+describe("outline mode — the `read` action", () => {
+  it("parses `read <id>` and round-trips it", () => {
+    expect(parseAction("read e42")).toEqual({ kind: "read", target: "e42" });
+    expect(parseAction(formatAction({ kind: "read", target: "e42" }))).toEqual({ kind: "read", target: "e42" });
+    expect(parseAction("read the article carefully")).toBeNull(); // prose, not an action
+  });
+
+  it("offers `read` and explains `+<n>c` only to Arm A in outline mode", () => {
+    const outline = buildSystemPrompt("A", TASK, 15, "outline");
+    expect(outline).toContain("read <target>");
+    expect(outline).toContain("+<n>c #id");
+    for (const p of [buildSystemPrompt("A", TASK, 15), buildSystemPrompt("B", TASK, 15, "outline")]) {
+      expect(p).not.toContain("read <target>");
+    }
+  });
+
+  it("puts a read result at the top of the NEXT perception, counted as perception tokens", async () => {
+    const seen: string[] = [];
+    const model = {
+      id: "m",
+      pricePerMTokens: { input: 0, output: 0 },
+      replies: ["read e7", "done :: Turing was born in 1912"],
+      async step(input: { perception: string }) {
+        seen.push(input.perception);
+        return {
+          text: this.replies.shift()!,
+          usage: { perceptionInputTokens: input.perception.length, otherInputTokens: 0, outputTokens: 1 },
+        };
+      },
+    };
+    const pad = "\n  txt \"— padding so the stability retry never fires in unit tests —\"";
+    const driver: ArmDriver = {
+      arm: "A",
+      textMode: "outline",
+      start: async () => `doc "Alan Turing"\n  sec "Early life" +2400c #e7${pad}`,
+      perceive: async () => `doc "Alan Turing"\n  sec "Early life" +2400c #e7${pad}`,
+      execute: async (a) => (a.kind === "read" ? "=== TEXT OF #e7 ===\nborn 23 June 1912\n=== END TEXT ===" : undefined),
+    };
+    const result = await runTask(TASK, "A", {
+      model: model as never,
+      driver,
+      judge: async () => ({ success: true, rationale: "ok" }),
+      settleMs: 0,
+    });
+    expect(seen[0]).not.toContain("born 23 June 1912");
+    expect(seen[1]!.startsWith("=== TEXT OF #e7 ===\nborn 23 June 1912")).toBe(true);
+    expect(result.transcript.join("\n")).toContain("read e7 -> ok (text is at the top of the next perception)");
+    expect(result.perceptionInputTokens).toBe(seen[0]!.length + seen[1]!.length);
+  });
+});
+
 describe("runTask", () => {
   it("propagates provider quota exhaustion instead of recording a bogus failure", async () => {
     const { driver } = fakeDriver("A", ['doc "Home"\n  btn "Go" #e1']);

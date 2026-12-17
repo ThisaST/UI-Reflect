@@ -22,25 +22,48 @@ type ExecAction = Exclude<LiveAction, { kind: "done" }>;
 
 /* ------------------------------- Arm A ---------------------------------- */
 
+/** Most characters a single `read` returns (a whole article section is rare). */
+const READ_MAX_CHARS = 8000;
+
 export class ArmADriver implements ArmDriver {
   readonly arm = "A" as const;
   private readonly session: ReflectSession;
 
-  constructor(private readonly transport: CDPTransport) {
+  /**
+   * @param textMode `bare` (the get_ui_snapshot default) or `outline` (long
+   *   prose held back behind ` +<n>c #id`, revealed with the `read` action,
+   *   which is describe_element underneath).
+   */
+  constructor(
+    private readonly transport: CDPTransport,
+    readonly textMode: "bare" | "outline" = "bare",
+  ) {
     this.session = new ReflectSession(transport);
   }
 
   async start(url: string): Promise<string> {
-    return (await this.session.snapshot({ url })).ir;
+    return (await this.session.snapshot({ url, text: this.textMode })).ir;
   }
 
   async perceive(): Promise<string> {
     // Full re-snapshot each step (ids are within-snapshot refs). Diff mode is a
     // further token saving not exercised in this run — noted in the report.
-    return (await this.session.snapshot({})).ir;
+    return (await this.session.snapshot({ text: this.textMode })).ir;
   }
 
-  async execute(action: ExecAction): Promise<void> {
+  async execute(action: ExecAction): Promise<void | string> {
+    if (action.kind === "read") {
+      // describe_element: the node and its direct children, which is exactly
+      // the prose outline mode withheld from this container.
+      const id = action.target.replace(/^#/, "").trim();
+      const d = await this.session.describe(id);
+      const text = d.children
+        .map((c) => (c.name ?? "").trim())
+        .filter((t) => t.length > 0)
+        .join("\n")
+        .slice(0, READ_MAX_CHARS);
+      return `=== TEXT OF #${id} ===\n${text || "(no text)"}\n=== END TEXT ===`;
+    }
     if (action.kind === "scroll") {
       const dy = action.dir === "up" ? "-0.8 * innerHeight" : "0.8 * innerHeight";
       await this.transport.send("Runtime.evaluate", {
@@ -156,6 +179,11 @@ export class ArmBDriver implements ArmDriver {
     if (action.kind === "scroll") {
       await this.page.mouse.wheel(0, action.dir === "up" ? -600 : 600);
       return;
+    }
+    if (action.kind === "read") {
+      // Never offered to Arm B (its prompt has no `read`; the ARIA snapshot
+      // holds nothing back), but reject it explicitly rather than mis-route it.
+      throw new Error("read is not available in this perception format");
     }
     const loc = this.resolve(action.target);
     if (action.kind === "click") {

@@ -117,6 +117,8 @@ export type LiveAction =
   | { kind: "type"; target: string; text: string }
   | { kind: "submit"; target: string }
   | { kind: "scroll"; dir: "up" | "down" }
+  /** Arm A `outline` only: show the prose a ` +<n>c #id` container holds back. */
+  | { kind: "read"; target: string }
   | { kind: "done"; answer: string };
 
 /** Render an action back to its canonical one-line form (for logs). */
@@ -130,6 +132,8 @@ export function formatAction(a: LiveAction): string {
       return `submit ${a.target}`;
     case "scroll":
       return `scroll ${a.dir}`;
+    case "read":
+      return `read ${a.target}`;
     case "done":
       return `done :: ${a.answer}`;
   }
@@ -154,7 +158,7 @@ function lineToAction(rawLine: string): LiveAction | null {
     .trim();
   if (line.length === 0) return null;
 
-  const m = /^(click|type|submit|scroll|done)\b\s*(.*)$/i.exec(line);
+  const m = /^(click|type|submit|scroll|read|done)\b\s*(.*)$/i.exec(line);
   if (!m) return null;
   const verb = m[1]!.toLowerCase();
   const rest = (m[2] ?? "").trim();
@@ -175,6 +179,7 @@ function lineToAction(rawLine: string): LiveAction | null {
     return { kind: "type", target, text: value };
   }
   if (!TARGET_RE.test(rest)) return null;
+  if (verb === "read") return { kind: "read", target: rest };
   return verb === "click" ? { kind: "click", target: rest } : { kind: "submit", target: rest };
 }
 
@@ -216,8 +221,14 @@ export interface ArmDriver {
   start(url: string): Promise<string>;
   /** Perception payload for the current page state. */
   perceive(): Promise<string>;
-  /** Execute an action (throws on failure; the runner logs and continues). */
-  execute(action: Exclude<LiveAction, { kind: "done" }>): Promise<void>;
+  /**
+   * Execute an action (throws on failure; the runner logs and continues). A
+   * returned string is an observation (a `read` result) shown at the top of
+   * the next perception.
+   */
+  execute(action: Exclude<LiveAction, { kind: "done" }>): Promise<void | string>;
+  /** Arm A's prose mode; `outline` adds the `read` action to the prompt. */
+  readonly textMode?: "bare" | "outline";
   /**
    * ARM-NEUTRAL rendering of the final page, for the JUDGE only — never shown to
    * the agent.
@@ -279,8 +290,14 @@ const ARM_PERCEPTION_DOC: Record<"A" | "B", { format: string; target: string }> 
 };
 
 /** Build the per-episode system prompt. Same template for every arm. */
-export function buildSystemPrompt(arm: "A" | "B", task: Task, maxSteps: number): string {
+export function buildSystemPrompt(
+  arm: "A" | "B",
+  task: Task,
+  maxSteps: number,
+  textMode: "bare" | "outline" = "bare",
+): string {
   const doc = ARM_PERCEPTION_DOC[arm];
+  const outline = arm === "A" && textMode === "outline";
   return [
     "You are a careful web-automation agent driving a real browser.",
     "",
@@ -288,12 +305,14 @@ export function buildSystemPrompt(arm: "A" | "B", task: Task, maxSteps: number):
     "",
     "PERCEPTION FORMAT",
     doc.format,
+    ...(outline ? [OUTLINE_DOC] : []),
     "",
     "ACTIONS — reply with EXACTLY ONE action as the LAST line of your reply:",
     "  click <target>",
     "  type <target> :: <text>      (replaces the field's current content)",
     "  submit <target>              (focus the element, then press Enter)",
     "  scroll up | scroll down",
+    ...(outline ? ["  read <target>                (show the text a `+<n>c` node holds back)"] : []),
     "  done :: <final answer>       (when the goal is complete — include the requested facts)",
     "",
     "TARGETS",
@@ -327,6 +346,14 @@ export interface RunTaskDeps {
   /** Progress logger (defaults to silent). */
   log?: (line: string) => void;
 }
+
+/** Extra format paragraph for Arm A in `outline` mode. */
+const OUTLINE_DOC = [
+  "Long runs of page text are held back to save space: a node ending in",
+  "` +<n>c #id` contains n characters of text that are NOT shown. `read <id>`",
+  "puts that text at the top of your next perception. Short text (labels,",
+  "prices, counts) is always shown inline.",
+].join("\n");
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -372,7 +399,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
   const maxSteps = Math.min(task.maxSteps ?? deps.maxSteps ?? 15, MAX_STEPS_CAP);
   const settleMs = deps.settleMs ?? 800;
   const log = deps.log ?? (() => {});
-  const system = buildSystemPrompt(arm, task, maxSteps);
+  const system = buildSystemPrompt(arm, task, maxSteps, deps.driver.textMode);
 
   const transcript: string[] = [
     `TASK ${task.id} | ARM ${arm} | model ${deps.model.id}`,
@@ -443,10 +470,13 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
     }
 
     const shown = formatAction(action);
+    let observation: string | undefined;
     try {
-      await deps.driver.execute(action);
-      history.push(`step ${steps}: ${shown} -> ok`);
-      transcript.push(`step ${steps}: ${shown} -> ok`);
+      const out = await deps.driver.execute(action);
+      if (typeof out === "string") observation = out;
+      const ok = observation !== undefined ? "ok (text is at the top of the next perception)" : "ok";
+      history.push(`step ${steps}: ${shown} -> ${ok}`);
+      transcript.push(`step ${steps}: ${shown} -> ${ok}`);
       log(`  step ${steps}: ${shown} -> ok`);
     } catch (err) {
       const msg = errMessage(err).slice(0, 300);
@@ -457,6 +487,9 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
 
     await sleep(settleMs);
     perception = await stablePerceive(deps.driver, settleMs);
+    // A `read` result rides in the perception, so its tokens are counted as
+    // perception tokens (what the arm's format cost), not as history.
+    if (observation !== undefined) perception = `${observation}\n\n${perception}`;
   }
 
   if (finalAnswer === undefined) {

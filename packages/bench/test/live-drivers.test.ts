@@ -46,6 +46,13 @@ describe("ArmBDriver addressing", () => {
   });
 });
 
+describe("ArmBDriver — read", () => {
+  it("rejects `read` (Arm B's snapshot holds nothing back)", async () => {
+    const { page } = fakePage();
+    await expect(new ArmBDriver(page).execute({ kind: "read", target: "e1" })).rejects.toThrow(/not available/);
+  });
+});
+
 describe("GROUND_TRUTH_EXPR", () => {
   it("is one self-contained expression that reports form state ahead of page text", () => {
     // Parses as a JS expression (the drivers send it verbatim to the page).
