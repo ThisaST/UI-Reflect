@@ -183,6 +183,20 @@ Caveats kept honest:
   The outline run was Arm A only, a day after run 2, and compared with run 2's
   Arm B; one episode (wiki-apollo11-year) was graded from Arm A's own snapshot
   because the browser connection dropped just before judging.
+- **`get_ui_diff` saves little on these tasks and can retarget ids.** Replaying
+  run 2's 50 Arm A trajectories live with no model
+  ([report](packages/bench/report/diff-replay.md)): 40 of 84 perceptions follow
+  a navigation, which resets the diff to a full snapshot. Counting new tokens
+  per step (a client that keeps every tool result), diffs save 16.8% (18.5% if
+  the server sent whichever is smaller; 15 of 44 same-page diffs were larger
+  than the full snapshot). Under task-bench's accounting, where each call
+  carries only the latest perception, a diff must travel with its baseline and
+  costs 9% more. Diffs cannot change the 28.6% single-snapshot figure at all.
+  Worse: ids are positional, so a same-page change can shift them. On the
+  Selenium form, typing adds a text node and Submit moves from `#e53` to
+  `#e54`; an agent holding the baseline id would click a different element, and
+  `act` would accept it. Diffs need stable ids (or a prev→next id map) before
+  they are safe to rely on.
 - Two model families now (`minimax-m3` pilot, Claude Opus 5.5 at N=50).
 
 ## License
