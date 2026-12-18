@@ -80,5 +80,5 @@ proxy for this gate; the real-site run with a frontier model is yours to do.
 
 `act` is included, but if you prefer to keep actions in one place you can run
 this server for perception (`get_ui_snapshot`/`get_ui_diff`/`describe_element`)
-and Playwright MCP for clicks/typing — the ids are within-snapshot refs, so
+and Playwright MCP for clicks/typing — the ids are this server's own, so
 resolve via `describe_element`'s `outerHTML` when bridging tools.

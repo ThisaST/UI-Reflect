@@ -70,7 +70,10 @@ export interface UIState {
 export type BBox = [number, number, number, number];
 
 export interface UINode {
-  /** within-snapshot ref: "root", "e1", "e21". NOT stable across snapshots. */
+  /**
+   * Ref: "root", "e1", "e21". Within a session an id never names a different
+   * element, but it disappears if the page re-creates the element.
+   */
   id: string;
   /** short role code, or a full ARIA role string for anything uncoded */
   role: Role;
@@ -109,21 +112,31 @@ export interface UITree {
 }
 
 /**
+ * Changed fields of one node. `null` means the field was cleared (a box was
+ * unchecked, the last child went away); an absent field did not change. `ch`,
+ * when present, is the complete new child list.
+ */
+export type UINodeDelta = { id: string } & {
+  [K in keyof Omit<UINode, "id">]?: UINode[K] | null;
+};
+
+/**
  * Incremental update between two snapshots. Emitted by `get_ui_diff`.
  *
- * IDs are NOT guaranteed stable across snapshots; `ch` entries reference the id
- * the client currently holds (the previous-snapshot id) so a client can apply
- * the change in place.
+ * Nodes are matched by id: unchanged nodes are simply not mentioned, and every
+ * id the client holds stays valid unless it is listed in `rm`.
  */
 export interface UIDiff {
   /** snapshot version this diff moves TO */
   v: number;
+  /** set only when the root itself was replaced */
+  root?: string;
   /** new nodes (their parents' `ch` lists are updated via `ch` entries) */
   add?: UINode[];
-  /** removed node ids */
+  /** removed node ids; also drop them from any child list that held them */
   rm?: string[];
-  /** changed fields only, keyed by the id the client already holds */
-  ch?: Array<{ id: string } & Partial<Omit<UINode, "id">>>;
+  /** changed fields only, keyed by node id */
+  ch?: UINodeDelta[];
   /** set when a navigation reset the baseline; the payload is a full snapshot */
   reset?: true;
 }

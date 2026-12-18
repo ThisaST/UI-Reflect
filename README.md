@@ -43,7 +43,7 @@ success, we publish the negative result and pivot.
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
 | [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **below the 30% gate** on agent snapshots (28.6% median vs real ARIA, 24.8% with lists expanded, N=18 pages; re-measured 2026-12-16); 50-task success sweep on Claude Opus 5.5 after fixes: A 50/50 vs B 47/50 (same tasks that informed the fixes; held-out set still needed) |
 
-**242 tests** across the workspace. **The token half of the go/no-go is below
+**267 tests** across the workspace. **The token half of the go/no-go is below
 the gate on the snapshot agents actually receive.** Re-measured 2026-12-16 on
 18 live pages (o200k, Playwright's ARIA snapshot captured in the same loop),
 the median saving against Playwright's real ARIA snapshot is:
@@ -183,20 +183,24 @@ Caveats kept honest:
   The outline run was Arm A only, a day after run 2, and compared with run 2's
   Arm B; one episode (wiki-apollo11-year) was graded from Arm A's own snapshot
   because the browser connection dropped just before judging.
-- **`get_ui_diff` saves little on these tasks and can retarget ids.** Replaying
-  run 2's 50 Arm A trajectories live with no model
-  ([report](packages/bench/report/diff-replay.md)): 40 of 84 perceptions follow
-  a navigation, which resets the diff to a full snapshot. Counting new tokens
-  per step (a client that keeps every tool result), diffs save 16.8% (18.5% if
-  the server sent whichever is smaller; 15 of 44 same-page diffs were larger
-  than the full snapshot). Under task-bench's accounting, where each call
-  carries only the latest perception, a diff must travel with its baseline and
-  costs 9% more. Diffs cannot change the 28.6% single-snapshot figure at all.
-  Worse: ids are positional, so a same-page change can shift them. On the
-  Selenium form, typing adds a text node and Submit moves from `#e53` to
-  `#e54`; an agent holding the baseline id would click a different element, and
-  `act` would accept it. Diffs need stable ids (or a prev→next id map) before
-  they are safe to rely on.
+- **`get_ui_diff` is safe to act on, but saves little on these tasks.** Ids now
+  follow the DOM node, so a same-page change no longer shifts them (typing in
+  the Selenium form used to move Submit from `#e53` to `#e54`, and `act` would
+  have hit the wrong element). Replaying run 2's 50 Arm A trajectories live
+  with no model ([report](packages/bench/report/diff-replay.md), 2026-12-18):
+  all 46 same-page diffs rebuilt the page exactly, and none of 16,132 id checks
+  found an id on a different DOM node. An element the page re-creates does get
+  a new id. On tokens, 39 of 85 perceptions follow a navigation, which resets
+  the diff to a full snapshot. Counting new tokens per step (a client that
+  keeps every tool result), diffs save 18.5% (21.6% if the server sent
+  whichever is smaller; 16 of 46 same-page diffs were larger than the full
+  snapshot). Under task-bench's accounting, where each call carries only the
+  latest perception, a diff must travel with its baseline and costs 14% more.
+  Neither change affects the 28.6% single-snapshot figure: handles cost the
+  same as before.
+- **An aborted navigation is not reported.** If Chrome aborts the load (a 204
+  response, for example), `get_ui_snapshot(url)` returns the page that was
+  already open, with no error.
 - Two model families now (`minimax-m3` pilot, Claude Opus 5.5 at N=50).
 
 ## License

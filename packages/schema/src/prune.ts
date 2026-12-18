@@ -142,7 +142,6 @@ function dedupSiblings(input: UITree, expand: ReadonlySet<string> = new Set()): 
   const byId = new Map(tree.nodes.map((n) => [n.id, n]));
   const keep = new Set<string>();
   const sentinels: UINode[] = [];
-  let sentinelSeq = 0;
 
   for (const parent of tree.nodes) {
     const ch = parent.ch;
@@ -150,6 +149,9 @@ function dedupSiblings(input: UITree, expand: ReadonlySet<string> = new Set()): 
     if (expand.has(parent.id)) continue;
 
     const newCh: string[] = [];
+    // Numbered per parent, so another list folding elsewhere on the page does
+    // not change this one's sentinel id.
+    let sentinelSeq = 0;
     let i = 0;
     while (i < ch.length) {
       const first = byId.get(ch[i]!);

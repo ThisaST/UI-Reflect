@@ -90,5 +90,7 @@ Playwright's ARIA snapshot — is measured in Phase 4 (`@ui-reflect/bench`).
   content already in the main AX tree is reflected.
 - **Closed shadow roots** are invisible to the AX tree (open ones are pierced
   natively).
-- **IDs are not stable across snapshots** — resolution maps must be refreshed each
-  snapshot; `ElementResolver` enforces this.
+- **IDs follow the DOM node.** Pass one `StableIds` to every capture of a session
+  (call `navigated()` when the main frame navigates) and an id never names a
+  different element. An element the page re-creates gets a new id. Without a
+  `StableIds`, ids are numbered afresh on each capture.

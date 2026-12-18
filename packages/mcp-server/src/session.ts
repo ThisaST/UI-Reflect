@@ -10,7 +10,7 @@
  */
 
 import { sentinelParent, serializeText, type TextMode, type UINode, type UITree } from "@ui-reflect/schema";
-import { ElementResolver, type CDPTransport } from "@ui-reflect/reflect-web";
+import { ElementResolver, StableIds, type CDPTransport } from "@ui-reflect/reflect-web";
 import { reflectPage } from "@ui-reflect/reflect-web/node";
 import { SnapshotStore, type ResetReason } from "./snapshot-store.js";
 
@@ -81,11 +81,12 @@ export class UnknownElementError extends Error {
 export class ReflectSession {
   private store = new SnapshotStore();
   private resolver = new ElementResolver();
+  /** Keeps a node's id the same from one capture to the next. */
+  private ids = new StableIds();
   private navWired = false;
   /**
    * Parent ids whose `…×N more` collapse the agent has lifted by acting on the
-   * sentinel. Cleared on main-frame navigation: ids are only meaningful within
-   * one page.
+   * sentinel. Cleared on main-frame navigation: an id never outlives its page.
    */
   private expanded = new Set<string>();
 
@@ -101,6 +102,7 @@ export class ReflectSession {
       if (frame && !frame.parentId) {
         this.store.markNavigated();
         this.resolver.invalidateAll();
+        this.ids.navigated();
         this.expanded.clear();
       }
     });
@@ -114,6 +116,7 @@ export class ReflectSession {
       spatial: args.spatial,
       settleMs: args.url ? 500 : 0,
       expand: this.expanded,
+      ids: this.ids,
     });
     const v = this.store.record(tree, backendIds);
     this.resolver.update(backendIds, v);

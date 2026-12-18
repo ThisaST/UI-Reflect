@@ -24,5 +24,6 @@ export { affordancesFor } from "./affordances.js";
 
 export type { ReflectOptions, ReflectResult } from "./reflect.js";
 export { reflectAXTree } from "./reflect.js";
+export { StableIds } from "./stable-ids.js";
 
 export { ElementResolver } from "./resolve.js";

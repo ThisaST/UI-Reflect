@@ -33,9 +33,9 @@ import {
   stateful inputs), sibling dedup with a `…×N more` sentinel, and name/val
   truncation. Reused by `@ui-reflect/reflect-web` so pruning happens once.
 - **`computeDiff(prev, next)` / `applyDiff(prev, diff)`** → the flagship
-  multi-turn saver. Matches nodes by `role + structural path`; a label change is
-  a field change, not a replacement. **IDs are not stable across snapshots** —
-  `ch` diff entries reference the id the client currently holds.
+  multi-turn saver. Matches nodes by id, so both trees must come from captures that
+  share ids (`StableIds` in `@ui-reflect/reflect-web`). Lossless: applying the
+  diff gives the next tree. `null` in a `ch` entry means the field was cleared.
 - **`measureTokens(str, enc)`** → wraps `js-tiktoken`; supports `cl100k_base`
   and `o200k_base`. Never estimate tokens by character count.
 - **`toA2UI(tree)`** → exports only authored nodes (those with `catalogRef`)

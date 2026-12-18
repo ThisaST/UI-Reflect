@@ -46,8 +46,8 @@ export class ArmADriver implements ArmDriver {
   }
 
   async perceive(): Promise<string> {
-    // Full re-snapshot each step (ids are within-snapshot refs). Diff mode is a
-    // further token saving not exercised in this run — noted in the report.
+    // Full re-snapshot each step. What diffs would save is measured
+    // separately, with no model, by bin/diff-replay.ts.
     return (await this.session.snapshot({ text: this.textMode })).ir;
   }
 

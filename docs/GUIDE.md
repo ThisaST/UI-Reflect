@@ -136,7 +136,7 @@ when default):
 
 ```ts
 interface UINode {
-  id: string;            // within-snapshot ref, e.g. "e21" (NOT stable across snapshots)
+  id: string;            // e.g. "e21"; never names a different element, may disappear
   role: string;          // short code (see table) or a full ARIA role
   name?: string;         // accessible name, ≤80 chars
   bbox?: [x,y,w,h];      // 0–1000 viewport ints — spatial mode only
@@ -245,19 +245,16 @@ doc "Create your account"
 ### 3.5 Diffing
 
 After an action, an agent asks for a **diff**, not a full snapshot — the flagship
-multi-turn token saver. `computeDiff(prev, next)` uses a **two-pass matcher**:
+multi-turn token saver. Nodes are matched **by id and nothing else**, because ids
+persist: the reflector keys each one to Chrome's own node id (`StableIds`), so an
+insertion leaves every other id where it was. A re-created element has a new id
+and is an honest remove+add; pairing it with the old one would leave the agent
+holding an id the page no longer has.
 
-1. **Structural** (`role + path`) — catches in-place changes: a label flips, a
-   value fills, a button disables.
-2. **Content** (`role + name`, unique-only) — recovers nodes that merely
-   *shifted*. When a `generic` wrapper (a cookie banner, a modal host) is injected
-   near the root, it pushes every descendant's path down a level; without this
-   pass the whole tree churns as remove+add. Now only the genuinely-new nodes are
-   added.
-
-When a match is ambiguous, it prefers remove+add over a *wrong* match — a wrong
-match would silently mislead the agent. **Node ids are not stable across
-snapshots**, so a navigation returns a `reset` diff carrying the full new snapshot.
+The diff is lossless: `applyDiff(prev, diff)` gives the next snapshot. A parent
+whose children changed sends its new child list, except when it only lost nodes
+that `rm` already names. `null` marks a cleared field. Ids are never reused
+(each page numbers from 1 under its own letters: `e1`, then `f1`), and a navigation returns a `reset` diff carrying the full new snapshot.
 
 ### 3.6 Tokens & the benchmark
 
@@ -473,8 +470,10 @@ Read by the MCP server / managed browser:
 - **It drives and inspects live UIs; it does not rewrite a site's source.** For
   your own app it's an automation + audit lens; for third-party sites it's an
   agent's eyes and hands. (The A2UI export only covers UIs you *authored*.)
-- **IDs are within-snapshot refs, not stable across snapshots.** Re-read (or use a
-  diff) after any change; `act` gates on the current snapshot.
+- **IDs last as long as the element does.** Within a session an id never names a
+  different element, but it disappears when the page re-creates the element or
+  navigates; `act` then refuses it. Frameworks that rebuild a list on every
+  keystroke give its items new ids each time.
 - **Cross-origin iframes** need OOPIF session wiring that is not in the MVP
   (single main-frame today). **Closed shadow roots** are invisible to the AX tree.
 - **Canvas / WebGL** has no semantics — emitted as an opaque `img` node with an

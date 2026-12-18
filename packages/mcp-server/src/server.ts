@@ -42,7 +42,9 @@ export function buildServer(session: ReflectSession): McpServer {
   server.tool(
     "get_ui_diff",
     "Return only what changed since snapshot version `since` (call this after an action instead of " +
-      "get_ui_snapshot to save tokens). If `since` is stale or a navigation occurred, the result has " +
+      "get_ui_snapshot to save tokens). `diff` is JSON: `add` new nodes, `rm` removed ids, `ch` changed " +
+      "fields by id (null = cleared; a `ch` list inside an entry is that node's new child order). Ids you " +
+      "already hold stay valid unless listed in `rm`. If `since` is stale or a navigation occurred, the result has " +
       "reset:true and carries a full snapshot. Envelope is { trust, v, diff }.",
     { since: z.number().int().nonnegative(), spatial: z.boolean().optional() },
     async (args) => json(await session.diff(args.since, args.spatial)),

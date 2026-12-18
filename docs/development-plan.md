@@ -33,7 +33,7 @@ One node type serves reflected and authored UIs:
 
 ```
 Node {
-  id: string            // within-snapshot ref, e.g. "e21"
+  id: string            // e.g. "e21"; persists while the element does
   role: string          // ARIA-aligned role (btn, txt, inp, lnk, img, ...)
   name?: string         // accessible name / label
   bbox?: [x,y,w,h]      // integers, 0–1000 normalized viewport coords
@@ -126,7 +126,7 @@ Rule: never ship Claude's code untested. Test the reflector on 10 real pages min
 ## 5. Risks & Honest Limits
 
 - **Playwright is the incumbent to beat**, not raw AXTree. Beating raw DOM is trivial; beating ARIA-snapshot YAML is the real test.
-- **Stable IDs across renders are unsolved in general** — scope to within-snapshot refs + best-effort heuristics; don't over-promise.
+- **Stable IDs across renders are unsolved in general** — ids follow the DOM node, so they survive insertions and edits but not a framework re-creating the element; don't over-promise.
 - **WebMCP / OS-level agent perception** could erode the niche in 18–24 months. Durable value is the long tail: legacy apps, canvas UIs, sites that never adopt WebMCP.
 - **Round-trip (read→modify→re-render)** only works for UIs in your own catalog. Arbitrary reflected apps are lossy. Defer.
 - **Native platforms (Windows/macOS/Android/Linux)** are each a separate painful integration. Defer all of them.

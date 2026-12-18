@@ -7,6 +7,7 @@
  */
 
 import { reflectAXTree, type ReflectResult } from "../reflect.js";
+import type { StableIds } from "../stable-ids.js";
 import type { AXTreeResult, CDPTransport, PxBox, Viewport } from "../transport.js";
 
 export interface ReflectPageOptions {
@@ -20,6 +21,8 @@ export interface ReflectPageOptions {
   settleMs?: number;
   /** Parent ids whose `…×N more` collapse is lifted (see schema `sentinelParent`). */
   expand?: ReadonlySet<string>;
+  /** Session-scoped id allocator, so nodes keep their ids between captures. */
+  ids?: StableIds;
 }
 
 export interface ReflectPageResult extends ReflectResult {
@@ -75,6 +78,9 @@ async function gatherGeometry(
   return geometry;
 }
 
+/** Re-reads allowed when a navigation lands mid-capture (redirect chains). */
+const MAX_REREADS = 3;
+
 export async function reflectPage(
   t: CDPTransport,
   opts: ReflectPageOptions = {},
@@ -93,13 +99,19 @@ export async function reflectPage(
     if (opts.settleMs) await delay(opts.settleMs);
   }
 
-  const rawAX = await t.send<AXTreeResult>("Accessibility.getFullAXTree");
-
+  let rawAX: AXTreeResult;
   let geometry: Map<number, PxBox> | undefined;
   let viewport: Viewport | undefined;
-  if (opts.spatial) {
-    viewport = await getViewport(t);
-    geometry = await gatherGeometry(t, rawAX);
+  // If the page navigates while it is being read, what we hold is the OLD
+  // document; numbering it under the new one's ids would mix the two. Re-read.
+  for (let attempt = 0; ; attempt++) {
+    const generation = opts.ids?.generation;
+    rawAX = await t.send<AXTreeResult>("Accessibility.getFullAXTree");
+    if (opts.spatial) {
+      viewport = await getViewport(t);
+      geometry = await gatherGeometry(t, rawAX);
+    }
+    if (opts.ids?.generation === generation || attempt >= MAX_REREADS) break;
   }
 
   const result = reflectAXTree(rawAX, {
@@ -108,6 +120,7 @@ export async function reflectPage(
     viewport,
     version: opts.version,
     expand: opts.expand,
+    ids: opts.ids,
   });
 
   return { ...result, rawAX };

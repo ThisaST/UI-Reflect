@@ -6,8 +6,8 @@
  * action the page is perceived ONCE (`session.diff`) and the same stored
  * state rendered in full (`session.render`, no capture, no version bump).
  *
- * Recorded ids are stale (ids are positional per capture), so each target is
- * resolved by its LINE: the recorded perception's line for `#eN`, minus the
+ * Recorded ids belong to the recorded session, so each target is resolved by
+ * its LINE: the recorded perception's line for `#eN`, minus the
  * handle, looked up in the live render. A step that cannot be resolved ends
  * that task's replay and is reported.
  *
@@ -22,11 +22,13 @@
  *                         its baseline, so a diff-mode call must carry the last
  *                         full snapshot plus every diff since.
  *
- * Id check: a diff reports unchanged nodes under the ids the client already
- * holds, but `act` only accepts ids of the CURRENT snapshot (and checks only
- * that the id exists). For every replayed target we work out the id a
- * diff-only agent would hold (its id in the last full snapshot, or in the diff
- * that added it) and compare it with the live id.
+ * Two checks on what a diff-only agent holds:
+ *
+ *   rebuild   applying each diff to the previous tree must give exactly the
+ *             page a full snapshot shows, ids included.
+ *   ids       an id seen earlier in the session must still be on the same DOM
+ *             node (Chrome's backendDOMNodeId), or be gone. `act` checks only
+ *             that an id exists, so a moved id would hit the wrong element.
  *
  * Usage:
  *   pnpm --filter @ui-reflect/bench diff-replay [--sweep report/claude-opus-5-5-r2] [--limit N]
@@ -37,7 +39,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchBrowser, ReflectSession } from "@ui-reflect/mcp-server";
 import { connectCDP } from "@ui-reflect/reflect-web/node";
-import { measureTokens, type UIDiff } from "@ui-reflect/schema";
+import { applyDiff, measureTokens, serializeText, type UIDiff, type UITree } from "@ui-reflect/schema";
 import { median, parseAction } from "../dist/index.js";
 
 const TOK = (s: string): number => measureTokens(s, "o200k_base");
@@ -94,22 +96,42 @@ interface StepRow {
   sinceReset: number; // last full snapshot + every diff since (latest-only accounting)
   resetReason?: string;
 }
-interface IdCheck {
-  held?: string; // id a diff-only agent would hold
-  live: string; // id in the current snapshot
-  ok: boolean;
-  why: string;
+/** What a diff-only agent holds, checked at every same-page perception. */
+interface Checks {
+  rebuilt: number; // diffs that reproduced the live page exactly
+  notRebuilt: number;
+  idsSame: number; // ids seen earlier and still on the same DOM node
+  idsMoved: number; // ids seen earlier, now on a DIFFERENT node
+  idsGone: number; // ids of the previous capture that no longer exist
 }
 interface TaskRow {
   taskId: string;
   initial: number;
   steps: StepRow[];
-  ids: IdCheck[];
+  checks: Checks;
+  wrongPage: number; // start-page loads that left another site up, then retried
   stoppedAt?: string;
+}
+
+/** The session's current capture. Private there; this is a measurement tool. */
+function stored(session: ReflectSession): { tree: UITree; backendIds: Map<string, number> } {
+  return (session as unknown as { store: { current: { tree: UITree; backendIds: Map<string, number> } } }).store.current;
 }
 
 async function replay(session: ReflectSession, send: (m: string, p?: object) => Promise<unknown>, taskId: string, startUrl: string, steps: RecordedStep[]): Promise<TaskRow> {
   let first = await session.snapshot({ url: startUrl });
+  // Once in this tool's history a navigation silently left the previous task's
+  // page up. Measuring the wrong page is worse than a retry; count them.
+  const onStart = async (): Promise<boolean> => {
+    const r = (await send("Runtime.evaluate", { expression: "location.hostname", returnByValue: true })) as { result: { value?: string } };
+    const site = (h: string) => h.split(".").slice(-2).join(".");
+    return site(r.result.value ?? "") === site(new URL(startUrl).hostname);
+  };
+  let wrongPage = 0;
+  while (!(await onStart())) {
+    if (++wrongPage > 2) throw new Error(`start page did not load: ${startUrl}`);
+    first = await session.snapshot({ url: startUrl });
+  }
   // A page caught before it rendered gives a near-empty tree: wait and re-read
   // (the same stabilizer task-bench applies to both arms).
   for (let i = 0; i < 3 && first.ir.trim().length < 80; i++) {
@@ -118,11 +140,11 @@ async function replay(session: ReflectSession, send: (m: string, p?: object) => 
   }
   let version = first.v;
   let live = first.ir;
-  const row: TaskRow = { taskId, initial: TOK(first.ir), steps: [], ids: [] };
+  const row: TaskRow = { taskId, wrongPage, initial: TOK(first.ir), steps: [], checks: { rebuilt: 0, notRebuilt: 0, idsSame: 0, idsMoved: 0, idsGone: 0 } };
 
-  // What a diff-only agent knows: the last full snapshot, plus ids from adds.
-  let baseline = first.ir;
-  let addedSinceBaseline = new Map<string, string>(); // key → id from the diff that added it
+  let client = stored(session).tree; // rebuilt from diffs alone from here on
+  let previousIds = stored(session).backendIds;
+  const everSeen = new Map(previousIds); // id → DOM node, over the whole task
   let sinceReset = TOK(first.ir);
 
   for (const [n, rec] of steps.entries()) {
@@ -142,15 +164,6 @@ async function replay(session: ReflectSession, send: (m: string, p?: object) => 
         break;
       }
       const liveId = liveIds[0]!;
-      // The id a diff-only agent holds for this element.
-      if (n > 0) {
-        const fromAdd = addedSinceBaseline.get(key);
-        const baseIds = index(baseline).idsOf.get(key) ?? [];
-        const held = fromAdd ?? baseIds[0];
-        if (held === undefined) row.ids.push({ live: liveId, ok: false, why: "untraceable by this check (changed in place, or not in any diff)" });
-        else if (held === liveId) row.ids.push({ held, live: liveId, ok: true, why: "same id" });
-        else row.ids.push({ held, live: liveId, ok: false, why: index(live).keyOf.has(held) ? "held id now names a DIFFERENT element" : "held id no longer exists" });
-      }
       if (action.kind === "type") await session.act(liveId, "type", action.text);
       else await session.act(liveId, action.kind);
     } else {
@@ -162,22 +175,29 @@ async function replay(session: ReflectSession, send: (m: string, p?: object) => 
     version = d.v;
     live = session.render({ text: "bare" }) ?? "";
     const full = TOK(live);
+    const now = stored(session).backendIds;
+    for (const [id, backend] of now) {
+      if (id === "root") continue;
+      const was = everSeen.get(id);
+      if (was === undefined) everSeen.set(id, backend);
+      // Nothing from an earlier document may come back after a navigation.
+      else if (d.reset || was !== backend) row.checks.idsMoved++;
+      else row.checks.idsSame++;
+    }
+    const parsed = JSON.parse(d.diff) as UIDiff;
+    client = applyDiff(client, parsed);
     if (d.reset) {
-      baseline = live;
-      addedSinceBaseline = new Map();
       sinceReset = full;
       row.steps.push({ kind: "navigation", full, diff: full, best: full, sinceReset, resetReason: d.resetReason });
     } else {
-      const parsed = JSON.parse(d.diff) as UIDiff;
-      const liveIdx = index(live).keyOf;
-      for (const a of parsed.add ?? []) {
-        const k = liveIdx.get(a.id);
-        if (k) addedSinceBaseline.set(k, a.id);
-      }
+      if (serializeText(client, { refs: true, text: "bare" }) === live) row.checks.rebuilt++;
+      else row.checks.notRebuilt++;
+      for (const id of previousIds.keys()) if (!now.has(id)) row.checks.idsGone++;
       const cost = TOK(d.diff);
       sinceReset += cost;
       row.steps.push({ kind: "same-page", full, diff: cost, best: Math.min(cost, full), sinceReset });
     }
+    previousIds = now;
   }
   return row;
 }
@@ -203,9 +223,9 @@ async function main(): Promise<void> {
         rows.push(r);
         const fullSum = r.initial + r.steps.reduce((a, s) => a + s.full, 0);
         const diffSum = r.initial + r.steps.reduce((a, s) => a + s.diff, 0);
-        console.log(task.id.padEnd(28), `steps ${r.steps.length}`, `full ${fullSum}`, `diff ${diffSum}`, r.ids.map((i) => (i.ok ? "✓" : "✗")).join(""), r.stoppedAt ?? "");
+        console.log(task.id.padEnd(28), `steps ${r.steps.length}`, `full ${fullSum}`, `diff ${diffSum}`, `rebuilt ${r.checks.rebuilt}/${r.checks.rebuilt + r.checks.notRebuilt}`, `ids moved ${r.checks.idsMoved}`, r.stoppedAt ?? "");
       } catch (err) {
-        rows.push({ taskId: task.id, initial: 0, steps: [], ids: [], stoppedAt: `error: ${(err as Error).message.slice(0, 120)}` });
+        rows.push({ taskId: task.id, wrongPage: 0, initial: 0, steps: [], checks: { rebuilt: 0, notRebuilt: 0, idsSame: 0, idsMoved: 0, idsGone: 0 }, stoppedAt: `error: ${(err as Error).message.slice(0, 120)}` });
         console.log(task.id.padEnd(28), "ERROR", (err as Error).message.slice(0, 120));
       }
     }
@@ -230,16 +250,13 @@ async function main(): Promise<void> {
   const latestDiff = sum(done.map((r) => r.initial + sum(r.steps.map((s) => s.sinceReset))));
   const perTaskNew = done.map((r) => pct(r.initial + sum(r.steps.map((s) => s.diff)), r.initial + sum(r.steps.map((s) => s.full))));
 
-  const ids = done.flatMap((r) => r.ids);
-  const idBad = ids.filter((i) => !i.ok);
-  const wrongEl = idBad.filter((i) => /DIFFERENT/.test(i.why)).length;
-  const stale = idBad.filter((i) => /no longer exists/.test(i.why)).length;
+  const check = (k: keyof Checks): number => sum(done.map((r) => r.checks[k]));
 
   const lines: string[] = [
     "# Diff replay — what get_ui_diff would save on the task sweep",
     "",
     `- date: ${new Date().toISOString().slice(0, 10)} · sweep replayed: \`${sweep.split(/[\\/]/).slice(-1)[0]}\` (Arm A, recorded actions re-run live, no model)`,
-    `- tasks replayed: ${done.length}${rows.length > done.length ? ` (${rows.length - done.length} errored)` : ""}; stopped early (target not found live): ${done.filter((r) => r.stoppedAt).length}`,
+    `- tasks replayed: ${done.length}${rows.length > done.length ? ` (${rows.length - done.length} errored)` : ""}; stopped early (target not found live): ${done.filter((r) => r.stoppedAt).length}; start pages reloaded because another site was still up: ${sum(done.map((r) => r.wrongPage))}`,
     `- perceptions after an action: ${allSteps.length} — navigation (diff resets to a full snapshot): ${nav.length}, same-page: ${sp.length}`,
     "- tokenizer o200k_base; a reset diff is charged as the full re-read it is",
     "",
@@ -254,24 +271,24 @@ async function main(): Promise<void> {
     "",
     `Median per-task saving (new tokens): ${median(perTaskNew).toFixed(1)}%. Same-page diffs larger than the full snapshot: ${sp.filter((s) => s.diff > s.full).length} of ${sp.length}.`,
     "",
-    "Caveat: `computeDiff` does not emit parent `ch` deltas, so a diff omits where added nodes sit. A diff that carried placement would cost more than measured here.",
+    "Diffs carry placement: a parent whose children changed sends its new child list.",
     "",
     "## Can a diff-only agent act on what it holds?",
     "",
-    `Of ${ids.length} replayed targets after the first perception, the id a diff-only agent would hold matched the live id ${ids.length - idBad.length} times.`,
-    `${wrongEl} times the held id named a DIFFERENT element in the current snapshot (\`act\` would accept it and hit the wrong element); ` +
-      `${stale} times it no longer existed (\`act\` refuses it); ${idBad.length - wrongEl - stale} untraceable by this check.`,
+    `- Applying the diff reproduced the live page exactly, ids included: ${check("rebuilt")} of ${check("rebuilt") + check("notRebuilt")} same-page steps.`,
+    `- Ids seen earlier and still present, checked against Chrome's own node ids: ${check("idsSame")} on the same DOM node, **${check("idsMoved")} on a different one**.`,
+    `- Ids that disappeared in a same-page step (\`act\` refuses them): ${check("idsGone")}.`,
     "",
     "## Per task",
     "",
-    "| Task | Steps (nav / same-page) | Full | Diff | Id checks | Stopped |",
-    "|---|---|---:|---:|---|---|",
+    "| Task | Steps (nav / same-page) | Full | Diff | Rebuilt | Ids moved | Stopped |",
+    "|---|---|---:|---:|---:|---:|---|",
   ];
   for (const r of rows) {
     const f = r.initial + sum(r.steps.map((s) => s.full));
     const d = r.initial + sum(r.steps.map((s) => s.diff));
     const nv = r.steps.filter((s) => s.kind === "navigation").length;
-    lines.push(`| ${r.taskId} | ${nv} / ${r.steps.length - nv} | ${f} | ${d} | ${r.ids.map((i) => (i.ok ? "✓" : `✗ ${i.why}`)).join("; ")} | ${r.stoppedAt ?? ""} |`);
+    lines.push(`| ${r.taskId} | ${nv} / ${r.steps.length - nv} | ${f} | ${d} | ${r.checks.rebuilt}/${r.checks.rebuilt + r.checks.notRebuilt} | ${r.checks.idsMoved} | ${r.stoppedAt ?? ""} |`);
   }
   const out = resolve(here, "..", "report", "diff-replay.md");
   mkdirSync(dirname(out), { recursive: true });

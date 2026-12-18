@@ -103,6 +103,16 @@ async function agentPath(
   return { agent, expanded: measureTokens(ir, "o200k_base"), hidden };
 }
 
+/** A page read before it rendered is a few tokens; re-read it, else fail the row. */
+async function rendered(read: () => ReturnType<typeof reflectArm>): ReturnType<typeof reflectArm> {
+  for (let i = 0; ; i++) {
+    const r = await read();
+    if (r.error || r.tokens.o200k >= 20) return r;
+    if (i >= 2) return { ...r, error: "page never rendered" };
+    console.log("  (read before the page rendered; retrying)");
+  }
+}
+
 async function main(): Promise<void> {
   const portFlag = flag("--port");
   const urls = process.argv
@@ -128,11 +138,11 @@ async function main(): Promise<void> {
     for (const m of MODES) {
       // refs on for every mode: this is what an agent actually receives, and
       // it is conservative — Playwright's ARIA snapshot carries no refs at all.
-      const r = await reflectArm(cdp.transport, url, { text: m, refs: true });
+      const r = await rendered(() => reflectArm(cdp.transport, url, { text: m, refs: true }));
       if (r.error) error = r.error;
       modes[m] = r.tokens.o200k;
     }
-    const nr = await reflectArm(cdp.transport, url, { text: "bare", refs: false });
+    const nr = await rendered(() => reflectArm(cdp.transport, url, { text: "bare", refs: false }));
     if (nr.error) error = nr.error;
     modes["bare-norefs"] = nr.tokens.o200k;
     try {

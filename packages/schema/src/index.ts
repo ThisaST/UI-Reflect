@@ -16,6 +16,7 @@ export type {
   UINode,
   UITree,
   UIDiff,
+  UINodeDelta,
   Trust,
   UIEnvelope,
 } from "./types.js";

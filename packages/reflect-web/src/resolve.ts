@@ -5,8 +5,7 @@
  * Invalidation rules (from docs/web-reflector.md):
  *   - a navigation invalidates the WHOLE map (backendNodeIds are not stable
  *     across navigations),
- *   - a diff with `rm` entries invalidates those ids (and callers should treat
- *     ancestors of removed nodes as suspect).
+ *   - each capture replaces the map, so ids of removed nodes stop resolving.
  *
  * This class is transport-agnostic; the actual click/type is issued by the
  * caller (MCP server / bench) which owns the CDPTransport.
