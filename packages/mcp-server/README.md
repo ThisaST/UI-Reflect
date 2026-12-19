@@ -7,7 +7,7 @@ Authoritative spec: [`docs/mcp-server.md`](../../docs/mcp-server.md).
 
 | Tool | Input | Result envelope |
 |---|---|---|
-| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — `ir` is the compact indentation text IR; actionable lines end with a ` #id` handle |
+| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — `ir` is the compact indentation text IR; actionable lines end with a ` #id` handle. An aborted load of `url` (a 204 response or a download) is an error and leaves the open page alone |
 | `get_ui_diff` | `{ since, spatial? }` | `{ trust, v, diff }` — only changes since `since`; `reset:true` + full snapshot after a navigation |
 | `describe_element` | `{ id }` | `{ trust, node, children, outerHTML }` — the escape hatch for lossy compression |
 | `act` | `{ id, action: click\|type\|scroll, text? }` | `{ ok }` — id-gated, resolves a live node (no blind coordinate clicks) |

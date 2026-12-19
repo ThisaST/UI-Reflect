@@ -110,7 +110,6 @@ export class ReflectSession {
 
   private async capture(args: SnapshotArgs): Promise<UITree> {
     this.wireNavigation();
-    if (args.url) this.expanded.clear();
     const { tree, backendIds } = await reflectPage(this.transport, {
       url: args.url,
       spatial: args.spatial,

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { ReflectSession, UnknownElementError } from "../src/session.js";
-import { FakeTransport, node, refFor, shopTreeA } from "./fake-transport.js";
+import { FakeTransport, categoryTree, node, refFor, shopTreeA } from "./fake-transport.js";
 
 /** shopTreeA with a new button inserted ahead of everything. */
 const withPromo = () => ({
@@ -37,6 +37,26 @@ describe("ids an agent already holds", () => {
     t.axTree = shopTreeA();
     await session.snapshot();
     await expect(session.act(promo, "click")).rejects.toBeInstanceOf(UnknownElementError);
+  });
+
+  it("survive an aborted load, which leaves the page and its expanded lists alone", async () => {
+    const t = new FakeTransport();
+    t.axTree = categoryTree();
+    const session = new ReflectSession(t);
+    await session.act(refFor((await session.snapshot()).ir, "more"), "click");
+    const before = await session.snapshot();
+    const link = refFor(before.ir, "Category 19");
+
+    t.navigateError = "net::ERR_ABORTED";
+    await expect(session.snapshot({ url: "https://books.example/export" })).rejects.toThrow("ERR_ABORTED");
+
+    await session.act(link, "click");
+    expect(lastActedOn(t)).toBe(219);
+    // No version was spent on the failed load, and nothing was folded again.
+    const after = await session.diff(before.v);
+    expect(after.reset).toBeUndefined();
+    expect(after.v).toBe(before.v + 1);
+    expect((await session.snapshot()).ir).toBe(before.ir);
   });
 
   it("are refused on the next page, even if it looks the same", async () => {

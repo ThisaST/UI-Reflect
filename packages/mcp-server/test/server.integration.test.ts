@@ -57,6 +57,23 @@ describe("MCP protocol round-trip", () => {
     expect(env.ir as string).toContain('btn "Buy"');
   });
 
+  it("get_ui_snapshot(url) reports an aborted load instead of returning the old page", async () => {
+    const fake = new FakeTransport();
+    fake.axTree = shopTreeA();
+    const client = await connectedClient(fake);
+    await client.callTool({ name: "get_ui_snapshot", arguments: {} });
+
+    fake.navigateError = "net::ERR_ABORTED";
+    const url = "https://shop.example/export.csv";
+    const result = await client.callTool({ name: "get_ui_snapshot", arguments: { url } });
+    expect(result.isError).toBe(true);
+    const text = (result.content as Array<{ text: string }>)[0]!.text;
+    expect(text).toContain("net::ERR_ABORTED");
+    // Error text is trusted context: no page content, and not the URL either.
+    expect(text).not.toContain("Buy");
+    expect(text).not.toContain("shop.example");
+  });
+
   it("drives a snapshot → act → diff loop end to end", async () => {
     const fake = new FakeTransport();
     fake.axTree = shopTreeA();

@@ -343,7 +343,7 @@ missing labels."*
 
 | Tool | Input | Result |
 |---|---|---|
-| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — the compact text tree; navigates to `url` first if given |
+| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — the compact text tree; navigates to `url` first if given. Returns an error, and leaves the open page alone, if Chrome aborts the load (a 204 response or a download) |
 | `get_ui_diff` | `{ since, spatial? }` | `{ trust, v, diff }` — only what changed since version `since`; `reset:true` + full snapshot after a navigation |
 | `describe_element` | `{ id }` | `{ trust, node, children, outerHTML }` — full untruncated detail for one node (the escape hatch) |
 | `act` | `{ id, action, text? }` | `{ ok:true }` — `action` ∈ `click`, `type` (with `text`), `scroll`, `submit` (focus + press Enter) |

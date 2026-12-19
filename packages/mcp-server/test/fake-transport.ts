@@ -17,6 +17,8 @@ interface AXNodeLite {
  */
 export class FakeTransport implements CDPTransport {
   axTree: { nodes: AXNodeLite[] } = { nodes: [] };
+  /** What Page.navigate reports as `errorText`, as Chrome does for a failed load. */
+  navigateError?: string;
   readonly sent: Array<{ method: string; params?: Record<string, unknown> }> = [];
   private handlers = new Map<string, Array<(p: unknown) => void>>();
 
@@ -25,6 +27,8 @@ export class FakeTransport implements CDPTransport {
     switch (method) {
       case "Accessibility.getFullAXTree":
         return this.axTree as T;
+      case "Page.navigate":
+        return { frameId: "main", ...(this.navigateError ? { errorText: this.navigateError } : {}) } as T;
       case "Page.getLayoutMetrics":
         return { cssVisualViewport: { clientWidth: 1000, clientHeight: 800, pageX: 0, pageY: 0 } } as T;
       case "DOM.getBoxModel":

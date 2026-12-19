@@ -30,6 +30,22 @@ export interface ReflectPageResult extends ReflectResult {
   rawAX: AXTreeResult;
 }
 
+/**
+ * Chrome dropped the load and stayed on the page it was on, usually because the
+ * URL returned no content (204) or started a download. Other failures (DNS, refused, empty 5xx)
+ * do navigate, to Chrome's own error page, so a snapshot shows them.
+ */
+export class NavigationAbortedError extends Error {
+  constructor() {
+    // Trusted context: no URL and no page content in the message.
+    super(
+      "the page load was aborted (net::ERR_ABORTED), usually because the URL returns no content or starts a download. " +
+        "No new page was opened; take a snapshot without `url` to read the page that is open now.",
+    );
+    this.name = "NavigationAbortedError";
+  }
+}
+
 async function enableDomains(t: CDPTransport): Promise<void> {
   await t.send("Page.enable");
   await t.send("DOM.enable");
@@ -88,14 +104,17 @@ export async function reflectPage(
   await enableDomains(t);
 
   if (opts.url) {
+    let off = () => {};
     const navigated = new Promise<void>((resolve) => {
-      const off = t.on("Page.loadEventFired", () => {
-        off();
-        resolve();
-      });
+      off = t.on("Page.loadEventFired", () => resolve());
     });
-    await t.send("Page.navigate", { url: opts.url });
-    await Promise.race([navigated, delay(15000)]);
+    try {
+      const { errorText } = await t.send<{ errorText?: string }>("Page.navigate", { url: opts.url });
+      if (errorText === "net::ERR_ABORTED") throw new NavigationAbortedError();
+      await Promise.race([navigated, delay(15000)]);
+    } finally {
+      off();
+    }
     if (opts.settleMs) await delay(opts.settleMs);
   }
 
