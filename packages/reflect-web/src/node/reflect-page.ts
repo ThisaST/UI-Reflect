@@ -52,6 +52,13 @@ async function enableDomains(t: CDPTransport): Promise<void> {
   await t.send("Accessibility.enable");
 }
 
+async function isLoaded(t: CDPTransport): Promise<boolean> {
+  const { result } = await t.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
+    expression: "document.readyState",
+  });
+  return result?.value === "complete";
+}
+
 async function getViewport(t: CDPTransport): Promise<Viewport> {
   const m = await t.send<{
     cssVisualViewport?: { clientWidth: number; clientHeight: number; pageX: number; pageY: number };
@@ -109,9 +116,14 @@ export async function reflectPage(
       off = t.on("Page.loadEventFired", () => resolve());
     });
     try {
-      const { errorText } = await t.send<{ errorText?: string }>("Page.navigate", { url: opts.url });
+      const { errorText, loaderId } = await t.send<{ errorText?: string; loaderId?: string }>(
+        "Page.navigate",
+        { url: opts.url },
+      );
       if (errorText === "net::ERR_ABORTED") throw new NavigationAbortedError();
-      await Promise.race([navigated, delay(15000)]);
+      // No loaderId means the URL only jumped within the open document (`#section`).
+      // That fires no load event, so wait only if the document is still loading.
+      if (loaderId || !(await isLoaded(t))) await Promise.race([navigated, delay(15000)]);
     } finally {
       off();
     }
