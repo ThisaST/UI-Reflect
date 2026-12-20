@@ -63,12 +63,28 @@ jobs:
         working-directory: ${{ runner.temp }}/consumer
         run: |
           google-chrome --headless=new --remote-debugging-port=9222 --no-first-run about:blank &
-          sleep 3
+          # Chrome can take well over a few seconds to start on a runner: wait
+          # until its DevTools endpoint answers instead of sleeping a fixed time.
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:9222/json/version > /dev/null && break
+            if [ "$i" = 60 ]; then echo "Chrome DevTools did not come up within 60 s"; exit 1; fi
+            sleep 1
+          done
           node -e '
             const { spawn } = require("child_process");
             const p = spawn("npx", ["--no-install", "ui-reflect-mcp"], {
               env: { ...process.env, UIR_CHROME_PORT: "9222" },
-              stdio: ["pipe", "pipe", "inherit"],
+              stdio: ["pipe", "pipe", "pipe"],
+            });
+            // Send initialize once the server says it is ready (stderr is its log).
+            let err = "", sent = false;
+            p.stderr.on("data", (d) => {
+              process.stderr.write(d);
+              err += d;
+              if (sent || !err.includes("ui-reflect MCP server ready")) return;
+              sent = true;
+              p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize",
+                params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ci", version: "0" } } }) + "\n");
             });
             let out = "";
             p.stdout.on("data", (d) => {
@@ -80,7 +96,7 @@ jobs:
               p.stdin.end();
               process.exit(0);
             });
-            setTimeout(() => p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize",
-              params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ci", version: "0" } } }) + "\n"), 3000);
+            // A server that dies on startup fails the step now, with its own error above.
+            p.on("exit", (code) => { console.error(`ui-reflect-mcp exited (code ${code}) before answering initialize`); process.exit(1); });
             setTimeout(() => { console.error("timed out waiting for initialize"); process.exit(1); }, 60000);
           '
