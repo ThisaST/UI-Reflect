@@ -19,6 +19,7 @@ import {
 import { parseJudgeReply } from "../src/judge.js";
 import {
   classifyFailure,
+  rejectedTargetSteps,
   failureTaxonomy,
   renderTaskCsv,
   renderTaskMarkdown,
@@ -42,6 +43,19 @@ const TASK: Task = {
   startUrl: "https://example.test/",
   successRubric: "Answer contains the heading text.",
 };
+
+describe("parseAction — targets the sweep showed were wrongly rejected", () => {
+  it("accepts a collapse-sentinel id", () => {
+    expect(parseAction("click e17~more0")).toEqual({ kind: "click", target: "e17~more0" });
+  });
+  it("accepts an empty-name role target", () => {
+    expect(parseAction('type spinbutton "" :: 42')).toEqual({ kind: "type", target: 'spinbutton ""', text: "42" });
+    expect(parseAction('click checkbox ""')).toEqual({ kind: "click", target: 'checkbox ""' });
+  });
+  it("still rejects an empty bare-text target", () => {
+    expect(parseAction('click ""')).toBeNull();
+  });
+});
 
 describe("parseAction", () => {
   it("parses the plain grammar", () => {
@@ -141,6 +155,57 @@ function fakeDriver(arm: "A" | "B", perceptions: string[]): {
   };
 }
 
+describe("outline mode — the `read` action", () => {
+  it("parses `read <id>` and round-trips it", () => {
+    expect(parseAction("read e42")).toEqual({ kind: "read", target: "e42" });
+    expect(parseAction(formatAction({ kind: "read", target: "e42" }))).toEqual({ kind: "read", target: "e42" });
+    expect(parseAction("read the article carefully")).toBeNull(); // prose, not an action
+  });
+
+  it("offers `read` and explains `+<n>c` only to Arm A in outline mode", () => {
+    const outline = buildSystemPrompt("A", TASK, 15, "outline");
+    expect(outline).toContain("read <target>");
+    expect(outline).toContain("+<n>c #id");
+    for (const p of [buildSystemPrompt("A", TASK, 15), buildSystemPrompt("B", TASK, 15, "outline")]) {
+      expect(p).not.toContain("read <target>");
+    }
+  });
+
+  it("puts a read result at the top of the NEXT perception, counted as perception tokens", async () => {
+    const seen: string[] = [];
+    const model = {
+      id: "m",
+      pricePerMTokens: { input: 0, output: 0 },
+      replies: ["read e7", "done :: Turing was born in 1912"],
+      async step(input: { perception: string }) {
+        seen.push(input.perception);
+        return {
+          text: this.replies.shift()!,
+          usage: { perceptionInputTokens: input.perception.length, otherInputTokens: 0, outputTokens: 1 },
+        };
+      },
+    };
+    const pad = "\n  txt \"— padding so the stability retry never fires in unit tests —\"";
+    const driver: ArmDriver = {
+      arm: "A",
+      textMode: "outline",
+      start: async () => `doc "Alan Turing"\n  sec "Early life" +2400c #e7${pad}`,
+      perceive: async () => `doc "Alan Turing"\n  sec "Early life" +2400c #e7${pad}`,
+      execute: async (a) => (a.kind === "read" ? "=== TEXT OF #e7 ===\nborn 23 June 1912\n=== END TEXT ===" : undefined),
+    };
+    const result = await runTask(TASK, "A", {
+      model: model as never,
+      driver,
+      judge: async () => ({ success: true, rationale: "ok" }),
+      settleMs: 0,
+    });
+    expect(seen[0]).not.toContain("born 23 June 1912");
+    expect(seen[1]!.startsWith("=== TEXT OF #e7 ===\nborn 23 June 1912")).toBe(true);
+    expect(result.transcript.join("\n")).toContain("read e7 -> ok (text is at the top of the next perception)");
+    expect(result.perceptionInputTokens).toBe(seen[0]!.length + seen[1]!.length);
+  }, 20_000); // first token measurement loads the tokenizer (~2 s, more under load)
+});
+
 describe("runTask", () => {
   it("propagates provider quota exhaustion instead of recording a bogus failure", async () => {
     const { driver } = fakeDriver("A", ['doc "Home"\n  btn "Go" #e1']);
@@ -158,6 +223,40 @@ describe("runTask", () => {
         judge: async () => ({ success: true, rationale: "must never grade a quota abort" }),
       }),
     ).rejects.toThrow(/quota exhausted/);
+  });
+
+  it("aborts (throws) when the browser connection dies instead of recording a failure", async () => {
+    const driver: ArmDriver = {
+      arm: "A",
+      start: async () => {
+        throw new Error("WebSocket is not open: readyState 3 (CLOSED)");
+      },
+      perceive: async () => "",
+      execute: async () => {},
+    };
+    await expect(
+      runTask(TASK, "A", {
+        model: new MockModel(["done :: x"]),
+        driver,
+        judge: async () => ({ success: false, rationale: "must never grade a dead browser" }),
+        settleMs: 0,
+      }),
+    ).rejects.toThrow(/harness lost/);
+  });
+
+  it("aborts when the browser dies before the judge's page text is read", async () => {
+    const { driver } = fakeDriver("A", ['doc "Home"\n  btn "Go" #e1']);
+    driver.groundTruth = async () => {
+      throw new Error("WebSocket is not open: readyState 3 (CLOSED)");
+    };
+    await expect(
+      runTask(TASK, "A", {
+        model: new MockModel(["done :: x"]),
+        driver,
+        judge: async () => ({ success: true, rationale: "must not grade on unblinded evidence" }),
+        settleMs: 0,
+      }),
+    ).rejects.toThrow(/harness lost/);
   });
 
   it("runs perceive→act→done, accounts tokens, and grades", async () => {
@@ -484,6 +583,59 @@ describe("failure taxonomy", () => {
       transcript: ["--- step 1 ---", "503 Service Temporarily Unavailable"],
     });
     expect(classifyFailure(r)).toBe("site-error");
+  });
+
+  it("counts repeated rejected-target actions as addressing, even with a final answer", () => {
+    // Shape seen in the Claude sweep: the agent keeps trying to click a
+    // collapse sentinel the grammar rejects, then gives up with an answer.
+    const stuck = (n: number) =>
+      Array.from({ length: n }, (_, i) => [
+        `model> The category list is collapsed, so I'll expand it.\n\nclick e17~more0`,
+        `step ${i + 1}: (no valid action line in your reply — reply with exactly one action)`,
+      ]).flat();
+    const r = fakeResult({ success: false, finalAnswer: "could not find it", transcript: stuck(3) });
+    expect(rejectedTargetSteps(r.transcript)).toBe(3);
+    expect(classifyFailure(r)).toBe("addressing");
+
+    // An empty-name role target counts the same way.
+    const b = fakeResult({
+      success: false,
+      transcript: [
+        `model> Unnamed spinbutton.\n\ntype spinbutton "" :: 42`,
+        "step 1: (no valid action line in your reply — reply with exactly one action)",
+        `model> Again.\n\ntype spinbutton "" :: 42`,
+        "step 2: (no valid action line in your reply — reply with exactly one action)",
+        "step budget exhausted",
+      ],
+    });
+    expect(classifyFailure(b)).toBe("addressing");
+  });
+
+  it("does not treat one malformed reply or plain prose as addressing", () => {
+    const r = fakeResult({
+      success: false,
+      finalAnswer: "12",
+      transcript: [
+        `model> I think the answer is twelve.`,
+        "step 1: (no valid action line in your reply — reply with exactly one action)",
+        `model> click e17~more0`,
+        "step 2: (no valid action line in your reply — reply with exactly one action)",
+      ],
+    });
+    expect(rejectedTargetSteps(r.transcript)).toBe(1);
+    expect(classifyFailure(r)).toBe("wrong-answer");
+  });
+
+  it("does not mistake a 503 inside page content (an ISBN) for a site error", () => {
+    const r = fakeResult({
+      success: false,
+      transcript: [`- link "Borrow": /url: /borrow/ia/isbn_9781892005038?ref=ol`, "step 1: type searchbox \"Search\" :: Dune -> ok"],
+    });
+    expect(classifyFailure(r)).not.toBe("site-error");
+    const real = fakeResult({ success: false, transcript: ["HTTP 503 Service Unavailable"] });
+    expect(classifyFailure(real)).toBe("site-error");
+    const net = fakeResult({ success: false, transcript: ["step 2: click e3 -> ERROR: net::ERR_CONNECTION_RESET"] });
+    expect(classifyFailure(net)).toBe("site-error");
   });
 
   it("separates a wrong answer from a perception failure", () => {

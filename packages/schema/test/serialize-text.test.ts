@@ -342,3 +342,19 @@ describe("serializeText — text modes", () => {
     }
   });
 });
+
+describe("serializeText — collapse sentinels always carry a handle", () => {
+  it("gives a `…×N more` sentinel a #id even when its role is inert (a folded table row)", async () => {
+    const { prune } = await import("../src/prune.js");
+    const rows = Array.from({ length: 30 }, (_, i) => ({ id: `r${i}`, role: "row" }));
+    const tree = prune({
+      v: 1,
+      root: "root",
+      nodes: [{ id: "root", role: "doc", ch: ["t"] }, { id: "t", role: "tbl", ch: rows.map((r) => r.id) }, ...rows],
+    });
+    const out = serializeText(tree, { refs: true });
+    expect(out).toMatch(/row "…×27 more" #t~more0$/m);
+    // An ordinary inert row still gets no handle.
+    expect(out).not.toMatch(/^\s*row #/m);
+  });
+});

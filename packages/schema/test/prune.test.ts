@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { prune, DEDUP_THRESHOLD, DEDUP_KEEP } from "../src/prune.js";
+import { prune, sentinelParent, DEDUP_THRESHOLD, DEDUP_KEEP } from "../src/prune.js";
 import type { UINode, UITree } from "../src/types.js";
 
 const tree = (nodes: UINode[], root = "root"): UITree => ({ v: 1, root, nodes });
@@ -86,6 +86,51 @@ describe("prune — sibling dedup (rule 4)", () => {
     expect(rootCh.length).toBe(DEDUP_KEEP + 1);
     const sentinel = out.nodes.find((n) => n.id === rootCh[rootCh.length - 1]);
     expect(sentinel!.name).toBe(`…×${47 - DEDUP_KEEP} more`);
+  });
+
+  it("collapses unnamed items even when their links differ, and `expand` lifts it", () => {
+    // The books.toscrape.com shape: 50 unnamed list items, each holding a
+    // DIFFERENT category link. Items alone look identical, so they collapse —
+    // and the hidden links can be the ones the agent needs.
+    const nodes: UINode[] = [];
+    const ch: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      ch.push(`it${i}`);
+      nodes.push({ id: `it${i}`, role: "itm", ch: [`ln${i}`] });
+      nodes.push({ id: `ln${i}`, role: "lnk", name: `Category ${i}`, aff: ["c"] });
+    }
+    const t = tree([{ id: "root", role: "doc", ch: ["list"] }, { id: "list", role: "lst", ch }, ...nodes]);
+
+    const collapsed = prune(t);
+    const listCh = collapsed.nodes.find((n) => n.id === "list")!.ch!;
+    expect(listCh).toHaveLength(DEDUP_KEEP + 1);
+    const sentinelId = listCh[listCh.length - 1]!;
+    expect(sentinelParent(sentinelId)).toBe("list");
+    expect(collapsed.nodes.some((n) => n.name === "Category 42")).toBe(false);
+
+    const expanded = prune(t, { expand: new Set([sentinelParent(sentinelId)!]) });
+    expect(expanded.nodes.find((n) => n.id === "list")!.ch).toHaveLength(50);
+    expect(expanded.nodes.some((n) => n.name === "Category 42")).toBe(true);
+    expect(expanded.nodes.some((n) => sentinelParent(n.id) !== undefined)).toBe(false);
+  });
+
+  it("never mutates the caller's tree", () => {
+    const ch = Array.from({ length: 20 }, (_, i) => `it${i}`);
+    const t = tree([
+      { id: "root", role: "lst", ch: [...ch] },
+      ...ch.map((id): UINode => ({ id, role: "itm", name: "Row", aff: ["c"] })),
+    ]);
+    const before = JSON.stringify(t);
+    prune(t);
+    expect(JSON.stringify(t)).toBe(before);
+  });
+
+  it("sentinelParent only recognises sentinel ids", () => {
+    expect(sentinelParent("e17~more0")).toBe("e17");
+    expect(sentinelParent("e17~more12")).toBe("e17");
+    expect(sentinelParent("e17")).toBeUndefined();
+    expect(sentinelParent("~more0")).toBeUndefined();
+    expect(sentinelParent("e17~moreX")).toBeUndefined();
   });
 
   it("does not dedup when at or below the threshold", () => {

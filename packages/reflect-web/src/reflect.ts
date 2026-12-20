@@ -39,6 +39,7 @@ import {
 } from "./transport.js";
 import { affordancesFor } from "./affordances.js";
 import { isOffViewport, isZeroArea, normalizeBox } from "./normalize.js";
+import { StableIds } from "./stable-ids.js";
 
 export interface ReflectOptions {
   /** Include bbox coordinates (spatial mode). Default false. */
@@ -55,6 +56,14 @@ export interface ReflectOptions {
   onOpaqueRegion?: (backendId: number, bbox: BBox | undefined) => void;
   /** Snapshot version to stamp on the tree. */
   version?: number;
+  /** Parent ids whose `…×N more` collapse is lifted (see schema `sentinelParent`). */
+  expand?: ReadonlySet<string>;
+  /**
+   * Id allocator. Pass the same one to every capture of a session and a node
+   * keeps its id from one snapshot to the next. Omitted: ids are numbered from
+   * `e1` for this capture only.
+   */
+  ids?: StableIds;
 }
 
 export interface ReflectResult {
@@ -117,7 +126,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
 
   const nodes: UINode[] = [];
   const backendIds = new Map<string, number>();
-  let seq = 0;
+  const idFor = (opts.ids ?? new StableIds()).capture();
 
   const geometry = opts.geometry;
   const vp = opts.viewport;
@@ -162,7 +171,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
       });
     if (isTextEcho) return;
 
-    const id = isRoot ? "root" : `e${++seq}`;
+    const id = isRoot ? "root" : idFor(axNode);
     const backendId = axNode.backendDOMNodeId;
     const box = backendId !== undefined ? geometry?.get(backendId) : undefined;
 
@@ -228,7 +237,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
 
   // Canonical structural pruning lives in the schema package so the wire tree is
   // pruned exactly once and both sides agree.
-  const tree = prune(rawTree);
+  const tree = prune(rawTree, { expand: opts.expand });
 
   // Keep the resolution map in sync with pruned-away ids.
   const survivingIds = new Set(tree.nodes.map((n) => n.id));

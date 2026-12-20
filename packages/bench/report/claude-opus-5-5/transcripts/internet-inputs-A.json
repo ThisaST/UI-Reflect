@@ -1,0 +1,28 @@
+{
+  "taskId": "internet-inputs",
+  "arm": "A",
+  "success": false,
+  "judgeRationale": "The log shows 42 typed into e15 with an 'ok' outcome, and the final answer states 42. However, the final page perception shows only the 'Number' label and no input value, so it never confirms the input holds 42 as the rubric requires.",
+  "steps": 2,
+  "perceptionInputTokens": 392,
+  "otherInputTokens": 1149,
+  "outputTokens": 87,
+  "wallClockMs": 6554,
+  "usd": 0.007904,
+  "finalAnswer": "The number input now contains the value 42.",
+  "judgeBlinded": true,
+  "transcript": [
+    "TASK internet-inputs | ARM A | model claude-opus-5-5",
+    "GOAL: Type the number 42 into the number input on this page, then report what value the input now contains.",
+    "START: https://the-internet.herokuapp.com/inputs",
+    "--- step 1: perception (126 o200k tok) ---",
+    "doc \"The Internet\" [f]\n  generic\n    lnk \"Skip to content\" #e4\n    lnk \"The Internet: home\" #e5\n      The Internet\n      powered by Sauce Labs\n    region \"Messages\" [s] #e9\n    main [s] #e10\n      generic\n        hdg \"Inputs\"\n        Number\n        spinbutton [f] #e15\n    contentinfo\n      generic\n        Powered by\n        lnk \"Elemental Selenium\" #e21\n        and\n        lnk \"Sauce Labs\" #e23",
+    "model> I'll type 42 into the number input (spinbutton e15).\n\ntype e15 :: 42",
+    "step 1: type e15 :: 42 -> ok",
+    "--- step 2: perception (133 o200k tok) ---",
+    "doc \"The Internet\" [f]\n  generic\n    lnk \"Skip to content\" #e4\n    lnk \"The Internet: home\" #e5\n      The Internet\n      powered by Sauce Labs\n    region \"Messages\" [s] #e9\n    main [s] #e10\n      generic\n        hdg \"Inputs\"\n        Number\n        spinbutton: 42 [f] #e15\n          42\n    contentinfo\n      generic\n        Powered by\n        lnk \"Elemental Selenium\" #e22\n        and\n        lnk \"Sauce Labs\" #e24",
+    "model> Typing 42 into the number field worked: the latest snapshot shows the spinbutton (#e15) with the value 42.\n\ndone :: The number input now contains the value 42.",
+    "JUDGE EVIDENCE: arm-neutral page text (blinded)",
+    "JUDGE: FAILURE — The log shows 42 typed into e15 with an 'ok' outcome, and the final answer states 42. However, the final page perception shows only the 'Number' label and no input value, so it never confirms the input holds 42 as the rubric requires."
+  ]
+}

@@ -117,6 +117,8 @@ export type LiveAction =
   | { kind: "type"; target: string; text: string }
   | { kind: "submit"; target: string }
   | { kind: "scroll"; dir: "up" | "down" }
+  /** Arm A `outline` only: show the prose a ` +<n>c #id` container holds back. */
+  | { kind: "read"; target: string }
   | { kind: "done"; answer: string };
 
 /** Render an action back to its canonical one-line form (for logs). */
@@ -130,6 +132,8 @@ export function formatAction(a: LiveAction): string {
       return `submit ${a.target}`;
     case "scroll":
       return `scroll ${a.dir}`;
+    case "read":
+      return `read ${a.target}`;
     case "done":
       return `done :: ${a.answer}`;
   }
@@ -142,7 +146,7 @@ export function formatAction(a: LiveAction): string {
  * this keeps narrative sentences that happen to start with a verb from parsing
  * as actions.
  */
-const TARGET_RE = /^(#?[\w.-]+|[A-Za-z]+\s+"[^"]+"|"[^"]+")$/;
+const TARGET_RE = /^(#?[\w.~-]+|[A-Za-z]+\s+"[^"]*"|"[^"]+")$/;
 
 /** Parse ONE cleaned line into an action, or null. */
 function lineToAction(rawLine: string): LiveAction | null {
@@ -154,7 +158,7 @@ function lineToAction(rawLine: string): LiveAction | null {
     .trim();
   if (line.length === 0) return null;
 
-  const m = /^(click|type|submit|scroll|done)\b\s*(.*)$/i.exec(line);
+  const m = /^(click|type|submit|scroll|read|done)\b\s*(.*)$/i.exec(line);
   if (!m) return null;
   const verb = m[1]!.toLowerCase();
   const rest = (m[2] ?? "").trim();
@@ -175,6 +179,7 @@ function lineToAction(rawLine: string): LiveAction | null {
     return { kind: "type", target, text: value };
   }
   if (!TARGET_RE.test(rest)) return null;
+  if (verb === "read") return { kind: "read", target: rest };
   return verb === "click" ? { kind: "click", target: rest } : { kind: "submit", target: rest };
 }
 
@@ -216,8 +221,14 @@ export interface ArmDriver {
   start(url: string): Promise<string>;
   /** Perception payload for the current page state. */
   perceive(): Promise<string>;
-  /** Execute an action (throws on failure; the runner logs and continues). */
-  execute(action: Exclude<LiveAction, { kind: "done" }>): Promise<void>;
+  /**
+   * Execute an action (throws on failure; the runner logs and continues). A
+   * returned string is an observation (a `read` result) shown at the top of
+   * the next perception.
+   */
+  execute(action: Exclude<LiveAction, { kind: "done" }>): Promise<void | string>;
+  /** Arm A's prose mode; `outline` adds the `read` action to the prompt. */
+  readonly textMode?: "bare" | "outline";
   /**
    * ARM-NEUTRAL rendering of the final page, for the JUDGE only — never shown to
    * the agent.
@@ -257,7 +268,9 @@ const ARM_PERCEPTION_DOC: Record<"A" | "B", { format: string; target: string }> 
     target: [
       "<target> is the id WITHOUT the '#', e.g. `click e12`. Only ids present in",
       "the LATEST perception are valid — ids change between snapshots, so never",
-      "reuse an id from an older snapshot.",
+      "reuse an id from an older snapshot. A line reading `…×N more #e17~more0`",
+      "stands for N collapsed list items: `click e17~more0` expands that list in",
+      "the next perception.",
     ].join("\n"),
   },
   B: {
@@ -269,14 +282,22 @@ const ARM_PERCEPTION_DOC: Record<"A" | "B", { format: string; target: string }> 
     target: [
       '<target> is `<role> "<accessible name>"`, e.g. `click link "Pricing"` or',
       'type textbox "Search" :: shoes`. Use the role and a distinctive substring',
-      "of the name exactly as they appear in the snapshot.",
+      "of the name exactly as they appear in the snapshot. For an element with no",
+      'accessible name use an empty name, e.g. `click checkbox ""`: it targets the',
+      "first unnamed element of that role.",
     ].join("\n"),
   },
 };
 
 /** Build the per-episode system prompt. Same template for every arm. */
-export function buildSystemPrompt(arm: "A" | "B", task: Task, maxSteps: number): string {
+export function buildSystemPrompt(
+  arm: "A" | "B",
+  task: Task,
+  maxSteps: number,
+  textMode: "bare" | "outline" = "bare",
+): string {
   const doc = ARM_PERCEPTION_DOC[arm];
+  const outline = arm === "A" && textMode === "outline";
   return [
     "You are a careful web-automation agent driving a real browser.",
     "",
@@ -284,12 +305,14 @@ export function buildSystemPrompt(arm: "A" | "B", task: Task, maxSteps: number):
     "",
     "PERCEPTION FORMAT",
     doc.format,
+    ...(outline ? [OUTLINE_DOC] : []),
     "",
     "ACTIONS — reply with EXACTLY ONE action as the LAST line of your reply:",
     "  click <target>",
     "  type <target> :: <text>      (replaces the field's current content)",
     "  submit <target>              (focus the element, then press Enter)",
     "  scroll up | scroll down",
+    ...(outline ? ["  read <target>                (show the text a `+<n>c` node holds back)"] : []),
     "  done :: <final answer>       (when the goal is complete — include the requested facts)",
     "",
     "TARGETS",
@@ -324,7 +347,28 @@ export interface RunTaskDeps {
   log?: (line: string) => void;
 }
 
+/** Extra format paragraph for Arm A in `outline` mode. */
+const OUTLINE_DOC = [
+  "Long runs of page text are held back to save space: a node ending in",
+  "` +<n>c #id` contains n characters of text that are NOT shown. `read <id>`",
+  "puts that text at the top of your next perception. Short text (labels,",
+  "prices, counts) is always shown inline.",
+].join("\n");
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The harness itself died: the browser connection closed, or the model API
+ * stayed unreachable after the SDK's retries. Like quota exhaustion this says
+ * nothing about either arm, so runTask throws instead of recording a failure
+ * (one lost browser once turned 21 later episodes into bogus failures).
+ */
+const HARNESS_LOST_RE =
+  /WebSocket is not open|Target (page, context or browser )?(has been )?closed|browser has disconnected|Connection error|ECONNRESET|socket hang up/i;
+
+function assertHarnessAlive(text: string): void {
+  if (HARNESS_LOST_RE.test(text)) throw new Error(`harness lost: ${text.slice(0, 200)}`);
+}
 
 function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -368,7 +412,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
   const maxSteps = Math.min(task.maxSteps ?? deps.maxSteps ?? 15, MAX_STEPS_CAP);
   const settleMs = deps.settleMs ?? 800;
   const log = deps.log ?? (() => {});
-  const system = buildSystemPrompt(arm, task, maxSteps);
+  const system = buildSystemPrompt(arm, task, maxSteps, deps.driver.textMode);
 
   const transcript: string[] = [
     `TASK ${task.id} | ARM ${arm} | model ${deps.model.id}`,
@@ -389,6 +433,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
   try {
     perception = await deps.driver.start(task.startUrl);
   } catch (err) {
+    assertHarnessAlive(errMessage(err));
     perception = `PERCEPTION ERROR: ${errMessage(err)}`;
   }
 
@@ -403,6 +448,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
       // Provider quota exhaustion is a harness-level condition, not an agent
       // failure — propagate so the sweep aborts instead of recording junk.
       if (err instanceof Error && /quota exhausted/.test(err.message)) throw err;
+      assertHarnessAlive(errMessage(err));
       // A model/API failure ends the episode; the judge sees what happened.
       const msg = `MODEL ERROR: ${errMessage(err)}`;
       transcript.push(msg);
@@ -439,12 +485,16 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
     }
 
     const shown = formatAction(action);
+    let observation: string | undefined;
     try {
-      await deps.driver.execute(action);
-      history.push(`step ${steps}: ${shown} -> ok`);
-      transcript.push(`step ${steps}: ${shown} -> ok`);
+      const out = await deps.driver.execute(action);
+      if (typeof out === "string") observation = out;
+      const ok = observation !== undefined ? "ok (text is at the top of the next perception)" : "ok";
+      history.push(`step ${steps}: ${shown} -> ${ok}`);
+      transcript.push(`step ${steps}: ${shown} -> ${ok}`);
       log(`  step ${steps}: ${shown} -> ok`);
     } catch (err) {
+      assertHarnessAlive(errMessage(err));
       const msg = errMessage(err).slice(0, 300);
       history.push(`step ${steps}: ${shown} -> ERROR: ${msg}`);
       transcript.push(`step ${steps}: ${shown} -> ERROR: ${msg}`);
@@ -453,6 +503,10 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
 
     await sleep(settleMs);
     perception = await stablePerceive(deps.driver, settleMs);
+    assertHarnessAlive(perception.startsWith("PERCEPTION ERROR") ? perception : "");
+    // A `read` result rides in the perception, so its tokens are counted as
+    // perception tokens (what the arm's format cost), not as history.
+    if (observation !== undefined) perception = `${observation}\n\n${perception}`;
   }
 
   if (finalAnswer === undefined) {
@@ -476,6 +530,9 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
         transcript.push("(ground-truth page text was empty — judge fell back to arm-specific perception; this episode was NOT graded blind)");
       }
     } catch (err) {
+      // A dead browser here would leave the episode graded on arm-specific
+      // evidence; re-run it instead (task-bench relaunches the browser).
+      assertHarnessAlive(errMessage(err));
       transcript.push(
         `(ground-truth extraction failed: ${errMessage(err)} — judge fell back to arm-specific perception; this episode was NOT graded blind)`,
       );

@@ -62,17 +62,45 @@ export function classifyFailure(r: TaskResult): FailureKind | undefined {
   if (/CRASH:|MODEL ERROR:|judge error:/i.test(t) || /judge error:/i.test(r.judgeRationale)) {
     return "harness-error";
   }
-  if (/50[0-9] |503|Service Temporarily Unavailable|ERR_|net::|navigation failed|PERCEPTION ERROR/i.test(t)) {
+  // Anchored: page text is in the transcript too, and an unanchored "503"
+  // matched inside an ISBN (9781892005038) and mislabelled a failure.
+  if (
+    /\b50[0-9]\b[^\n]{0,40}(error|unavailable|gateway|service|internal|timeout)|Service (Temporarily )?Unavailable|net::ERR_|\bERR_[A-Z_]{3,}\b|navigation failed|PERCEPTION ERROR/i.test(
+      t,
+    )
+  ) {
     return "site-error";
   }
-  if (/-> ERROR:/.test(t)) {
-    // The agent issued actions the driver could not carry out — the classic
-    // "the format did not let me address that element" failure.
+  if (/-> ERROR:/.test(t) || rejectedTargetSteps(r.transcript) >= 2) {
+    // The agent issued actions the driver could not carry out, or kept writing
+    // actions whose target the grammar rejects (e.g. a `#e17~more0` collapse
+    // sentinel, or an empty-name role target) — either way, the format did not
+    // let it address the element it wanted. Two or more such steps, so one
+    // stray malformed reply doesn't count.
     return "addressing";
   }
   if (r.finalAnswer !== undefined) return "wrong-answer";
   if (/step budget exhausted|episode ended without/.test(t)) return "step-budget";
   return "no-answer";
+}
+
+/**
+ * Count steps where the model's reply ENDED in an action line (click/type/
+ * submit + something) that the harness still rejected as "no valid action".
+ * That is an addressing attempt with a target the grammar or perception could
+ * not express — not prose, and not a missing answer.
+ */
+export function rejectedTargetSteps(transcript: string[]): number {
+  let n = 0;
+  for (let i = 0; i + 1 < transcript.length; i++) {
+    const reply = transcript[i]!;
+    if (!reply.startsWith("model>")) continue;
+    if (!/no valid action line/.test(transcript[i + 1]!)) continue;
+    const lines = reply.slice("model>".length).trim().split("\n").map((l) => l.trim()).filter(Boolean);
+    const last = (lines[lines.length - 1] ?? "").replace(/^`+|`+$/g, "");
+    if (/^(click|type|submit)\s+\S/i.test(last)) n++;
+  }
+  return n;
 }
 
 /** Failure counts per arm, keyed by kind. */
@@ -317,7 +345,8 @@ export function renderTaskMarkdown(results: readonly TaskResult[], meta: TaskBen
     } else {
       lines.push(
         `> Judge blinding: all ${results.length} episodes graded from the arm-neutral page rendering ` +
-          `(\`document.body.innerText\`, identical extraction for both arms), so the judge could not ` +
+          `(identical extraction for both arms: \`document.body.innerText\`, preceded by a FORM STATE ` +
+          `section from runs on or after 2026-12-16 r2), so the judge could not ` +
           `tell the arms apart from the page evidence.`,
         "",
       );

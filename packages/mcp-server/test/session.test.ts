@@ -3,7 +3,7 @@ import { type UIDiff } from "@ui-reflect/schema";
 import { ReflectSession, UnknownElementError } from "../src/session.js";
 import { SnapshotStore } from "../src/snapshot-store.js";
 import { buildServer } from "../src/server.js";
-import { FakeTransport, refFor, shopTreeA, shopTreeB } from "./fake-transport.js";
+import { categoryTree, FakeTransport, refFor, shopTreeA, shopTreeB } from "./fake-transport.js";
 
 function newSession(): { session: ReflectSession; t: FakeTransport } {
   const t = new FakeTransport();
@@ -220,5 +220,48 @@ describe("buildServer", () => {
     const { session } = newSession();
     const server = buildServer(session);
     expect(server).toBeTruthy();
+  });
+});
+
+describe("collapsed lists (`…×N more` sentinels)", () => {
+  it("acting on a sentinel expands that list in the next snapshot, without touching the DOM", async () => {
+    const t = new FakeTransport();
+    t.axTree = categoryTree();
+    const session = new ReflectSession(t);
+
+    const first = (await session.snapshot()).ir;
+    expect(first).toContain("…×17 more");
+    expect(first).not.toContain("Category 19");
+    const sentinel = refFor(first, "…×17 more");
+    expect(sentinel).toMatch(/~more\d+$/);
+
+    const sentBefore = t.sent.length;
+    const res = await session.act(sentinel, "click");
+    expect(res).toMatchObject({ ok: true });
+    expect(res.expanded).toBeDefined();
+    // Expanding is a perception change only: no CDP command was sent.
+    expect(t.sent.length).toBe(sentBefore);
+
+    const second = (await session.snapshot()).ir;
+    expect(second).toContain("Category 19");
+    expect(second).not.toContain("more");
+    // And the newly visible links are actionable.
+    expect(refFor(second, "Category 19")).toBeTruthy();
+  });
+
+  it("forgets expansions after a main-frame navigation", async () => {
+    const t = new FakeTransport();
+    t.axTree = categoryTree();
+    const session = new ReflectSession(t);
+    const ir = (await session.snapshot()).ir;
+    await session.act(refFor(ir, "…×17 more"), "click");
+    t.emit("Page.frameNavigated", { frame: { id: "main" } });
+    expect((await session.snapshot()).ir).toContain("…×17 more");
+  });
+
+  it("rejects a sentinel id that is not in the current snapshot", async () => {
+    const { session } = newSession();
+    await session.snapshot();
+    await expect(session.act("e9~more0", "click")).rejects.toBeInstanceOf(UnknownElementError);
   });
 });

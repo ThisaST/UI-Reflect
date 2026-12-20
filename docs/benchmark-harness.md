@@ -36,6 +36,9 @@ Same model, same prompt template, same action space, same max-steps across arms.
 - Volume runs on a cheap model (Gemini Flash / GPT-mini class); ONE headline sweep on a frontier model.
 - Expected spend: $300–1,500 total. Cache page states where the harness allows; cap max steps at 20/task.
 - Run arms interleaved (A,B,C per task, not all-A then all-B) so site drift doesn't bias one arm.
+- Metered providers (`--provider anthropic`, `--provider openai`) run under a hard `--budget-usd`
+  ceiling enforced in code (`BudgetGuard`): each request's worst case is checked before it is sent.
+  A breach or exhausted credit aborts cleanly; resume with `--offset`.
 
 ## Statistical honesty
 

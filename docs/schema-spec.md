@@ -16,7 +16,7 @@
 
 ```typescript
 interface UINode {
-  id: string;              // within-snapshot ref: "e1", "e21". Root is "root".
+  id: string;              // "e1", "e21"; persists while the element does. Root is "root".
   role: Role;              // short ARIA-aligned code, see table
   name?: string;           // accessible name, trimmed, max 80 chars (truncate with …)
   bbox?: [number, number, number, number]; // x,y,w,h — integers 0–1000, viewport-normalized
@@ -112,7 +112,7 @@ Text format grammar (per line): `INDENT ROLE ["NAME"][: value][state flags][aff]
   (`impliedAff(role)`: btn/lnk/inp/chk/rad/sel/tab imply `c`/`f`, `inp` also `t`,
   `itm` implies `c`). Mirrors ARIA, which omits obvious affordances.
 - **off-viewport**: `[off]`. **bbox**: omitted (default snapshots carry none).
-- **Refs**: NO ids in the output — the within-snapshot ref is the 0-based line
+- **Refs**: NO ids in the output — the ref is the 0-based line
   index. `textLineIds(tree)` bridges line index → node id for `act`/`describe_element`.
 
 Provide `serialize(tree)`, `parse(str)`, `serializeText(tree)`, `textLineIds(tree)`,
@@ -125,24 +125,21 @@ the fixtures in `fixtures/pages/*.json`.
 ```typescript
 interface UIDiff {
   v: number;          // snapshot version this diff moves TO
+  root?: string;      // only when the root itself was replaced
   add?: UINode[];     // new nodes (parents referenced in ch updates)
-  rm?: string[];      // removed node ids
-  ch?: Array<{ id: string } & Partial<UINode>>; // changed fields only
+  rm?: string[];      // removed node ids; also drop them from child lists
+  ch?: UINodeDelta[]; // { id, ...changed fields }; null = field cleared
 }
 ```
 
-Diffing rule: a **two-pass matcher** across snapshots.
-1. **Structural** — `role + path`: catches in-place field changes (a label flips,
-   a value fills, a button disables).
-2. **Content** — `role + name` among nodes still unmatched, only when the pair is
-   unique on both sides: recovers nodes that merely SHIFTED position. This matters
-   because a `generic` wrapper injected near the root (cookie banner, modal host)
-   pushes every descendant's path down a level; without the content pass the whole
-   tree churns as rm+add. (Observed live on a real storefront.)
-
-When neither pass yields a unique match, prefer rm+add over a wrong match — a wrong
-match silently misleads the agent. IDs are NOT guaranteed stable across snapshots
-— `ch` entries reference the id the client already holds; `add` nodes carry new ids.
+Diffing rule: match **by id only**. Ids persist across snapshots of a page: the
+reflector keys each to Chrome's `backendDOMNodeId` (or the AX node id for text
+with no DOM node) and never reuses one: each page numbers from 1 under its own
+letters (`e1`, then `f1`, …), which costs no tokens. So the same id is the same element, and an element the page re-creates is rm+add. Never
+pair two different ids on resemblance: the client would keep an id that `act`
+refuses. `ch` inside a `ch` entry is the parent's complete new child list, omitted
+when the only change is children listed in `rm`. `applyDiff(prev, diff)` must
+reproduce the next tree, in document order, after a trip through JSON.
 
 ## A2UI compatibility (authored subset)
 

@@ -7,7 +7,7 @@ Authoritative spec: [`docs/mcp-server.md`](../../docs/mcp-server.md).
 
 | Tool | Input | Result envelope |
 |---|---|---|
-| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — `ir` is the compact indentation text IR; actionable lines end with a ` #id` handle |
+| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — `ir` is the compact indentation text IR; actionable lines end with a ` #id` handle. An aborted load of `url` (a 204 response or a download) is an error and leaves the open page alone |
 | `get_ui_diff` | `{ since, spatial? }` | `{ trust, v, diff }` — only changes since `since`; `reset:true` + full snapshot after a navigation |
 | `describe_element` | `{ id }` | `{ trust, node, children, outerHTML }` — the escape hatch for lossy compression |
 | `act` | `{ id, action: click\|type\|scroll, text? }` | `{ ok }` — id-gated, resolves a live node (no blind coordinate clicks) |
@@ -59,12 +59,11 @@ pnpm --filter @ui-reflect/mcp-server start
 #    env: UIR_CHROME_HOST (default localhost), UIR_CHROME_PORT (default 9222)
 ```
 
-Point an MCP client at `node --experimental-strip-types bin/server.ts`, or
-inspect with:
+Point an MCP client at `npx -y @ui-reflect/mcp-server` (once published) or, from
+a built checkout, `node packages/mcp-server/dist/cli.js`. Inspect with:
 
 ```bash
-npx @modelcontextprotocol/inspector node --experimental-strip-types \
-  packages/mcp-server/bin/server.ts
+npx @modelcontextprotocol/inspector node packages/mcp-server/dist/cli.js
 ```
 
 ## Phase 3 gate (human, real browser)
@@ -81,5 +80,5 @@ proxy for this gate; the real-site run with a frontier model is yours to do.
 
 `act` is included, but if you prefer to keep actions in one place you can run
 this server for perception (`get_ui_snapshot`/`get_ui_diff`/`describe_element`)
-and Playwright MCP for clicks/typing — the ids are within-snapshot refs, so
+and Playwright MCP for clicks/typing — the ids are this server's own, so
 resolve via `describe_element`'s `outerHTML` when bridging tools.

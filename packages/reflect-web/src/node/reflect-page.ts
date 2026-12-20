@@ -7,6 +7,7 @@
  */
 
 import { reflectAXTree, type ReflectResult } from "../reflect.js";
+import type { StableIds } from "../stable-ids.js";
 import type { AXTreeResult, CDPTransport, PxBox, Viewport } from "../transport.js";
 
 export interface ReflectPageOptions {
@@ -18,6 +19,10 @@ export interface ReflectPageOptions {
   version?: number;
   /** Milliseconds to wait after navigation for the page to settle. */
   settleMs?: number;
+  /** Parent ids whose `…×N more` collapse is lifted (see schema `sentinelParent`). */
+  expand?: ReadonlySet<string>;
+  /** Session-scoped id allocator, so nodes keep their ids between captures. */
+  ids?: StableIds;
 }
 
 export interface ReflectPageResult extends ReflectResult {
@@ -25,10 +30,33 @@ export interface ReflectPageResult extends ReflectResult {
   rawAX: AXTreeResult;
 }
 
+/**
+ * Chrome dropped the load and stayed on the page it was on, usually because the
+ * URL returned no content (204) or started a download. Other failures (DNS, refused, empty 5xx)
+ * do navigate, to Chrome's own error page, so a snapshot shows them.
+ */
+export class NavigationAbortedError extends Error {
+  constructor() {
+    // Trusted context: no URL and no page content in the message.
+    super(
+      "the page load was aborted (net::ERR_ABORTED), usually because the URL returns no content or starts a download. " +
+        "No new page was opened; take a snapshot without `url` to read the page that is open now.",
+    );
+    this.name = "NavigationAbortedError";
+  }
+}
+
 async function enableDomains(t: CDPTransport): Promise<void> {
   await t.send("Page.enable");
   await t.send("DOM.enable");
   await t.send("Accessibility.enable");
+}
+
+async function isLoaded(t: CDPTransport): Promise<boolean> {
+  const { result } = await t.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
+    expression: "document.readyState",
+  });
+  return result?.value === "complete";
 }
 
 async function getViewport(t: CDPTransport): Promise<Viewport> {
@@ -73,6 +101,9 @@ async function gatherGeometry(
   return geometry;
 }
 
+/** Re-reads allowed when a navigation lands mid-capture (redirect chains). */
+const MAX_REREADS = 3;
+
 export async function reflectPage(
   t: CDPTransport,
   opts: ReflectPageOptions = {},
@@ -80,24 +111,38 @@ export async function reflectPage(
   await enableDomains(t);
 
   if (opts.url) {
+    let off = () => {};
     const navigated = new Promise<void>((resolve) => {
-      const off = t.on("Page.loadEventFired", () => {
-        off();
-        resolve();
-      });
+      off = t.on("Page.loadEventFired", () => resolve());
     });
-    await t.send("Page.navigate", { url: opts.url });
-    await Promise.race([navigated, delay(15000)]);
+    try {
+      const { errorText, loaderId } = await t.send<{ errorText?: string; loaderId?: string }>(
+        "Page.navigate",
+        { url: opts.url },
+      );
+      if (errorText === "net::ERR_ABORTED") throw new NavigationAbortedError();
+      // No loaderId means the URL only jumped within the open document (`#section`).
+      // That fires no load event, so wait only if the document is still loading.
+      if (loaderId || !(await isLoaded(t))) await Promise.race([navigated, delay(15000)]);
+    } finally {
+      off();
+    }
     if (opts.settleMs) await delay(opts.settleMs);
   }
 
-  const rawAX = await t.send<AXTreeResult>("Accessibility.getFullAXTree");
-
+  let rawAX: AXTreeResult;
   let geometry: Map<number, PxBox> | undefined;
   let viewport: Viewport | undefined;
-  if (opts.spatial) {
-    viewport = await getViewport(t);
-    geometry = await gatherGeometry(t, rawAX);
+  // If the page navigates while it is being read, what we hold is the OLD
+  // document; numbering it under the new one's ids would mix the two. Re-read.
+  for (let attempt = 0; ; attempt++) {
+    const generation = opts.ids?.generation;
+    rawAX = await t.send<AXTreeResult>("Accessibility.getFullAXTree");
+    if (opts.spatial) {
+      viewport = await getViewport(t);
+      geometry = await gatherGeometry(t, rawAX);
+    }
+    if (opts.ids?.generation === generation || attempt >= MAX_REREADS) break;
   }
 
   const result = reflectAXTree(rawAX, {
@@ -105,6 +150,8 @@ export async function reflectPage(
     geometry,
     viewport,
     version: opts.version,
+    expand: opts.expand,
+    ids: opts.ids,
   });
 
   return { ...result, rawAX };

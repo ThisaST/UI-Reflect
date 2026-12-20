@@ -27,13 +27,15 @@
     "openai-preflight": "pnpm build && node --experimental-strip-types bin/openai-preflight.ts",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "perception-modes": "pnpm build && node --experimental-strip-types bin/perception-modes.ts",
+    "diff-replay": "pnpm build && node --experimental-strip-types bin/diff-replay.ts",
     "worked-example": "pnpm build && node --experimental-strip-types bin/worked-example.ts",
     "session-bench": "pnpm build && node --experimental-strip-types bin/session-bench.ts"
   },
   "dependencies": {
-    "@ui-reflect/schema": "workspace:*",
-    "@ui-reflect/reflect-web": "workspace:*",
+    "@anthropic-ai/sdk": "^1.21.0",
     "@ui-reflect/mcp-server": "workspace:*",
+    "@ui-reflect/reflect-web": "workspace:*",
+    "@ui-reflect/schema": "workspace:*",
     "playwright-core": "^1.49.0"
   },
   "devDependencies": {

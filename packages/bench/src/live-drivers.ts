@@ -22,25 +22,48 @@ type ExecAction = Exclude<LiveAction, { kind: "done" }>;
 
 /* ------------------------------- Arm A ---------------------------------- */
 
+/** Most characters a single `read` returns (a whole article section is rare). */
+const READ_MAX_CHARS = 8000;
+
 export class ArmADriver implements ArmDriver {
   readonly arm = "A" as const;
   private readonly session: ReflectSession;
 
-  constructor(private readonly transport: CDPTransport) {
+  /**
+   * @param textMode `bare` (the get_ui_snapshot default) or `outline` (long
+   *   prose held back behind ` +<n>c #id`, revealed with the `read` action,
+   *   which is describe_element underneath).
+   */
+  constructor(
+    private readonly transport: CDPTransport,
+    readonly textMode: "bare" | "outline" = "bare",
+  ) {
     this.session = new ReflectSession(transport);
   }
 
   async start(url: string): Promise<string> {
-    return (await this.session.snapshot({ url })).ir;
+    return (await this.session.snapshot({ url, text: this.textMode })).ir;
   }
 
   async perceive(): Promise<string> {
-    // Full re-snapshot each step (ids are within-snapshot refs). Diff mode is a
-    // further token saving not exercised in this run — noted in the report.
-    return (await this.session.snapshot({})).ir;
+    // Full re-snapshot each step. What diffs would save is measured
+    // separately, with no model, by bin/diff-replay.ts.
+    return (await this.session.snapshot({ text: this.textMode })).ir;
   }
 
-  async execute(action: ExecAction): Promise<void> {
+  async execute(action: ExecAction): Promise<void | string> {
+    if (action.kind === "read") {
+      // describe_element: the node and its direct children, which is exactly
+      // the prose outline mode withheld from this container.
+      const id = action.target.replace(/^#/, "").trim();
+      const d = await this.session.describe(id);
+      const text = d.children
+        .map((c) => (c.name ?? "").trim())
+        .filter((t) => t.length > 0)
+        .join("\n")
+        .slice(0, READ_MAX_CHARS);
+      return `=== TEXT OF #${id} ===\n${text || "(no text)"}\n=== END TEXT ===`;
+    }
     if (action.kind === "scroll") {
       const dy = action.dir === "up" ? "-0.8 * innerHeight" : "0.8 * innerHeight";
       await this.transport.send("Runtime.evaluate", {
@@ -71,8 +94,34 @@ export class ArmADriver implements ArmDriver {
  * judge sees identically-shaped evidence regardless of arm. `innerText` (not
  * `textContent`) because it respects visibility and layout, i.e. it reflects
  * what a user would actually see.
+ *
+ * innerText carries no form state (a checked box or a typed value is invisible
+ * in it), so a FORM STATE section comes first: one line per visible input, select
+ * or textarea with its label and current value / checked state. Without it the
+ * judge could not verify form tasks for either arm.
  */
-const GROUND_TRUTH_EXPR = "document.body ? document.body.innerText : ''";
+export const GROUND_TRUTH_EXPR = `(() => {
+  const text = document.body ? document.body.innerText : "";
+  const label = (el) => {
+    const l = el.labels && el.labels[0] ? el.labels[0].innerText : "";
+    return (el.getAttribute("aria-label") || l || el.placeholder || el.name || el.id || "").trim().slice(0, 60);
+  };
+  const lines = [];
+  for (const el of document.querySelectorAll("input, select, textarea")) {
+    if (lines.length >= 100) break;
+    const type = (el.type || el.tagName).toLowerCase();
+    if (type === "hidden" || type === "submit" || type === "button" || type === "reset" || type === "image") continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) continue;
+    const state = type === "checkbox" || type === "radio"
+      ? (el.checked ? "checked" : "unchecked")
+      : JSON.stringify(String(el.value).slice(0, 200));
+    lines.push("- " + type + ' "' + label(el) + '": ' + state);
+  }
+  // Form state first: the judge's page excerpt is length-capped, and a long
+  // page must not push the form state out of it.
+  return lines.length ? "=== FORM STATE ===\\n" + lines.join("\\n") + "\\n\\n=== PAGE TEXT ===\\n" + text : text;
+})()`;
 
 /* ------------------------------- Arm B ---------------------------------- */
 
@@ -88,7 +137,7 @@ export interface LiveLocator {
 export interface LivePage {
   goto(url: string, opts?: { waitUntil?: "load" | "domcontentloaded"; timeout?: number }): Promise<unknown>;
   locator(selector: string): { ariaSnapshot(): Promise<string> };
-  getByRole(role: string, opts?: { name?: string }): LiveLocator;
+  getByRole(role: string, opts?: { name?: string | RegExp; exact?: boolean }): LiveLocator;
   getByText(text: string): LiveLocator;
   mouse: { wheel(dx: number, dy: number): Promise<void> };
   evaluate(expression: string): Promise<unknown>;
@@ -110,11 +159,18 @@ export class ArmBDriver implements ArmDriver {
     return this.page.locator("body").ariaSnapshot();
   }
 
-  /** `role "name"` → getByRole(role, { name }); bare text falls back to getByText. */
+  /**
+   * `role "name"` → getByRole(role, { name }); `role ""` → the first element of
+   * that role with NO accessible name (ARIA snapshots print unnamed elements as
+   * a bare role, so that is the only handle the agent has); bare text falls
+   * back to getByText.
+   */
   private resolve(target: string): LiveLocator {
-    const m = /^([A-Za-z]+)\s+"([\s\S]+)"\s*$/.exec(target.trim());
+    const m = /^([A-Za-z]+)\s+"([\s\S]*)"\s*$/.exec(target.trim());
     if (m) {
-      return this.page.getByRole(m[1]!.toLowerCase(), { name: m[2]! }).first();
+      const role = m[1]!.toLowerCase();
+      if (m[2] === "") return this.page.getByRole(role, { name: /^$/ }).first();
+      return this.page.getByRole(role, { name: m[2]! }).first();
     }
     return this.page.getByText(target.trim().replace(/^"|"$/g, "")).first();
   }
@@ -123,6 +179,11 @@ export class ArmBDriver implements ArmDriver {
     if (action.kind === "scroll") {
       await this.page.mouse.wheel(0, action.dir === "up" ? -600 : 600);
       return;
+    }
+    if (action.kind === "read") {
+      // Never offered to Arm B (its prompt has no `read`; the ARIA snapshot
+      // holds nothing back), but reject it explicitly rather than mis-route it.
+      throw new Error("read is not available in this perception format");
     }
     const loc = this.resolve(action.target);
     if (action.kind === "click") {

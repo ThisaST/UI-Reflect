@@ -17,6 +17,8 @@ interface AXNodeLite {
  */
 export class FakeTransport implements CDPTransport {
   axTree: { nodes: AXNodeLite[] } = { nodes: [] };
+  /** What Page.navigate reports as `errorText`, as Chrome does for a failed load. */
+  navigateError?: string;
   readonly sent: Array<{ method: string; params?: Record<string, unknown> }> = [];
   private handlers = new Map<string, Array<(p: unknown) => void>>();
 
@@ -25,6 +27,8 @@ export class FakeTransport implements CDPTransport {
     switch (method) {
       case "Accessibility.getFullAXTree":
         return this.axTree as T;
+      case "Page.navigate":
+        return { frameId: "main", ...(this.navigateError ? { errorText: this.navigateError } : {}) } as T;
       case "Page.getLayoutMetrics":
         return { cssVisualViewport: { clientWidth: 1000, clientHeight: 800, pageX: 0, pageY: 0 } } as T;
       case "DOM.getBoxModel":
@@ -92,6 +96,26 @@ export function shopTreeA(): { nodes: AXNodeLite[] } {
       node("1", "RootWebArea", { name: "Shop", backendDOMNodeId: 1, childIds: ["2", "3"] }),
       node("2", "button", { name: "Buy", backendDOMNodeId: 2 }),
       node("3", "link", { name: "Home", backendDOMNodeId: 3 }),
+    ],
+  };
+}
+
+/** A category sidebar: 20 unnamed list items, each with a different link. */
+export function categoryTree(): { nodes: AXNodeLite[] } {
+  const items: AXNodeLite[] = [];
+  const ids: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const item = String(100 + i);
+    const link = String(200 + i);
+    ids.push(item);
+    items.push(node(item, "listitem", { backendDOMNodeId: Number(item), childIds: [link] }));
+    items.push(node(link, "link", { name: `Category ${i}`, backendDOMNodeId: Number(link) }));
+  }
+  return {
+    nodes: [
+      node("1", "RootWebArea", { name: "Books", backendDOMNodeId: 1, childIds: ["2"] }),
+      node("2", "list", { backendDOMNodeId: 2, childIds: ids }),
+      ...items,
     ],
   };
 }

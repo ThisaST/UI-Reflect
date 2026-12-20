@@ -9,8 +9,8 @@
  * descriptions or thrown error messages — those are trusted context.
  */
 
-import { serializeText, type TextMode, type UINode, type UITree } from "@ui-reflect/schema";
-import { ElementResolver, type CDPTransport } from "@ui-reflect/reflect-web";
+import { sentinelParent, serializeText, type TextMode, type UINode, type UITree } from "@ui-reflect/schema";
+import { ElementResolver, StableIds, type CDPTransport } from "@ui-reflect/reflect-web";
 import { reflectPage } from "@ui-reflect/reflect-web/node";
 import { SnapshotStore, type ResetReason } from "./snapshot-store.js";
 
@@ -81,7 +81,14 @@ export class UnknownElementError extends Error {
 export class ReflectSession {
   private store = new SnapshotStore();
   private resolver = new ElementResolver();
+  /** Keeps a node's id the same from one capture to the next. */
+  private ids = new StableIds();
   private navWired = false;
+  /**
+   * Parent ids whose `…×N more` collapse the agent has lifted by acting on the
+   * sentinel. Cleared on main-frame navigation: an id never outlives its page.
+   */
+  private expanded = new Set<string>();
 
   constructor(private readonly transport: CDPTransport) {}
 
@@ -95,6 +102,8 @@ export class ReflectSession {
       if (frame && !frame.parentId) {
         this.store.markNavigated();
         this.resolver.invalidateAll();
+        this.ids.navigated();
+        this.expanded.clear();
       }
     });
   }
@@ -105,6 +114,8 @@ export class ReflectSession {
       url: args.url,
       spatial: args.spatial,
       settleMs: args.url ? 500 : 0,
+      expand: this.expanded,
+      ids: this.ids,
     });
     const v = this.store.record(tree, backendIds);
     this.resolver.update(backendIds, v);
@@ -184,7 +195,15 @@ export class ReflectSession {
    * act — perform an action on a node addressed by id. Refuses ids absent from
    * the current snapshot version (no blind coordinate clicking).
    */
-  async act(id: string, action: Action, text?: string): Promise<{ ok: true }> {
+  async act(id: string, action: Action, text?: string): Promise<{ ok: true; expanded?: string }> {
+    // A `…×N more` sentinel is not a DOM node: acting on it lifts the collapse,
+    // so the NEXT snapshot (or diff) lists every item of that parent.
+    const parent = sentinelParent(id);
+    if (parent !== undefined) {
+      if (!this.store.current?.tree.nodes.some((n) => n.id === id)) throw new UnknownElementError(id);
+      this.expanded.add(parent);
+      return { ok: true, expanded: parent };
+    }
     if (!this.resolver.has(id)) throw new UnknownElementError(id);
     const backendId = this.resolver.resolveBackendId(id)!;
 

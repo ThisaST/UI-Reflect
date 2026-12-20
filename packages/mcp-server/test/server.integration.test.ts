@@ -35,6 +35,16 @@ describe("MCP protocol round-trip", () => {
     expect(names).toEqual(["act", "describe_element", "get_ui_diff", "get_ui_snapshot"]);
   });
 
+  it("reports the package's real version in serverInfo", async () => {
+    const fake = new FakeTransport();
+    fake.axTree = shopTreeA();
+    const client = await connectedClient(fake);
+    const { readFileSync } = await import("node:fs");
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    expect(client.getServerVersion()).toMatchObject({ name: "ui-reflect", version: pkg.version });
+    expect(pkg.version).not.toBe("0.0.0");
+  });
+
   it("get_ui_snapshot returns the untrusted IR envelope over the wire", async () => {
     const fake = new FakeTransport();
     fake.axTree = shopTreeA();
@@ -45,6 +55,23 @@ describe("MCP protocol round-trip", () => {
     expect(env.trust).toBe("untrusted-page-content");
     expect(env.fmt).toBe("text");
     expect(env.ir as string).toContain('btn "Buy"');
+  });
+
+  it("get_ui_snapshot(url) reports an aborted load instead of returning the old page", async () => {
+    const fake = new FakeTransport();
+    fake.axTree = shopTreeA();
+    const client = await connectedClient(fake);
+    await client.callTool({ name: "get_ui_snapshot", arguments: {} });
+
+    fake.navigateError = "net::ERR_ABORTED";
+    const url = "https://shop.example/export.csv";
+    const result = await client.callTool({ name: "get_ui_snapshot", arguments: { url } });
+    expect(result.isError).toBe(true);
+    const text = (result.content as Array<{ text: string }>)[0]!.text;
+    expect(text).toContain("net::ERR_ABORTED");
+    // Error text is trusted context: no page content, and not the URL either.
+    expect(text).not.toContain("Buy");
+    expect(text).not.toContain("shop.example");
   });
 
   it("drives a snapshot → act → diff loop end to end", async () => {

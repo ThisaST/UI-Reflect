@@ -136,7 +136,7 @@ when default):
 
 ```ts
 interface UINode {
-  id: string;            // within-snapshot ref, e.g. "e21" (NOT stable across snapshots)
+  id: string;            // e.g. "e21"; never names a different element, may disappear
   role: string;          // short code (see table) or a full ARIA role
   name?: string;         // accessible name, ≤80 chars
   bbox?: [x,y,w,h];      // 0–1000 viewport ints — spatial mode only
@@ -245,19 +245,16 @@ doc "Create your account"
 ### 3.5 Diffing
 
 After an action, an agent asks for a **diff**, not a full snapshot — the flagship
-multi-turn token saver. `computeDiff(prev, next)` uses a **two-pass matcher**:
+multi-turn token saver. Nodes are matched **by id and nothing else**, because ids
+persist: the reflector keys each one to Chrome's own node id (`StableIds`), so an
+insertion leaves every other id where it was. A re-created element has a new id
+and is an honest remove+add; pairing it with the old one would leave the agent
+holding an id the page no longer has.
 
-1. **Structural** (`role + path`) — catches in-place changes: a label flips, a
-   value fills, a button disables.
-2. **Content** (`role + name`, unique-only) — recovers nodes that merely
-   *shifted*. When a `generic` wrapper (a cookie banner, a modal host) is injected
-   near the root, it pushes every descendant's path down a level; without this
-   pass the whole tree churns as remove+add. Now only the genuinely-new nodes are
-   added.
-
-When a match is ambiguous, it prefers remove+add over a *wrong* match — a wrong
-match would silently mislead the agent. **Node ids are not stable across
-snapshots**, so a navigation returns a `reset` diff carrying the full new snapshot.
+The diff is lossless: `applyDiff(prev, diff)` gives the next snapshot. A parent
+whose children changed sends its new child list, except when it only lost nodes
+that `rm` already names. `null` marks a cleared field. Ids are never reused
+(each page numbers from 1 under its own letters: `e1`, then `f1`), and a navigation returns a `reset` diff carrying the full new snapshot.
 
 ### 3.6 Tokens & the benchmark
 
@@ -323,8 +320,7 @@ step. It's already registered for this repo in [`.mcp.json`](../.mcp.json):
   "mcpServers": {
     "ui-reflect": {
       "command": "node",
-      "args": ["--experimental-strip-types",
-               "<repo>/packages/mcp-server/bin/server.ts"]
+      "args": ["<repo>/packages/mcp-server/dist/cli.js"]
     }
   }
 }
@@ -334,7 +330,7 @@ step. It's already registered for this repo in [`.mcp.json`](../.mcp.json):
   and approve the server when prompted.
 - **Claude Desktop** — add the same block to `claude_desktop_config.json`.
 - **MCP Inspector** —
-  `npx @modelcontextprotocol/inspector node --experimental-strip-types packages/mcp-server/bin/server.ts`
+  `npx @modelcontextprotocol/inspector node packages/mcp-server/dist/cli.js`
 
 Then just ask in natural language: *"Open example.com and tell me the cheapest
 plan"*, *"Fill the signup form and submit it"*, *"List any buttons or inputs
@@ -347,7 +343,7 @@ missing labels."*
 
 | Tool | Input | Result |
 |---|---|---|
-| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — the compact text tree; navigates to `url` first if given |
+| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — the compact text tree; navigates to `url` first if given. Returns an error, and leaves the open page alone, if Chrome aborts the load (a 204 response or a download) |
 | `get_ui_diff` | `{ since, spatial? }` | `{ trust, v, diff }` — only what changed since version `since`; `reset:true` + full snapshot after a navigation |
 | `describe_element` | `{ id }` | `{ trust, node, children, outerHTML }` — full untruncated detail for one node (the escape hatch) |
 | `act` | `{ id, action, text? }` | `{ ok:true }` — `action` ∈ `click`, `type` (with `text`), `scroll`, `submit` (focus + press Enter) |
@@ -447,6 +443,13 @@ OLLAMA_API_KEY=... pnpm --filter @ui-reflect/bench task-bench \
   [--model minimax-m3] [--judge gpt-oss:120b] [--arms A,B] \
   [--limit N] [--max-steps 15] [--out report]
 
+# Same, on Claude (metered: needs a hard --budget-usd cap shared by agent + judge;
+# --effort sets output_config.effort, default medium; no refusal fallback, so
+# each arm runs on exactly one model).
+ANTHROPIC_API_KEY=... pnpm --filter @ui-reflect/bench task-bench \
+  --provider anthropic --model claude-opus-5-5 --judge claude-opus-5-5 \
+  --budget-usd 60 [--effort medium] --out report/claude-opus-5-5
+
 # Start the MCP server standalone (self-launches a browser)
 pnpm --filter @ui-reflect/mcp-server start
 ```
@@ -467,8 +470,10 @@ Read by the MCP server / managed browser:
 - **It drives and inspects live UIs; it does not rewrite a site's source.** For
   your own app it's an automation + audit lens; for third-party sites it's an
   agent's eyes and hands. (The A2UI export only covers UIs you *authored*.)
-- **IDs are within-snapshot refs, not stable across snapshots.** Re-read (or use a
-  diff) after any change; `act` gates on the current snapshot.
+- **IDs last as long as the element does.** Within a session an id never names a
+  different element, but it disappears when the page re-creates the element or
+  navigates; `act` then refuses it. Frameworks that rebuild a list on every
+  keystroke give its items new ids each time.
 - **Cross-origin iframes** need OOPIF session wiring that is not in the MVP
   (single main-frame today). **Closed shadow roots** are invisible to the AX tree.
 - **Canvas / WebGL** has no semantics — emitted as an opaque `img` node with an

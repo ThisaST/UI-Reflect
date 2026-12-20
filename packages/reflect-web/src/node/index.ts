@@ -6,5 +6,5 @@
 
 export { connectCDP } from "./cdp-transport.js";
 export type { ConnectOptions, CDPConnection } from "./cdp-transport.js";
-export { reflectPage } from "./reflect-page.js";
+export { NavigationAbortedError, reflectPage } from "./reflect-page.js";
 export type { ReflectPageOptions, ReflectPageResult } from "./reflect-page.js";

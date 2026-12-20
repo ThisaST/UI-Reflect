@@ -1,0 +1,24 @@
+{
+  "taskId": "internet-abtest-heading",
+  "arm": "A",
+  "success": true,
+  "judgeRationale": "The final page perception shows the main heading 'A/B Test Control'. The agent's final answer, 'A/B Test Control', matches it exactly.",
+  "steps": 1,
+  "perceptionInputTokens": 201,
+  "otherInputTokens": 549,
+  "outputTokens": 31,
+  "wallClockMs": 3267,
+  "usd": 0.00362,
+  "finalAnswer": "A/B Test Control",
+  "judgeBlinded": true,
+  "transcript": [
+    "TASK internet-abtest-heading | ARM A | model claude-opus-5-5",
+    "GOAL: Report the exact main heading shown on this A/B test page.",
+    "START: https://the-internet.herokuapp.com/abtest",
+    "--- step 1: perception (132 o200k tok) ---",
+    "doc \"The Internet\" [f]\n  generic\n    lnk \"Skip to content\" #e4\n    lnk \"The Internet: home\" #e5\n      The Internet\n      powered by Sauce Labs\n    region \"Messages\" [s] #e9\n    main [s] #e10\n      hdg \"A/B Test Control\"\n      Also known as split testing. This is a way in which businesses are able to simu…\n    contentinfo\n      generic\n        Powered by\n        lnk \"Elemental Selenium\" #e18\n        and\n        lnk \"Sauce Labs\" #e20",
+    "model> The main heading on the page reads \"A/B Test Control\".\n\ndone :: A/B Test Control",
+    "JUDGE EVIDENCE: arm-neutral page text (blinded)",
+    "JUDGE: SUCCESS — The final page perception shows the main heading 'A/B Test Control'. The agent's final answer, 'A/B Test Control', matches it exactly."
+  ]
+}

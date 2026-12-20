@@ -30,14 +30,28 @@ below.
 ## What the measurements actually showed
 
 Measured on 18 live pages, `o200k_base`, reproducible via
-`pnpm --filter @ui-reflect/bench perception-modes`:
+`pnpm --filter @ui-reflect/bench perception-modes`. Re-measured 2026-12-16 with
+Playwright's snapshot captured in the same loop, and with two new columns taken
+through `ReflectSession` (the object behind `get_ui_snapshot`):
+
+| Comparison (vs Playwright ARIA) | Median |
+|---|---:|
+| `get_ui_snapshot` as served: `bare`, `#id` handles, long lists folded | **28.6%** |
+| the same with every folded list expanded (equal information) | **24.8%** |
+| `outline`, with handles | **38.1%** |
+| `bare` without handles (encoding only; not what an agent receives) | 41.4% |
+
+The first row is the one that counts for an agent, and it is below the 30%
+gate. The last row is the comparison the earlier 40.8% headline used: it left
+out the handles an agent needs to act at all.
+
+Against `agent-browser` (measured 2026-08 with the old no-handles method, not
+re-measured):
 
 | Comparison | Median |
 |---|---:|
-| `bare` vs Playwright ARIA (like-for-like, no refs either side) | **40.8%** |
-| `outline` vs Playwright ARIA (refs on our side only — conservative) | **34.8%** |
-| `bare` vs `agent-browser` full snapshot (**equal information**) | **41.8%** |
-| `outline` vs `agent-browser` full snapshot | **52.0%** |
+| `bare` vs `agent-browser` full snapshot (equal information) | 41.8% |
+| `outline` vs `agent-browser` full snapshot | 52.0% |
 | `outline` vs `agent-browser -i` (their most aggressive mode) | −12.3% |
 
 The last row is the honest one to keep in view: their `-i` is ~12% smaller than
@@ -74,8 +88,8 @@ year a typical task asks for — inline and directly readable.
 ## Reproducing
 
 ```bash
-chrome --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/uir
-pnpm --filter @ui-reflect/bench perception-modes --port 9222
+pnpm --filter @ui-reflect/bench perception-modes            # launches its own headless Chrome
+pnpm --filter @ui-reflect/bench perception-modes --port 9222 # or use a running one
 ```
 
 For the `agent-browser` comparison, `packages/bench/bin/collect-agent-browser.sh`
