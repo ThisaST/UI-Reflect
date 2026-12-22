@@ -43,7 +43,7 @@ success, we publish the negative result and pivot.
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
 | [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **below the 30% gate** on agent snapshots (28.6% median vs real ARIA, 24.8% with lists expanded, N=18 pages; re-measured 2026-12-16); 50-task success sweep on Claude Opus 5.5 after fixes: A 50/50 vs B 47/50 (same tasks that informed the fixes; held-out set still needed) |
 
-**274 tests** across the workspace. **The token half of the go/no-go is below
+**Over 440 tests** across the workspace, many against real Chrome. **The token half of the go/no-go is below
 the gate on the snapshot agents actually receive.** Re-measured 2026-12-16 on
 18 live pages (o200k, Playwright's ARIA snapshot captured in the same loop),
 the median saving against Playwright's real ARIA snapshot is:
@@ -103,14 +103,19 @@ could not happen. **`run_steps`** does a whole flow with checks in one call, and
 **`check_ui`** finds visual bugs such as cut-off text or covered buttons without a
 screenshot. See the [server README](packages/mcp-server/README.md) for all seven.
 
-<!-- gauntlet -->
+On 48 awkward widgets (moving buttons, hidden checkboxes, closed shadow roots,
+date fields, drags, new tabs) it completes all 48 with no silent failure.
+Playwright MCP 0.0.88 completes 43 and agent-browser 0.45.1 completes 44, each
+with 2 failures it does not mention. We wrote the cases and fixed UI-Reflect
+against them, so read that as "these work", not as a neutral ranking
+([table and caveats](packages/bench/report/interaction-gauntlet.md)).
 
 Which perception to use is **workload-dependent**, and measured end-to-end in
 [`worked-example.md`](packages/bench/report/worked-example.md): a 4-step
 storefront browse costs **74.7% less** than Playwright ARIA using snapshots
 alone, while a 4-step form fill is **2.6% *worse*** on snapshots — and **63.7%
 better** once you switch to `get_ui_diff`. Snapshot for navigation, diff for
-in-page work.
+in-page work; `act` now does the latter by itself. (Measured before that change.)
 
 It **inspects and drives** live UIs (and surfaces a11y/structure issues to fix in
 your own code); it does not rewrite an arbitrary site's source.
