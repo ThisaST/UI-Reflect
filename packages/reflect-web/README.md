@@ -85,11 +85,9 @@ Playwright's ARIA snapshot — is measured in Phase 4 (`@ui-reflect/bench`).
 
 ## Known MVP limits (documented, not overclaimed)
 
-- **Cross-origin iframes** need `Target.setAutoAttach {flatten:true}`; that OOPIF
-  session wiring is not yet in `reflect-page.ts` (single-frame for now). Same-origin
-  content already in the main AX tree is reflected.
-- **Closed shadow roots** are invisible to the AX tree (open ones are pierced
-  natively).
+- **Iframes** are read when `reflectPage` is given a `FrameTracker`, cross-origin
+  ones included; without one, only the main frame is.
+- **Shadow roots**, open and closed, are part of the AX tree and are reflected.
 - **IDs follow the DOM node.** Pass one `StableIds` to every capture of a session
   (call `navigated()` when the main frame navigates) and an id never names a
   different element. An element the page re-creates gets a new id. Without a

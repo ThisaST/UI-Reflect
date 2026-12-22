@@ -19,7 +19,7 @@ and the three findings that shaped the design.
 > never a competitor.
 
 📖 **[Read the complete guide →](docs/GUIDE.md)** — build, how it works, and how to
-use it (MCP config, the four tools, the perceive→act→verify loop, the library API,
+use it (MCP config, the tools, the perceive→act→verify loop, the library API,
 and the audit workflow).
 
 ## Why
@@ -69,7 +69,7 @@ and [`docs/perception-modes.md`](docs/perception-modes.md).
 
 ## Using it — check and drive a UI
 
-The MCP server exposes four tools to any MCP client (Claude Code/Desktop, MCP
+The MCP server exposes seven tools to any MCP client (Claude Code/Desktop, MCP
 Inspector). It **launches its own headless browser** — no manual browser step.
 
 1. Register it with your MCP client. Once `@ui-reflect/mcp-server` is on npm
@@ -78,8 +78,7 @@ Inspector). It **launches its own headless browser** — no manual browser step.
    { "mcpServers": { "ui-reflect": { "command": "npx", "args": ["-y", "@ui-reflect/mcp-server"] } } }
    ```
 2. From a checkout, build once (`pnpm install && pnpm build`) and point the
-   client at the compiled entry (the repo's [`.mcp.json`](.mcp.json) uses the
-   equivalent `bin/server.ts` dev wrapper):
+   client at the compiled entry (the repo's [`.mcp.json`](.mcp.json) already does):
    ```json
    {
      "mcpServers": {
@@ -97,10 +96,14 @@ Inspector). It **launches its own headless browser** — no manual browser step.
    - *"Fill the signup form with test data and submit it; confirm it worked."*
    - *"Reflect our staging page and list any buttons or inputs missing labels."* ← the audit angle
 
-Under the hood every task is a loop: **`get_ui_snapshot`** (read the UI as a
-compact text tree, each actionable line ending in a ` #id`) → **`act`** (click /
-type / scroll by id) → **`get_ui_diff`** (see only what changed). `describe_element`
-is the escape hatch for full detail on one node.
+An agent reads the page once with **`get_ui_snapshot`** (a compact text tree,
+each usable line ending in a ` #id`), then **`act`**s with real mouse and keyboard
+input. Each action returns what changed on the page, or an error saying why it
+could not happen. **`run_steps`** does a whole flow with checks in one call, and
+**`check_ui`** finds visual bugs such as cut-off text or covered buttons without a
+screenshot. See the [server README](packages/mcp-server/README.md) for all seven.
+
+<!-- gauntlet -->
 
 Which perception to use is **workload-dependent**, and measured end-to-end in
 [`worked-example.md`](packages/bench/report/worked-example.md): a 4-step

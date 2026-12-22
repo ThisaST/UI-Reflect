@@ -9,13 +9,10 @@ This document covers three things: **the build** (how the project is put
 together), **how it works** (the pipeline and the ideas behind it), and **how to
 use it** (as an MCP server or a library).
 
-> **Status:** the token half of the go/no-go **passes at headline scale** — the
-> compact text format is 35.9% lighter at the median (mean 44.0%) than
-> Playwright's real ARIA snapshot across N=18 live pages. The first
-> live task-success sweep also **passes** (N=10 tasks, `minimax-m3` agent via
-> Ollama cloud: 8/10 vs 8/10 success, −73.2% median perception tokens vs the
-> ARIA-snapshot arm; `packages/bench/report/task-success.md`). All four packages
-> are built and tested (150 tests). Small N — the headline claim needs 50+ tasks.
+> **Status:** measurements, including the ones that went against us, are kept in
+> one place: the [README](../README.md#packages). In short, a snapshot as an agent
+> receives it is 28.6% smaller than Playwright's ARIA snapshot at the median of
+> 18 live pages, just below our own 30% gate.
 
 ---
 
@@ -34,7 +31,7 @@ use it** (as an MCP server or a library).
 4. [How to use it](#4-how-to-use-it)
    - [4.1 Prerequisites & build](#41-prerequisites--build)
    - [4.2 As an MCP server](#42-as-an-mcp-server-the-main-way)
-   - [4.3 The four tools](#43-the-four-tools)
+   - [4.3 The tools](#43-the-tools)
    - [4.4 The perceive → act → verify loop](#44-the-perceive--act--verify-loop)
    - [4.5 Auditing a UI](#45-auditing-a-ui)
    - [4.6 As a library (programmatic)](#46-as-a-library-programmatic)
@@ -55,20 +52,17 @@ Every time an AI agent looks at a screen it pays a token tax:
 | Screenshot | thousands of tokens/view | pixel parsing, no element addressing |
 | Raw DOM/HTML | ~4.8× an ARIA snapshot | verbose tags, classes, styles |
 | Playwright ARIA snapshot | current best-in-class | still not maximally compressed |
-| **UI-Reflect compact IR** | **~36% below ARIA** (median, N=18 live pages) | the perception layer this project builds |
+| **UI-Reflect compact IR** | **28.6% below ARIA** (median, N=18 live pages) | the perception layer this project builds |
 
 UI-Reflect is a **perception / reflection layer**, not an authoring format
 (A2UI, AG-UI, and MCP Apps own authoring). It reads an existing UI's accessibility
 tree, prunes and compresses it into a compact IR, and exposes it — plus the
 ability to act on it — over the Model Context Protocol (MCP).
 
-**The result so far:** against Playwright's *real* ARIA snapshot on N=18 live
-pages, the compact text IR is a **35.9% median (44.0% mean) reduction**,
-clearing the ≥30% gate — with a wide, honest spread: +94.8% (Hacker News),
-+87.0% (books.toscrape), +62–72% (Wikipedia articles), but ~break-even on some
-already-compact docs pages and −13.3% (worse) on playwright.dev. It has
-been demonstrated end-to-end driving a real storefront: reflect a page → audit it
-→ search, fill forms, and submit → confirm via diff.
+**The result so far** varies widely by page: about 94% smaller than Playwright's
+ARIA snapshot on Hacker News, 59–76% on Wikipedia articles, and break-even or
+worse on some compact pages. The [README](../README.md#packages) has the medians
+and what they leave out.
 
 ---
 
@@ -89,7 +83,7 @@ licensed. Each depends only on the ones to its left:
 |---|---|
 | [`@ui-reflect/schema`](../packages/schema) | The IR node types, role/affordance codes, the two serializers (`serialize` JSON + `serializeText`), the structural pruner, snapshot diffing, tiktoken metering, and the A2UI export. **No runtime dependencies beyond `js-tiktoken`.** |
 | [`@ui-reflect/reflect-web`](../packages/reflect-web) | Turns a page's Chrome accessibility tree into the IR. A **transport-agnostic core** (`reflectAXTree`, no Node-only imports — runs in a Chrome extension too) plus a **Node entry** (`/node`) with the raw-CDP transport and live page reflection. |
-| [`@ui-reflect/mcp-server`](../packages/mcp-server) | Exposes the four tools over MCP (stdio). Owns snapshot versioning, element resolution, navigation tracking, the security envelope, and a **self-launched managed browser**. |
+| [`@ui-reflect/mcp-server`](../packages/mcp-server) | Exposes the tools over MCP (stdio). Owns snapshot versioning, element resolution, navigation tracking, the security envelope, and a **self-launched managed browser**. |
 | [`@ui-reflect/bench`](../packages/bench) | Compares token cost across three arms — our IR, the real Playwright ARIA snapshot, and the raw AXTree — and generates the report. |
 
 ### Two entry points, one core
@@ -182,7 +176,7 @@ AX parent context.
    have no name/affordance/state and ≤1 child; reparent the child. Recursive.
 3. **Invisible drop** — drop zero-area nodes, *except* ones holding form state.
 4. **Sibling dedup** — for a run of >10 identical siblings, keep 3 + a
-   `…×N more` sentinel (full list still fetchable via `describe_element`).
+   `…×N more` sentinel (act on its id to list them all).
 5. **Truncation** — names to 80 chars, values to 40.
 6. **Text-fragment / echo drop** (reflector) — drop `InlineTextBox`/`LineBreak`
    fragments and a `StaticText` leaf whose name equals its parent's (a heading and
@@ -208,7 +202,7 @@ There are two wire formats:
 vs 53 tokens → gate FAIL). The text format removes exactly that per-node
 repetition — indentation carries the hierarchy, no keys, no ids except a small
 handle on actionable nodes. It is ~66% smaller than JSON on the fixtures and flips
-the benchmark to a **35.9% median win** (N=18 live pages) over real ARIA.
+the result to a median saving over real ARIA (current figures in the README).
 
 Text grammar, one line per node:
 
@@ -268,18 +262,8 @@ Token cost is the product, so everything is measured with a **real tokenizer**
 | **B** | Playwright `page.locator("body").ariaSnapshot()` | the **real** incumbent to beat |
 | **C** | raw `Accessibility.getFullAXTree` JSON | a strawman (shown only to prove the easy win) |
 
-Live result (o200k), Arm A vs Arm B:
-
-| Page | Ours | Real ARIA | Reduction |
-|---|---:|---:|---:|
-| example.com | 40 | 53 | +24.5% |
-| news.ycombinator.com | 501 | 9,987 | +95.0% |
-| en.wikipedia.org (article) | 13,839 | 36,497 | +62.1% |
-
-Median **+62.1%** → the token half of the go/no-go **passes** (≥30%). Honest
-caveats: N is small (needs 15–20 pages for a headline median), and the
-*task-success* half — does an agent succeed as often on the compact format? —
-still needs a graded run with an API budget.
+Current results and their caveats are in the [README](../README.md#packages) and
+[`packages/bench/report`](../packages/bench/report).
 
 ### 3.7 Security model
 
@@ -300,13 +284,13 @@ prompt-injection defense). Concretely:
 
 ### 4.1 Prerequisites & build
 
-- **Node ≥ 20** (developed on 24), **pnpm**, and a Chromium-based browser
+- **Node ≥ 22**, **pnpm**, and a Chromium-based browser
   (Chrome or Edge) installed.
 
 ```bash
 pnpm install
 pnpm build        # build all packages
-pnpm test         # 147 tests
+pnpm test         # needs Chrome for the live suites
 pnpm typecheck
 ```
 
@@ -339,44 +323,48 @@ missing labels."*
 > The server must be (re)started to pick up a fresh `pnpm build`; MCP clients load
 > servers at startup.
 
-### 4.3 The four tools
+### 4.3 The tools
 
-| Tool | Input | Result |
+| Tool | Input | Use it for |
 |---|---|---|
-| `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — the compact text tree; navigates to `url` first if given. Returns an error, and leaves the open page alone, if Chrome aborts the load (a 204 response or a download) |
-| `get_ui_diff` | `{ since, spatial? }` | `{ trust, v, diff }` — only what changed since version `since`; `reset:true` + full snapshot after a navigation |
-| `describe_element` | `{ id }` | `{ trust, node, children, outerHTML }` — full untruncated detail for one node (the escape hatch) |
-| `act` | `{ id, action, text? }` | `{ ok:true }` — `action` ∈ `click`, `type` (with `text`), `scroll`, `submit` (focus + press Enter). On a native dropdown (`sel`), `type` the option's label or `click` the option's id |
+| `get_ui_snapshot` | `{ url?, spatial? }` | Reading a page, opening `url` first if given |
+| `act` | `{ id, action, text?, to?, files?, dialog? }` | One action; returns what changed |
+| `run_steps` | `{ steps, waitMs? }` | Several actions and checks in one call |
+| `check_ui` | `{ widths? }` | Visual bugs, optionally at several screen widths |
+| `describe_element` | `{ id }` | Full text, HTML and source component of one node |
+| `get_ui_diff` | `{ since, spatial? }` | What changed for reasons other than your own action |
+| `browser` | `{ op, … }` | History, tabs, size, dark mode, console problems, screenshot |
 
-`spatial: true` adds `bbox` geometry (for drag/coordinate tasks); the default omits
-it to stay light. `get_ui_diff` re-snapshots internally, so after an action call
-`get_ui_diff`, not `get_ui_snapshot`.
+The [server README](../packages/mcp-server/README.md) describes each in full.
 
 ### 4.4 The perceive → act → verify loop
 
-Every task is the same shape:
-
 1. **`get_ui_snapshot`** — read the UI. Each actionable line ends with a `#id`.
-2. **`act`** — click / type / scroll / submit by that id.
-3. **`get_ui_diff`** — see only what changed; repeat.
-
-Worked example (driving a search box that submits on Enter):
+2. **`act`** — by that id. The result says what changed, so there is no third call.
 
 ```
 get_ui_snapshot { url: "https://shop.example" }
   → … btn "Search" #e9 …
-act { id:"e9", action:"click" }                     # open the search field
-get_ui_diff { since: 1 }
-  → … inp "Search the archive…" #e20 …
-act { id:"e20", action:"type", text:"dress" }        # fill it
-act { id:"e20", action:"submit" }                    # press Enter — runs the search
-get_ui_diff { since: 3 }
-  → { reset:true, … }                                # navigated to results
+act { id:"e9", action:"click" }
+  → changes: + inp "Search the archive…" #e20
+act { id:"e20", action:"type", text:"dress" }
+act { id:"e20", action:"submit" }
+  → url: …/search?q=dress, page: …
+```
+
+When the next steps are known, send them together:
+
+```
+run_steps { steps: [
+  { do:"click", on:"btn \"Search\"" },
+  { do:"type",  on:"inp \"Search*\"", text:"dress" },
+  { do:"key",   text:"Enter", expect:["hdg \"Results*\""], url:"q=dress" } ] }
 ```
 
 ### 4.5 Auditing a UI
 
-Because the IR is built from the accessibility tree, reading a snapshot surfaces
+`check_ui` finds what can be measured: cut-off or overlapping text, covered
+buttons, low contrast, sideways scrolling, controls without a name. Because the IR is built from the accessibility tree, reading a snapshot surfaces
 real defects — the "check the UI" use:
 
 - an actionable line with a `#id` but **no `"name"`** → an unlabeled button/link/input
@@ -463,6 +451,9 @@ Read by the MCP server / managed browser:
 | `UIR_CHROME_PORT` | Attach to an already-running browser on this port instead of launching one | *(launches its own)* |
 | `UIR_CHROME_HOST` | Host for the attach case | `localhost` |
 | `UIR_CHROME_BINARY` | Path to a Chrome/Edge/Chromium binary (else auto-detected) | auto-detect |
+| `UIR_CHROME_ARGS` | Extra Chrome flags, such as `--no-sandbox` in a container that runs as root | none |
+| `UIR_ALLOW_FILE` | Set to `1` to allow `file:` urls | off |
+| `UIR_UPLOAD_DIR` | Folder uploads may come from | working directory |
 | `UIR_HEADLESS` | Set to `0`/`false` to launch a **visible** browser (watch the agent drive it) | headless |
 
 ### 4.9 Boundaries & limitations
@@ -474,16 +465,11 @@ Read by the MCP server / managed browser:
   different element, but it disappears when the page re-creates the element or
   navigates; `act` then refuses it. Frameworks that rebuild a list on every
   keystroke give its items new ids each time.
-- **Cross-origin iframes** need OOPIF session wiring that is not in the MVP
-  (single main-frame today). **Closed shadow roots** are invisible to the AX tree.
 - **Canvas / WebGL** has no semantics — emitted as an opaque `img` node with an
   `onOpaqueRegion` hook where a vision parser could plug in later (not built).
 - **Virtualized lists** show only rendered rows, annotated `(virtualized, N of M)`
-   — never claimed complete.
-- The **task-success** result is small-N (10 tasks, one model family, a
-  hand-curated Online-Mind2Web-style task set — the official set is auth-gated);
-  the headline claim needs 50+ tasks. Arm A ran full-snapshot-per-step; diff
-  mode would reduce it further and is unexercised in the sweep.
+  — never claimed complete.
+- Downloads are reported but not saved. There is no request mocking or saved login.
 
 ---
 
@@ -499,8 +485,9 @@ pnpm typecheck    # strict, no-emit
   gate baselines both JSON and text token counts and fails on >5% growth.
 - **Adding a reflector edge case?** Add an AXTree fixture proving it.
 - **Adding an MCP capability?** The session is testable with an injected fake
-  transport — no live browser needed for unit tests (see
-  `packages/mcp-server/test/fake-transport.ts`).
+  transport (`packages/mcp-server/test/fake-transport.ts`), but how a page
+  behaves can only be proven in a real one: add a case to
+  `test/fixtures/interaction-cases.ts` or a `*.live.test.ts`.
 - **The human is the final quality gate** — every meaningful change is exercised
   on a real page or through the MCP protocol before it's considered done.
 

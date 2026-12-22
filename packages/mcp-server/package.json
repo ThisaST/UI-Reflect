@@ -1,7 +1,7 @@
 {
   "name": "@ui-reflect/mcp-server",
   "version": "0.1.0",
-  "description": "MCP server exposing UI-Reflect IR tools: get_ui_snapshot, get_ui_diff, describe_element, act",
+  "description": "MCP server that lets agents see, use and check a web UI as compact text",
   "license": "MIT",
   "repository": {
     "type": "git",
