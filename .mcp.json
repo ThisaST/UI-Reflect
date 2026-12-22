@@ -3,8 +3,7 @@
     "ui-reflect": {
       "command": "node",
       "args": [
-        "--experimental-strip-types",
-        "C:/Users/dtp/Development/Other/Reflector/packages/mcp-server/bin/server.ts"
+        "packages/mcp-server/dist/cli.js"
       ],
       "env": {}
     }

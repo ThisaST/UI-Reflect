@@ -25,14 +25,14 @@ function envelopeOf(result: unknown): Record<string, unknown> {
 }
 
 describe("MCP protocol round-trip", () => {
-  it("lists the four UI-Reflect tools", async () => {
+  it("lists the UI-Reflect tools", async () => {
     const fake = new FakeTransport();
     fake.axTree = shopTreeA();
     const client = await connectedClient(fake);
 
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
-    expect(names).toEqual(["act", "describe_element", "get_ui_diff", "get_ui_snapshot"]);
+    expect(names).toEqual(["act", "browser", "check_ui", "describe_element", "get_ui_diff", "get_ui_snapshot", "run_steps"]);
   });
 
   it("reports the package's real version in serverInfo", async () => {

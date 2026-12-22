@@ -6,16 +6,15 @@
  * talks raw CDP to it. This makes the server self-contained — a client can start
  * it without a browser already running.
  *
- * Override the binary with UIR_CHROME_BINARY; force headed with UIR_HEADLESS=0
+ * Override the binary with UIR_CHROME_BINARY; add flags with UIR_CHROME_ARGS; force headed with UIR_HEADLESS=0
  * (or "false"); or skip launching entirely by setting UIR_CHROME_PORT to attach
  * to an already-running browser.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer } from "node:net";
 
 /** Prefix for the throwaway browser profile dirs we create. */
 const PROFILE_PREFIX = "uir-profile-";
@@ -90,81 +89,101 @@ function headless(): boolean {
   return !(v === "0" || v === "false");
 }
 
-/** Ask the OS for a free TCP port. */
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = createServer();
-    srv.once("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      const port = typeof addr === "object" && addr ? addr.port : 0;
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** Poll the DevTools HTTP endpoint until it answers or we time out. */
-async function waitForDevTools(port: number, timeoutMs = 20000): Promise<void> {
+/**
+ * Wait until Chrome has written the port it chose into its profile folder.
+ * Letting Chrome choose means two servers starting together can never be handed
+ * the same port, and so never drive each other's browser.
+ */
+async function devToolsPort(userDataDir: string, exited: () => number | null, timeoutMs = 20000): Promise<number> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/json/version`);
-      if (res.ok) return;
+      const port = Number(readFileSync(join(userDataDir, "DevToolsActivePort"), "utf8").split("\n")[0]);
+      if (port > 0 && (await fetch(`http://127.0.0.1:${port}/json/version`)).ok) return port;
     } catch {
       // not up yet
     }
-    await sleep(150);
+    // On Windows the started process is a stub that exits 0 at once; anything
+    // else means Chrome refused to run.
+    const code = exited();
+    if (code) {
+      const root = process.getuid?.() === 0;
+      throw new Error(
+        `Chrome exited with code ${code} right after starting` +
+          (root ? ". It refuses to run as root with its sandbox on: run as another user, or set UIR_CHROME_ARGS=--no-sandbox if this container is itself the sandbox" : ""),
+      );
+    }
+    await sleep(50);
   }
-  throw new Error(`browser DevTools endpoint on port ${port} never became ready`);
+  throw new Error(`Chrome did not open its debugging port within ${timeoutMs / 1000} s`);
 }
 
-/**
- * Launch a managed browser and resolve once its DevTools endpoint answers.
- *
- * We choose a free port explicitly and POLL `…/json/version` rather than parsing
- * stderr or watching the child's exit — on Windows the launched process detaches
- * (the stub exits 0 while the real browser keeps running), which makes both of
- * those signals unreliable.
- */
+/** Launch a managed browser and resolve once its DevTools endpoint answers. */
 export async function launchBrowser(): Promise<LaunchedBrowser> {
   const bin = resolveBinary();
   const userDataDir = mkdtempSync(join(tmpdir(), PROFILE_PREFIX));
-  const port = await freePort();
 
   const args = [
     headless() ? "--headless=new" : "",
     "--disable-gpu",
+    // Headless Chrome's own default is under 800 px wide, where many sites
+    // switch to their tablet layout and hide the navigation.
+    "--window-size=1280,900",
     "--no-first-run",
     "--no-default-browser-check",
-    `--remote-debugging-port=${port}`,
+    // A tab behind another one must keep working at full speed.
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    // Containers often have a tiny /dev/shm, which crashes tabs.
+    process.platform === "linux" ? "--disable-dev-shm-usage" : "",
+    "--remote-debugging-port=0",
     `--user-data-dir=${userDataDir}`,
+    ...(process.env.UIR_CHROME_ARGS?.split(/\s+/) ?? []),
     "about:blank",
   ].filter(Boolean);
 
   // On Windows the launched process is a stub that exits while the real browser
   // keeps running, so `child.kill()` is unreliable — the PRIMARY shutdown path
-  // is CDP `Browser.close` (see bin/server.ts). `child.kill()` here is only a
-  // best-effort backstop for the non-CDP error paths.
+  // is CDP `Browser.close` (see managed-browser.ts). `child.kill()` here is only
+  // a best-effort backstop for the non-CDP error paths.
   const child: ChildProcess = spawn(bin, args, { stdio: "ignore" });
+  let code: number | null = null;
+  const gone = new Promise<void>((r) => {
+    child.once("exit", (c, signal) => {
+      code = c ?? (signal ? 1 : 0);
+      r();
+    });
+    child.once("error", () => {
+      code = 1;
+      r();
+    });
+  });
   child.unref?.();
 
   const close = async (): Promise<void> => {
-    try {
-      if (child.pid && !child.killed) child.kill();
-    } catch {
-      // best effort — CDP Browser.close is the primary path
+    if (code === null) {
+      child.kill();
+      // It writes to its profile until it is gone, so the folder cannot be
+      // removed before that.
+      await Promise.race([gone, sleep(2000)]);
+      if (code === null) child.kill("SIGKILL");
     }
     // Always remove the throwaway profile dir so it can't accumulate in tmp.
     try {
-      rmSync(userDataDir, { recursive: true, force: true });
+      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {
       // the browser may still hold a lock momentarily; a leftover temp dir is
-      // harmless and the OS reclaims tmp — don't fail shutdown over it.
+      // harmless and the next server sweeps it — don't fail shutdown over it.
     }
   };
 
-  await waitForDevTools(port);
-  return { port, close };
+  try {
+    return { port: await devToolsPort(userDataDir, () => code), close };
+  } catch (e) {
+    await close();
+    throw e;
+  }
 }

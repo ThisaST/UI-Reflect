@@ -29,6 +29,8 @@ export interface ConnectOptions {
 export interface CDPConnection {
   transport: CDPTransport;
   close(): Promise<void>;
+  /** Called once when the browser or tab goes away (not after `close()`). */
+  onClose(handler: () => void): void;
 }
 
 /**
@@ -59,8 +61,13 @@ export async function connectCDP(opts: ConnectOptions = {}): Promise<CDPConnecti
     },
   };
 
+  let closing = false;
   return {
     transport,
-    close: () => client.close(),
+    close: () => {
+      closing = true;
+      return client.close();
+    },
+    onClose: (handler) => client.on("disconnect", () => void (closing || handler())),
   };
 }

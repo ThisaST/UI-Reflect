@@ -8,3 +8,7 @@ export { connectCDP } from "./cdp-transport.js";
 export type { ConnectOptions, CDPConnection } from "./cdp-transport.js";
 export { NavigationAbortedError, reflectPage } from "./reflect-page.js";
 export type { ReflectPageOptions, ReflectPageResult } from "./reflect-page.js";
+export { FrameTracker } from "./frames.js";
+export type { FrameRef } from "./frames.js";
+export { BrowserTabs } from "./tabs.js";
+export type { Tab, TabInfo } from "./tabs.js";

@@ -1,3 +1,4 @@
+import { LOCATE } from "../src/in-page.js";
 import { describe, it, expect } from "vitest";
 import { type UIDiff } from "@ui-reflect/schema";
 import { ReflectSession, UnknownElementError } from "../src/session.js";
@@ -180,18 +181,20 @@ describe("act (security: id-gated, no blind clicks)", () => {
     await expect(session.act("ghost", "click")).rejects.toBeInstanceOf(UnknownElementError);
   });
 
-  it("clicks a known id by resolving a live node (no coordinates)", async () => {
+  it("clicks a known id only where the browser says that element is on top", async () => {
     const { session, t } = newSession();
     const snap = await session.snapshot();
     const btnId = refFor(snap.ir, 'btn "Buy"');
 
     const res = await session.act(btnId, "click");
     expect(res.ok).toBe(true);
+    // Never a blind coordinate click: the live node is resolved and hit-tested
+    // first, and the press goes to the point that test returned.
     const methods = t.methodsSent();
-    expect(methods).toContain("DOM.resolveNode");
-    expect(methods).toContain("Runtime.callFunctionOn");
-    // never a blind coordinate click
-    expect(methods).not.toContain("Input.dispatchMouseEvent");
+    const press = t.sent.findIndex((s) => s.method === "Input.dispatchMouseEvent" && s.params?.type === "mousePressed");
+    expect(methods.indexOf("DOM.resolveNode")).toBeLessThan(press);
+    expect(t.sent.findIndex((s) => s.params?.functionDeclaration === LOCATE)).toBeLessThan(press);
+    expect(t.sent[press]!.params).toMatchObject({ x: 50, y: 20, button: "left" });
   });
 
   it("types into a resolved node via the input pipeline", async () => {
@@ -216,7 +219,7 @@ describe("act (security: id-gated, no blind clicks)", () => {
 });
 
 describe("buildServer", () => {
-  it("constructs an MCP server with the four tools without throwing", async () => {
+  it("constructs an MCP server without throwing", async () => {
     const { session } = newSession();
     const server = buildServer(session);
     expect(server).toBeTruthy();

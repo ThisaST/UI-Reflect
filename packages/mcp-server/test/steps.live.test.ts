@@ -1,0 +1,98 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { live, type Live } from "./live.js";
+
+let l: Live;
+beforeAll(async () => void (l = await live()), 40_000);
+afterAll(() => l?.stop());
+const T = 25_000;
+
+const TODO = `<label>New <input id=n></label><button id=a onclick="setTimeout(()=>{if(n.value){u.insertAdjacentHTML('beforeend','<li>'+n.value+' <button onclick=this.parentNode.remove()>Remove</button></li>');c.textContent=u.children.length+' items';n.value=''}},300)">Add</button><ul id=u aria-label=List></ul><p id=c>0 items</p>`;
+
+describe("run_steps", () => {
+  it("does a whole flow in one call and reports the sum of it", async () => {
+    await l.open(TODO);
+    const r = await l.session.steps([
+      { do: "type", on: 'inp "New"', text: "milk" },
+      { do: "click", on: 'btn "Add"', expect: ["1 items", "milk"] },
+      { do: "type", on: 'inp "New"', text: "eggs" },
+      { do: "click", on: 'btn "Add"', expect: ["itm x2"] },
+      { do: "click", on: 'itm "*" > btn "Remove"', expect: ["1 items"] },
+    ]);
+    // Two Remove buttons: it must ask, not guess.
+    expect(r).toMatchObject({ ok: false, ran: 4, failed: { step: 5 } });
+    expect(r.failed!.why).toMatch(/2 elements fit: #\w+, #\w+/);
+    expect(r.changes).toContain("milk");
+    expect(r.changes).toContain("2 items");
+  }, T);
+  it("stops at the first check that does not come true, with what was there", async () => {
+    await l.open(TODO);
+    const r = await l.session.steps([{ do: "click", on: 'btn "Add"', expect: ["1 items"] }, { do: "click", on: 'btn "Nope"' }], 500);
+    expect(r).toMatchObject({ ok: false, ran: 0, failed: { step: 1 } });
+    expect(r.failed!.closest!.join()).toContain("0 items");
+  }, T);
+  it("does not take 13 items for 3 items, and flags checks that were already true", async () => {
+    await l.open(`<p>13 items</p><button>Go</button>`);
+    expect((await l.session.steps([{ expect: ["3 items"] }], 200)).ok).toBe(false);
+    const r = await l.session.steps([{ do: "click", on: 'btn "Go"', expect: ["13 items"] }]);
+    expect(r.ok).toBe(true);
+    expect(r.already).toEqual(["step 1: 13 items"]);
+  }, T);
+  it("checks state, value, count, absence and address, across navigations", async () => {
+    await l.open(`<label>Email <input oninput="b.disabled=!this.value"></label><button id=b disabled>Send</button><a href="/inner?case=s">Next</a>`);
+    const r = await l.session.steps([
+      { expect: ['btn "Send" [disabled]'] },
+      { do: "type", on: 'inp "Email"', text: "a@b.co", expect: ['btn "Send" [enabled]', 'inp "Email": a@b.co', "lnk x1"] },
+      { do: "click", on: 'lnk "Next"', expect: ['btn "Go"'], gone: ['inp "Email"'], url: "/inner" },
+      { do: "back", expect: ['btn "Send"'] },
+    ]);
+    expect(r).toMatchObject({ ok: true, ran: 4 });
+    expect(r.page).toContain("Send");
+  }, T);
+  it("finds something inside the folded part of a long list", async () => {
+    await l.open(`<ul>${Array.from({ length: 30 }, (_, i) => `<li><button onclick="rec(${i})">Item ${i}</button></li>`).join("")}</ul>`);
+    expect((await l.session.steps([{ do: "click", on: 'btn "Item 27"' }])).ok).toBe(true);
+  }, T);
+  it("rejects a malformed plan before doing any of it", async () => {
+    await l.open(TODO);
+    await expect(l.session.steps([{ do: "click", on: 'btn "Add"' }, { expect: ['btn "Add" [wobbly]'] }])).rejects.toThrow("unknown state");
+  }, T);
+});
+
+describe("check_ui", () => {
+  const css = `<style>body{font:16px sans-serif;margin:16px;background:#fff;color:#111}button{padding:8px 14px}</style>`;
+  it("finds each planted bug and names the element", async () => {
+    await l.open(`${css}
+      <div class="price" style="width:60px;overflow:hidden;white-space:nowrap">A very long price label</div>
+      <div class="badge" style="width:50px;background:#eee;white-space:nowrap">Overflowing badge text</div>
+      <p class="pale" style="color:#bbb">Hard to read</p>
+      <div style="position:relative;height:40px"><button class="one" style="position:absolute;left:0">First</button><button class="two" style="position:absolute;left:30px">Second</button></div>
+      <div style="position:relative;height:40px"><span class="t1" style="position:absolute;top:0;left:0">Total 100</span><span class="t2" style="position:absolute;top:4px;left:10px">Shipping</span></div>
+      <img class="logo" src="/missing.png" alt="Logo" width=40 height=40>
+      <button class="bare"></button><div class="wide" style="width:3000px;height:4px;background:#ccc"></div>`);
+    const { issues } = await l.session.check();
+    for (const want of [/text cut off: div\.price/, /text overflows its box: div\.badge/, /low contrast: p\.pale/, /controls overlap: button\.one "First" #\w+ and button\.two "Second" #\w+/, /text on top of text: span\.t1.*span\.t2/, /broken image: img\.logo/, /no accessible name: btn/, /page scrolls sideways: div\.wide/]) expect(issues).toMatch(want);
+  }, T);
+  it("stays quiet on a sound page, menus and dialogs included", async () => {
+    await l.open(`${css}<header style="position:sticky;top:0;background:#fff"><nav><a href=#>Home</a> <a href=#>Docs</a></nav></header>
+      <h1>Orders</h1><p>Read the <a href=#>guide</a> first.</p><label>Name <input></label><label><input type=checkbox> Agree to it</label>
+      <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Skip to content please</span>
+      <table><tr><th>Id<th>Total</tr><tr><td>1<td>9</tr></table><div style="overflow:auto;width:200px"><div style="width:600px">wide but scrollable content in here</div></div>
+      <div style="width:300px"><div style="float:right;width:120px;height:60px">Floated note</div><p>Some text that wraps around the floated note and <a href=#>a link that is itself long enough to wrap</a> then <a href=#>another one</a> right after it.</p></div>
+      <button>Save</button><dialog id=d><p>Sure?</p><button>Yes</button></dialog>`);
+    expect((await l.session.check()).issues).toBe("none found");
+  }, T);
+  it("reports which widths are broken and puts the size back", async () => {
+    await l.open(`${css}<meta name=viewport content="width=device-width"><p id=w>x</p><div style="width:600px;background:#eee">Fixed width card</div><script>w.textContent=innerWidth</script>`);
+    const { issues } = await l.session.check([375, 1280]);
+    expect(issues).toMatch(/^at 375px: page scrolls sideways/m);
+    expect(issues).not.toMatch(/1280/);
+  }, T);
+});
+
+describe("describe_element", () => {
+  it("names the component and file that rendered an element", async () => {
+    const ir = await l.open(`<button id=b>Save</button><script>function SaveButton(){}b.__reactFiber$x={type:"button",_debugSource:{fileName:"/src/SaveButton.tsx",lineNumber:12},return:{type:SaveButton}}</script>`);
+    const id = /#(\w+)$/m.exec(ir.split("\n").find((x) => x.includes("Save"))!)![1]!;
+    expect((await l.session.describe(id)).source).toEqual({ framework: "react", component: "SaveButton", file: "/src/SaveButton.tsx:12" });
+  }, T);
+});

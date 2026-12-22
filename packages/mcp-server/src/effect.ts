@@ -1,0 +1,123 @@
+/**
+ * What an action did, as text: the lines that appeared, changed and went away.
+ *
+ * Computed on the unfolded trees, so a change inside a `…×N more` part of a
+ * long list is reported and never passes for "nothing changed".
+ *
+ *   + in lst "Cart" #e9
+ *       itm "Blue shirt"
+ *   ~ btn "Save" [disabled] #e4
+ *   - txt "Your cart is empty"
+ */
+
+import { sentinelParent, serializeNode, type UINode, type UITree } from "@ui-reflect/schema";
+
+/** Past this many lines a full page is the better read. */
+export const MAX_LINES = 60;
+/** Similar new or removed siblings written out before they are counted instead. */
+const MAX_SIBLINGS = 10;
+
+interface Indexed {
+  byId: Map<string, UINode>;
+  parent: Map<string, string>;
+}
+
+function index(tree: UITree): Indexed {
+  const parent = new Map<string, string>();
+  for (const n of tree.nodes) for (const c of n.ch ?? []) parent.set(c, n.id);
+  return { byId: new Map(tree.nodes.map((n) => [n.id, n])), parent };
+}
+
+/** A state that was switched off leaves no trace on the new line, so say it. */
+function cleared(p: UINode, n: UINode): string {
+  const a = p.state ?? {};
+  const b = n.state ?? {};
+  let s = "";
+  if (a.chk && !b.chk) s += " [unchecked]";
+  if (a.dis && !b.dis) s += " [enabled]";
+  if (a.exp && !b.exp) s += " [collapsed]";
+  if (a.sel && !b.sel) s += " [unselected]";
+  if (a.val && !b.val) s += " [empty]";
+  return s;
+}
+
+const face = (n: UINode) => JSON.stringify([n.role, n.name ?? "", n.state?.chk ?? 0, n.state?.dis ?? 0, n.state?.exp ?? 0, n.state?.sel ?? 0, n.state?.val ?? ""]);
+
+/**
+ * The change report from `prev` to `next`, or "" when nothing an agent could
+ * see is different. `shown` is the folded tree, for the handles of its folds.
+ */
+export function describeChanges(prev: UITree, next: UITree, shown: UITree): string {
+  const a = index(prev);
+  const b = index(next);
+  const folds = new Map<string, string>();
+  for (const n of shown.nodes) {
+    const p = sentinelParent(n.id);
+    if (p !== undefined && !folds.has(p)) folds.set(p, n.id);
+  }
+  const lines: string[] = [];
+
+  /**
+   * Anonymous wrappers come and go as their child count changes (a wrapper of
+   * one is collapsed), so look through them, and past what is in both trees.
+   */
+  const bare = (n: UINode) => n.role === "generic" && !n.name && !n.aff?.length && !n.state;
+  const see = (ids: string[], tree: Indexed, other?: Indexed): string[] =>
+    ids.flatMap((id) => {
+      const n = tree.byId.get(id);
+      if (!n || other?.byId.has(id)) return [];
+      return bare(n) ? see(n.ch ?? [], tree, other) : [id];
+    });
+
+  /** Write a new subtree, counting instead of listing a long run of siblings. */
+  const write = (from: string[], depth: number, mark: string, tree: Indexed, refs: boolean, parentId?: string, other?: Indexed): void => {
+    const ids = see(from, tree, other);
+    ids.slice(0, MAX_SIBLINGS).forEach((id) => {
+      const n = tree.byId.get(id);
+      if (!n || lines.length > MAX_LINES) return;
+      lines.push(mark + "  ".repeat(depth) + serializeNode(n, { refs }));
+      if (refs) write(n.ch ?? [], depth + 1, mark, tree, refs, id, other);
+    });
+    const rest = ids.length - MAX_SIBLINGS;
+    if (rest > 0) {
+      const fold = refs && parentId !== undefined ? folds.get(parentId) : undefined;
+      lines.push(`${mark}${"  ".repeat(depth)}…×${rest} more${fold ? ` #${fold}` : ""}`);
+    }
+  };
+  /** The closest ancestor worth naming, for context. */
+  const where = (id: string, tree: Indexed): string => {
+    for (let p = tree.parent.get(id); p !== undefined && p !== next.root; p = tree.parent.get(p)) {
+      const n = tree.byId.get(p)!;
+      if (n.name || n.aff?.length) return serializeNode({ ...n, state: undefined });
+    }
+    return "";
+  };
+
+  for (const n of next.nodes) {
+    const p = a.byId.get(n.id);
+    if (!p) continue; // written with its parent
+    if (face(p) !== face(n)) lines.push(`~ ${n.id === next.root ? `page title "${(n.name ?? "").replace(/"/g, '\\"')}"` : serializeNode(n) + cleared(p, n)}`);
+    const added = see(n.ch ?? [], b, a);
+    if (added.length > 0) {
+      const at = n.id === next.root ? "" : n.name || n.aff?.length ? serializeNode({ ...n, state: undefined }) : where(n.id, b);
+      if (at) lines.push(`+ in ${at}`);
+      write(added, at ? 1 : 0, "+ ", b, true, n.id, a);
+    }
+    const kept = (p.ch ?? []).filter((c) => b.byId.has(c));
+    const now = (n.ch ?? []).filter((c) => a.byId.has(c));
+    if (kept.length === now.length && kept.some((c, i) => c !== now[i])) {
+      lines.push(`~ new order in ${n.name || n.aff?.length ? serializeNode({ ...n, state: undefined }) : n.role}:`);
+      write(now, 1, "~ ", b, true, n.id);
+    }
+  }
+  // Only the top of each removed subtree; the rest went with it.
+  const removed = new Map<string, string[]>();
+  for (const n of prev.nodes) {
+    if (b.byId.has(n.id)) continue;
+    const p = a.parent.get(n.id) ?? "";
+    if (p && !b.byId.has(p)) continue;
+    removed.set(p, [...(removed.get(p) ?? []), n.id]);
+  }
+  for (const ids of removed.values()) write(ids, 0, "- ", a, false, undefined, b);
+  return lines.join("\n");
+}

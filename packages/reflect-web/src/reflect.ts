@@ -64,12 +64,16 @@ export interface ReflectOptions {
    * `e1` for this capture only.
    */
   ids?: StableIds;
+  /** Also return the tree with every long list written out. */
+  full?: boolean;
 }
 
 export interface ReflectResult {
   tree: UITree;
   /** id → backendDOMNodeId, for element resolution and actions. */
   backendIds: Map<string, number>;
+  /** The same tree with no list folded, and its ids; only with `full: true`. */
+  full?: { tree: UITree; backendIds: Map<string, number> };
 }
 
 /** Extract non-default state from an AX node. */
@@ -240,12 +244,20 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
   const tree = prune(rawTree, { expand: opts.expand });
 
   // Keep the resolution map in sync with pruned-away ids.
-  const survivingIds = new Set(tree.nodes.map((n) => n.id));
-  for (const key of [...backendIds.keys()]) {
-    if (!survivingIds.has(key)) backendIds.delete(key);
+  const surviving = (t: UITree): Map<string, number> => {
+    const out = new Map<string, number>();
+    for (const n of t.nodes) {
+      const b = backendIds.get(n.id);
+      if (b !== undefined) out.set(n.id, b);
+    }
+    return out;
+  };
+  const result: ReflectResult = { tree, backendIds: surviving(tree) };
+  if (opts.full) {
+    const all = prune(rawTree, { expandAll: true });
+    result.full = { tree: all, backendIds: surviving(all) };
   }
-
-  return { tree, backendIds };
+  return result;
 }
 
 function buildSemanticNode(id: string, axNode: AXNode, opts: ReflectOptions): UINode {
