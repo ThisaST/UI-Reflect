@@ -327,6 +327,16 @@ export class ReflectSession {
       this.use(await this.tabs!.open());
       d = await this.page();
     }
+    if (args.url) {
+      // A new page does not need the old one: if that is stuck, or crashed and
+      // Chrome has not said so yet, go on in a fresh tab.
+      try {
+        await d.t.send("Page.enable");
+      } catch (e) {
+        if (!d.dead) throw e;
+        d = await this.page();
+      }
+    }
     const mark = d.mark();
     const r = await reflectPage(d.t, {
       url: args.url,

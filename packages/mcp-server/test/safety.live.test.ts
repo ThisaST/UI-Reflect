@@ -109,3 +109,11 @@ describe("over MCP", () => {
     seen.forEach((c, i) => expect(c).toContain(String(i + 1)));
   }, T);
 });
+
+describe("a page that is stuck", () => {
+  it("does not stand in the way of opening another", async () => {
+    await l.open(`<h1>Loop</h1><script>setTimeout(() => { for (;;); }, 300)</script>`);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(await l.open(`<h1>Next</h1>`)).toContain("Next");
+  }, T);
+});
