@@ -14,6 +14,8 @@ import { sentinelParent, serializeNode, type UINode, type UITree } from "@ui-ref
 
 /** Past this many lines a full page is the better read. */
 export const MAX_LINES = 60;
+/** Texts alike for this long look alike on a line (80 characters are shown). */
+const SAME_START = 70;
 /** Similar new or removed siblings written out before they are counted instead. */
 const MAX_SIBLINGS = 10;
 
@@ -41,6 +43,19 @@ function cleared(p: UINode, n: UINode): string {
   return s;
 }
 
+/**
+ * How a changed node is written. When the change lies beyond what a line shows,
+ * the line would look the same as before: show the part around the change.
+ */
+function changed(p: UINode, n: UINode): string {
+  const a = p.name ?? "";
+  const b = n.name ?? "";
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const from = Math.max(0, i - 20);
+  return serializeNode(i > SAME_START && a !== b ? { ...n, name: `…${b.slice(from)}` } : n) + cleared(p, n);
+}
+
 const face = (n: UINode) => JSON.stringify([n.role, n.name ?? "", n.state?.chk ?? 0, n.state?.dis ?? 0, n.state?.exp ?? 0, n.state?.sel ?? 0, n.state?.val ?? ""]);
 
 /**
@@ -56,6 +71,7 @@ export function describeChanges(prev: UITree, next: UITree, shown: UITree): stri
     if (p !== undefined && !folds.has(p)) folds.set(p, n.id);
   }
   const lines: string[] = [];
+  const gone = prev.nodes.filter((n) => (n.name?.length ?? 0) > SAME_START && !b.byId.has(n.id));
 
   /**
    * Anonymous wrappers come and go as their child count changes (a wrapper of
@@ -69,13 +85,32 @@ export function describeChanges(prev: UITree, next: UITree, shown: UITree): stri
       return bare(n) ? see(n.ch ?? [], tree, other) : [id];
     });
 
+  /** The first text inside a node, to tell nameless rows and items apart. */
+  const words = (n: UINode, tree: Indexed): string | undefined => {
+    for (const c of n.ch ?? []) {
+      const child = tree.byId.get(c);
+      const text = child && (child.name || words(child, tree));
+      if (text) return text;
+    }
+    return undefined;
+  };
+
+  /** The nearest ancestor that means something, or the root. */
+  const home = (id: string, tree: Indexed): string | undefined => {
+    let p = tree.parent.get(id);
+    while (p !== undefined && p !== next.root && bare(tree.byId.get(p)!)) p = tree.parent.get(p);
+    return p;
+  };
+
   /** Write a new subtree, counting instead of listing a long run of siblings. */
   const write = (from: string[], depth: number, mark: string, tree: Indexed, refs: boolean, parentId?: string, other?: Indexed): void => {
     const ids = see(from, tree, other);
     ids.slice(0, MAX_SIBLINGS).forEach((id) => {
       const n = tree.byId.get(id);
       if (!n || lines.length > MAX_LINES) return;
-      lines.push(mark + "  ".repeat(depth) + serializeNode(n, { refs }));
+      // Long text the page wrote anew: say where it differs from what it replaced.
+      const twin = refs && other && (n.name?.length ?? 0) > SAME_START ? gone.find((g) => g.role === n.role && g.name!.slice(0, SAME_START) === n.name!.slice(0, SAME_START)) : undefined;
+      lines.push(mark + "  ".repeat(depth) + (twin ? changed(twin, n) : serializeNode(n, { refs })));
       if (refs) write(n.ch ?? [], depth + 1, mark, tree, refs, id, other);
     });
     const rest = ids.length - MAX_SIBLINGS;
@@ -96,7 +131,13 @@ export function describeChanges(prev: UITree, next: UITree, shown: UITree): stri
   for (const n of next.nodes) {
     const p = a.byId.get(n.id);
     if (!p) continue; // written with its parent
-    if (face(p) !== face(n)) lines.push(`~ ${n.id === next.root ? `page title "${(n.name ?? "").replace(/"/g, '\\"')}"` : serializeNode(n) + cleared(p, n)}`);
+    if (face(p) !== face(n)) lines.push(`~ ${changed(p, n)}`);
+    const from = home(n.id, a);
+    const to = home(n.id, b);
+    if (from !== to && n.id !== next.root) {
+      const at = to === next.root || to === undefined ? "" : b.byId.get(to)!;
+      lines.push(`~ moved: ${serializeNode({ ...n, name: n.name ?? words(n, b) })}${at ? ` into ${serializeNode({ ...at, state: undefined })}` : ""}`);
+    }
     const added = see(n.ch ?? [], b, a);
     if (added.length > 0) {
       const at = n.id === next.root ? "" : n.name || n.aff?.length ? serializeNode({ ...n, state: undefined }) : where(n.id, b);

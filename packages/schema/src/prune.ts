@@ -323,8 +323,8 @@ export const AFF_ORDER: Aff[] = ["c", "t", "s", "f", "h"];
 export interface PruneOptions {
   /** Parent ids whose children must not be collapsed into a `…×N more` sentinel. */
   expand?: ReadonlySet<string>;
-  /** Fold no list at all. */
-  expandAll?: boolean;
+  /** Fold no list and cut no text short: for searching and comparing, not for sending. */
+  whole?: boolean;
 }
 
 /**
@@ -337,8 +337,7 @@ export function prune(tree: UITree, opts: PruneOptions = {}): UITree {
   let t = dropLabelEchoes({ ...tree, nodes: tree.nodes.map((n) => ({ ...n })) });
   t = collapseWrappers(t);
   t = dropInvisible(t);
-  if (!opts.expandAll) t = dedupSiblings(t, opts.expand);
-  t = clampText(t);
+  if (!opts.whole) t = clampText(dedupSiblings(t, opts.expand));
   t = dropEmptyChildLists(t);
   return t;
 }

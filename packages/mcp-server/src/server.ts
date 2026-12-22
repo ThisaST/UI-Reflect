@@ -9,7 +9,7 @@
 
 import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { NavigationAbortedError } from "@ui-reflect/reflect-web/node";
+import { BrowserTimeoutError, NavigationAbortedError } from "@ui-reflect/reflect-web/node";
 import { z } from "zod";
 import { ActionError } from "./errors.js";
 import { ACTIONS, ReflectSession, STEP_ACTIONS } from "./session.js";
@@ -37,6 +37,7 @@ export function buildServer(session: ReflectSession): McpServer {
         return await work();
       } catch (err) {
         if (err instanceof ActionError || err instanceof NavigationAbortedError) return fail(err.message);
+        if (err instanceof BrowserTimeoutError) return fail(`${err.message}; it will be replaced on the next call`);
         // Not one of ours, so not known to be free of page text: log it here,
         // tell the agent only that it happened.
         console.error("ui-reflect: unexpected error:", err);

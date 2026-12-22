@@ -96,3 +96,19 @@ describe("describe_element", () => {
     expect((await l.session.describe(id)).source).toEqual({ framework: "react", component: "SaveButton", file: "/src/SaveButton.tsx:12" });
   }, T);
 });
+
+describe("text as a person reads it", () => {
+  it("joins text a framework split, and does not repeat a field's value", async () => {
+    const ir = await l.open(`<p id=p></p><label>Find <input value=ada></label><script>p.append("0"," orders")</script>`);
+    expect(ir).toMatch(/^\s*0 orders$/m);
+    expect(ir.match(/ada/g)).toHaveLength(1);
+    expect((await l.session.steps([{ expect: ["0 orders"] }])).ok).toBe(true);
+  }, T);
+  it("checks and describes text beyond what a snapshot line shows", async () => {
+    const long = "word ".repeat(40) + "needle";
+    const ir = await l.open(`<a href=#>${long}</a>`);
+    expect(ir).not.toContain("needle");
+    expect((await l.session.steps([{ expect: ["needle"] }])).ok).toBe(true);
+    expect((await l.session.describe(/#(\w+)$/m.exec(ir)![1]!)).node.name).toBe(long);
+  }, T);
+});

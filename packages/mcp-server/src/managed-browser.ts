@@ -15,9 +15,16 @@ export class ManagedBrowser implements BrowserSource {
   private starting: Promise<BrowserTabs> | undefined;
   private stopped = false;
 
-  constructor(private readonly attach?: { host: string; port: number }) {}
+  constructor(private readonly attach?: { host: string; port: number }, private readonly timeoutMs?: number) {}
+
+  /** Process id of the browser this started, if it runs. */
+  get pid(): number | undefined {
+    return this.browser?.pid;
+  }
 
   acquire(): Promise<BrowserTabs> {
+    // A call still running at shutdown must not bring the browser back.
+    if (this.stopped) return Promise.reject(new ActionError("the server is shutting down"));
     if (this.tabs?.connected) return Promise.resolve(this.tabs);
     return (this.starting ??= this.start().finally(() => (this.starting = undefined)));
   }
@@ -27,12 +34,16 @@ export class ManagedBrowser implements BrowserSource {
       await this.browser?.close();
       this.browser = undefined;
       if (this.attach) {
-        this.tabs = await BrowserTabs.connect({ ...this.attach, owned: false });
+        this.tabs = await BrowserTabs.connect({ ...this.attach, owned: false, timeoutMs: this.timeoutMs });
       } else {
         this.browser = await launchBrowser();
         // The server was told to stop while Chrome was still starting.
-        if (this.stopped) throw new Error("the server is shutting down");
-        this.tabs = await BrowserTabs.connect({ host: "127.0.0.1", port: this.browser.port, owned: true });
+        const stopping = () => {
+          if (this.stopped) throw new Error("the server is shutting down");
+        };
+        stopping();
+        this.tabs = await BrowserTabs.connect({ host: "127.0.0.1", port: this.browser.port, owned: true, timeoutMs: this.timeoutMs });
+        stopping();
       }
       return this.tabs;
     } catch (e) {

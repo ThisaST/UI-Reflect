@@ -38,7 +38,7 @@ export class UnresponsiveError extends ActionError {
       method === "Page.navigate"
         ? `the server did not answer within ${ms / 1000} s; the open page is unchanged`
         : `the page has not answered for ${ms / 1000} s (${method}); its own script is probably stuck in a loop. ` +
-        "Open a url with get_ui_snapshot to continue in a fresh tab",
+        "What you did just before may still have taken effect. Open a url with get_ui_snapshot to continue in a fresh tab",
     );
     this.name = "UnresponsiveError";
   }

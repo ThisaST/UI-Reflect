@@ -17,6 +17,12 @@ const hitAt = (el, x, y) => {
   while (h && h.shadowRoot) { const n = h.shadowRoot.elementFromPoint(x, y); if (!n || n === h) break; h = n; }
   return h;
 };
+const TAKES_CLICKS = 'a[href],button,select,summary,input[type=checkbox],input[type=radio],input[type=submit],input[type=button],input[type=file],[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=menuitem],[role=tab]';
+/** A different control sitting between \`outer\` and what is under the pointer. */
+const other = (outer, n) => {
+  for (; n && n !== outer; n = up(n)) if (n.nodeType === 1 && n.matches(TAKES_CLICKS) && !n.closest('[aria-hidden="true"]')) return n;
+  return null;
+};
 const isDisabled = (el) => el.matches(":disabled") || !!el.closest('[aria-disabled="true"]') || !!el.closest("[inert]");
 `;
 
@@ -28,18 +34,19 @@ const isDisabled = (el) => el.matches(":disabled") || !!el.closest('[aria-disabl
  * that is visually hidden is reached through its label, as a person would.
  * Leaves a listener behind so \`LANDED\` can tell where the press really went.
  */
-export const LOCATE = `async function(needEnabled, patience){${HELPERS}
+export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
   const el = elementOf(this);
   const limit = performance.now() + patience;
   let why = "nobox", cover = null;
-  // A look that was never followed by a press left its listener armed.
-  if (globalThis.__uir && __uir.seen) removeEventListener("pointerdown", __uir.seen, true);
   globalThis.__uir = { cover: null, landed: null, seen: null };
+  if (!globalThis.__uirWatching) { globalThis.__uirWatching = true; addEventListener("pointerdown", (e) => __uir && __uir.seen && __uir.seen(e), true); }
   for (;;) {
     if (!el || !el.isConnected) return { s: "gone" };
     if (needEnabled && isDisabled(el)) why = "disabled";
     else for (const t of [el, ...(el.labels || [])]) {
-      const mine = (h) => h && (inside(t, h) || (t !== el && inside(el, h)) || [...(el.labels || [])].some((l) => l === h));
+      const labels = [...(el.labels || [])];
+      // Under the pointer: this element, or its label, and not another control within them.
+      const mine = (h) => { if (!h) return false; if (inside(el, h)) return !(strict && other(el, h)); const l = labels.find((x) => inside(x, h)); return !!l && !other(l, h); };
       for (const block of ["nearest", "center", "end", "start"]) {
         t.scrollIntoView({ block, inline: block, behavior: "instant" });
         let a = t.getBoundingClientRect();
@@ -56,18 +63,18 @@ export const LOCATE = `async function(needEnabled, patience){${HELPERS}
         for (const r of rects) {
           const x0 = Math.max(0, r.left), x1 = Math.min(innerWidth, r.right), y0 = Math.max(0, r.top), y1 = Math.min(innerHeight, r.bottom);
           if (x1 - x0 < 1 || y1 - y0 < 1) continue;
-          for (const [fx, fy] of [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75]]) {
+          for (const [fx, fy] of [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75], [.06, .5], [.94, .5], [.1, .1], [.9, .1], [.1, .9], [.9, .9]]) {
             const x = x0 + (x1 - x0) * fx, y = y0 + (y1 - y0) * fy, h = hitAt(t, x, y);
             if (mine(h)) {
               const seen = (e) => {
                 const at = e.composedPath()[0];
                 // From inside a closed shadow root only its host is visible out here.
                 const hosted = at.getRootNode && at.getRootNode() !== el.getRootNode() && inside(at, el);
+                __uir.seen = null;
                 __uir.landed = !!mine(at) || !!hosted;
                 __uir.cover = __uir.landed ? null : at;
               };
               __uir.seen = seen;
-              addEventListener("pointerdown", seen, { capture: true, once: true });
               return { s: "ok", x, y, w: innerWidth, h: innerHeight, drag: !!el.closest('[draggable="true"],a[href],img') };
             }
             if (h) { why = "covered"; cover = h; }
@@ -82,7 +89,20 @@ export const LOCATE = `async function(needEnabled, patience){${HELPERS}
   return { s: why };
 }`;
 
-/** Did the press that followed \`LOCATE\` reach its element? null = cannot tell. */
+/**
+ * Runs before any script of a page, so that our listener hears a press even if
+ * the page stops the event first.
+ */
+export const EARLY = `if (!globalThis.__uirWatching) { globalThis.__uirWatching = true; globalThis.__uir = null; addEventListener("pointerdown", (e) => globalThis.__uir && __uir.seen && __uir.seen(e), true); }`;
+
+/** Is the element still part of the page? */
+export const CONNECTED = `function(){ return this.isConnected; }`;
+
+/** Watch for a drop, which only fires where the page accepts what is dragged. */
+export const WATCH_DROP = `function(){ globalThis.__uirDropped = false; addEventListener("drop", () => { globalThis.__uirDropped = true; }, { capture: true, once: true }); }`;
+export const DROPPED = `function(){ return globalThis.__uirDropped; }`;
+
+/** Did the press that followed \`LOCATE\` reach its element? null = the page never got one. */
 export const LANDED = `function(){ return globalThis.__uir ? __uir.landed : null; }`;
 
 /** The element in the way, or one of its ancestors. */
@@ -125,6 +145,7 @@ export const FILL = `function(text){${HELPERS}
   if (el.readOnly || el.getAttribute("aria-readonly") === "true") return "readonly";
   el.scrollIntoView({ block: "nearest", behavior: "instant" });
   globalThis.__uirField = el;
+  globalThis.__uirBefore = "value" in el ? el.value : el.innerText;
   if (["date", "time", "month", "week", "datetime-local", "range", "color"].includes(type)) {
     const set = (v) => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v);
     const old = el.value, want = type === "color" ? text.trim().toLowerCase() : text.trim();
@@ -140,14 +161,20 @@ export const FILL = `function(text){${HELPERS}
     return "set";
   }
   el.focus({ preventScroll: true });
-  if (!inside(el, el.getRootNode().activeElement) && !el.getRootNode().activeElement?.isContentEditable) return "no-focus";
+  // Focus may be on the editor around the element, but on nothing else.
+  const has = el.getRootNode().activeElement;
+  if (!has || !(inside(el, has) || (has.isContentEditable && inside(has, el)))) return "no-focus";
   if (el.select) el.select();
   else { const s = getSelection(), r = document.createRange(); r.selectNodeContents(el); s.removeAllRanges(); s.addRange(r); }
   return "insert";
 }`;
 
 /** What the field prepared by \`FILL\` holds now, or null when it is gone. */
-export const FIELD_VALUE = `function(){ const el = globalThis.__uirField; return !el || !el.isConnected ? null : "value" in el ? el.value : el.innerText; }`;
+export const FIELD_VALUE = `async function(text){ const el = globalThis.__uirField, now = () => "value" in el ? el.value : el.innerText;
+  // Rich-text editors take the text themselves and draw it a moment later.
+  for (let i = 0; i < 15 && el && el.isConnected && now() === __uirBefore && __uirBefore.trim() !== text.trim(); i++) await new Promise((r) => setTimeout(r, 20));
+  if (el && el.isConnected && now() === __uirBefore && __uirBefore.trim() !== text.trim()) return { unchanged: true };
+  return !el || !el.isConnected ? null : "value" in el ? el.value : el.innerText; }`;
 
 /**
  * A native \`<select>\` ignores both \`option.click()\` and inserted text, so set
@@ -160,6 +187,7 @@ export const PICK_OPTION = `function(text){
   const select = this.closest && this.closest("select");
   const byClick = text === undefined || text === null;
   if (!select) return null;
+  if (select.matches(":disabled")) return "disabled";
   if (byClick && this.localName !== "option") return this === select ? (select.focus(), "opened") : null;
   let option = this;
   if (!byClick) {
@@ -169,7 +197,7 @@ export const PICK_OPTION = `function(text){
       find((o) => o.label.trim().toLowerCase() === want.toLowerCase());
     if (!option) return "no-match";
   }
-  if (select.matches(":disabled") || option.matches(":disabled")) return "disabled";
+  if (option.matches(":disabled")) return "disabled";
   select.scrollIntoView({ block: "nearest", behavior: "instant" });
   select.focus();
   if (select.multiple && byClick) option.selected = !option.selected;
@@ -189,6 +217,9 @@ export const FILE_INPUT = `function(){
   const inner = el.querySelectorAll("input[type=file]");
   return inner.length === 1 ? inner[0] : null;
 }`;
+
+/** What a file input takes. */
+export const FILE_RULES = `function(){ return { disabled: this.matches(":disabled"), many: this.multiple || this.webkitdirectory }; }`;
 
 /** Scroll the nearest scrollable box around \`this\` (or the page). True if it moved. */
 export const SCROLL_BY = `function(how){

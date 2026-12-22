@@ -41,6 +41,8 @@ export class FrameTracker {
   private nextIndex = 1;
   /** Attached out-of-process frame sessions → the session they hang off. */
   private sessions = new Map<string, { parentSession?: string }>();
+  /** Frames left out of the last read because the page has too many. */
+  skipped = 0;
   private started: Promise<void> | undefined;
   /** Sessions still being set up; a read waits for them. */
   private pending = new Set<Promise<void>>();
@@ -111,6 +113,7 @@ export class FrameTracker {
   /** Every frame on the page, parents before children. */
   private async list(): Promise<FrameRef[]> {
     const out: FrameRef[] = [this.main];
+    this.skipped = 0;
     const visit = (n: FrameTreeNode, sessionId: string | undefined, parent: FrameRef | undefined): void => {
       let ref = this.main;
       if (parent) {
@@ -124,7 +127,10 @@ export class FrameTracker {
       } else {
         this.main.frameId = n.frame.id;
       }
-      for (const c of n.childFrames ?? []) if (out.length < MAX_FRAMES) visit(c, sessionId, ref);
+      for (const c of n.childFrames ?? []) {
+        if (out.length < MAX_FRAMES) visit(c, sessionId, ref);
+        else this.skipped++;
+      }
     };
     const tree = async (sessionId?: string) =>
       (await this.t.send<{ frameTree?: FrameTreeNode }>("Page.getFrameTree", {}, sessionId)).frameTree;
@@ -133,6 +139,10 @@ export class FrameTracker {
     if (top) visit(top, undefined, undefined);
     // Sessions attach parent first, so a nested frame's parent is already listed.
     for (const [sessionId, { parentSession }] of this.sessions) {
+      if (out.length >= MAX_FRAMES) {
+        this.skipped++;
+        continue;
+      }
       const sub = await tree(sessionId).catch(() => undefined);
       if (!sub) continue;
       for (const parent of out.filter((f) => f.sessionId === parentSession)) {

@@ -11,12 +11,12 @@
  * descriptions or thrown error messages — those are trusted context.
  */
 
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, parse, relative, resolve, sep } from "node:path";
 import { sentinelParent, serializeNode, serializeText, type TextMode, type UINode, type UITree } from "@ui-reflect/schema";
 import { ElementResolver, StableIds, type CDPTransport } from "@ui-reflect/reflect-web";
-import { reflectPage, type BrowserTabs, type Tab } from "@ui-reflect/reflect-web/node";
+import { BrowserTimeoutError, NavigationAbortedError, reflectPage, type BrowserTabs, type Tab } from "@ui-reflect/reflect-web/node";
 import { CHECK_UI, ISSUE_ELEMENT, unnamedControls, type RawFindings } from "./check-ui.js";
 import { describeChanges, MAX_LINES } from "./effect.js";
 import { ActionError, BlockedUrlError, UnknownElementError, UnresponsiveError } from "./errors.js";
@@ -111,6 +111,8 @@ export interface Effect {
   changes?: string;
   /** The whole page instead, after a navigation or a change too big to list. */
   page?: string;
+  /** Changes the page had already made by itself before this action. */
+  earlier?: string;
   /** Dialogs, console errors, failed requests and downloads. */
   events?: string[];
   /** Requests still running when we stopped waiting. */
@@ -237,15 +239,27 @@ export class ReflectSession {
       if (this.tabs) this.notes.push("the browser had closed and was started again on an empty page; open your url again");
       this.tabs = tabs;
       this.opened = [];
-      tabs.onOpened((t) => void (this.tabs === tabs && this.opened.push(t)));
+      tabs.onOpened((t) => {
+        if (this.tabs !== tabs) return;
+        this.opened.push(t);
+        // Listen at once: a dialog in the new tab can freeze the one that opened it.
+        void this.driverFor(t.transport).start().catch(() => {});
+      });
       this.use(tabs.list()[0] ?? (await tabs.open()));
     }
     if (this.driver?.dead) {
       const old = this.tab!;
-      this.use(await tabs.open());
+      let next: Tab;
+      try {
+        next = await tabs.open();
+      } catch (e) {
+        if (!tabs.connected) return this.page(); // the whole browser is stuck: get another
+        throw e;
+      }
+      this.use(next);
       this.opened = [];
       tabs.abandon(old);
-      this.notes.push("the page had stopped answering, so its tab was closed and an empty one opened");
+      this.notes.push("the page had stopped answering, so an empty tab was opened instead");
     } else if (!tabs.has(this.tab!)) {
       const gone = this.tab!;
       const next = tabs.list().find((t) => t.targetId === gone.openerId) ?? tabs.list().at(-1) ?? (await tabs.open());
@@ -285,7 +299,12 @@ export class ReflectSession {
   /** Look at the page without using up a snapshot version. */
   private async read(args: SnapshotArgs = {}): Promise<Read> {
     if (args.url) this.checkUrl(args.url);
-    const d = await this.page();
+    let d = await this.page();
+    if (args.url && this.tab && !this.tab.ours) {
+      // Attached to a person's browser: leave the page they have open alone.
+      this.use(await this.tabs!.open());
+      d = await this.page();
+    }
     const mark = d.mark();
     const r = await reflectPage(d.t, {
       url: args.url,
@@ -297,6 +316,7 @@ export class ReflectSession {
       full: true,
     });
     this.full = r.full!;
+    if (d.frames.skipped) this.notes.push(`${d.frames.skipped} frames were left out; the page has too many`);
     return r;
   }
 
@@ -359,10 +379,11 @@ export class ReflectSession {
   /** describe_element — full untruncated detail for one node. */
   async describe(id: string): Promise<DescribeEnvelope> {
     if (!this.store.current) throw new ActionError("no snapshot recorded yet — call get_ui_snapshot first");
-    const tree = this.store.current.tree.nodes.some((n) => n.id === id) ? this.store.current.tree : this.full?.tree;
-    const node = tree?.nodes.find((n) => n.id === id);
+    // The full tree first: the stored one has long text cut short.
+    const tree = this.full?.tree.nodes.some((n) => n.id === id) ? this.full.tree : this.store.current.tree;
+    const node = tree.nodes.find((n) => n.id === id);
     if (!node) throw new UnknownElementError(id);
-    const children = (node.ch ?? []).map((cid) => tree!.nodes.find((n) => n.id === cid)).filter((n): n is UINode => !!n);
+    const children = (node.ch ?? []).map((cid) => tree.nodes.find((n) => n.id === cid)).filter((n): n is UINode => !!n);
 
     let outerHTML: string | undefined;
     let source: DescribeEnvelope["source"];
@@ -415,7 +436,8 @@ export class ReflectSession {
     };
     const root = real(this.opts.uploadDir ?? process.cwd());
     // A client may start the server in / or the home folder, which is no limit at all.
-    if (root === parse(root).root || root === real(homedir())) {
+    const inside = relative(root, real(homedir()));
+    if (root === parse(root).root || !(inside.startsWith("..") || isAbsolute(inside))) {
       throw new ActionError("uploads are off because the server runs in a folder that holds everything; start it with UIR_UPLOAD_DIR set to the folder files may come from");
     }
     return files.map((f) => {
@@ -423,6 +445,8 @@ export class ReflectSession {
       const rel = relative(root, path);
       if (rel.startsWith("..") || isAbsolute(rel)) throw new ActionError("that file is outside the folder uploads may come from (the server's working directory, or UIR_UPLOAD_DIR)");
       if (rel.split(sep).some((s) => s.startsWith("."))) throw new ActionError("hidden files (such as .env) are never uploaded");
+      // Chrome would add everything in a folder, hidden files included.
+      if (!statSync(path).isFile()) throw new ActionError("only files can be uploaded, not folders; list the files");
       return path;
     });
   }
@@ -431,50 +455,45 @@ export class ReflectSession {
   private async execute(d: PageDriver, a: ActArgs): Promise<string | undefined> {
     const id = a.id?.replace(/^#/, "");
     const label = id ?? "the page";
-    d.answerDialogsWith(a.dialog);
-    try {
-      switch (a.action) {
-        case "click":
-        case "dblclick":
-        case "rightclick":
-          return await d.pointer(this.known(a.id, a.action), label, a.action, this.nameOf);
-        case "hover":
-          await d.hover(this.known(a.id, "hover"), label, this.nameOf);
-          return;
-        case "drag": {
-          const to = this.known(a.to, "drag needs `to`, which");
-          await d.drag(this.known(a.id, "drag"), to, [label, a.to!.replace(/^#/, "")], this.nameOf);
-          return;
-        }
-        case "upload":
-          await d.upload(this.known(a.id, "upload"), label, this.uploadPaths(a.files), this.nameOf);
-          return;
-        case "scroll": {
-          const how = a.text?.trim().toLowerCase();
-          if (how && !["up", "down", "left", "right", "top", "bottom"].includes(how)) throw new ActionError("scroll takes text up, down, left, right, top or bottom, or no text to bring the id into view");
-          if (!how && !a.id) throw new ActionError("scroll needs an id, or text such as down");
-          const moved = await d.scroll(a.id ? this.known(a.id, "scroll") : undefined, label, how || undefined);
-          return moved ? undefined : "already at the end; nothing scrolled";
-        }
-        case "submit":
-          // Focus the element, then press Enter — submits a search box / form the way
-          // a keyboard user would (implicit form submission), which a click can't do.
-          await d.focus(this.known(a.id, "submit"), label);
-          await d.press("Enter");
-          return;
-        case "key":
-          if (!a.text) throw new ActionError("key needs text, such as Enter, Escape or Control+a");
-          if (a.id) await d.focus(this.known(a.id, "key"), label);
-          await d.press(a.text);
-          return;
-        case "type": {
-          if (a.text === undefined) throw new ActionError('type needs text (use "" to clear the field)');
-          const odd = await d.type(this.known(a.id, "type"), label, a.text);
-          return odd ? "the field does not hold exactly what was typed (the page or the field's own rules changed it)" : undefined;
-        }
+    switch (a.action) {
+      case "click":
+      case "dblclick":
+      case "rightclick":
+        return await d.pointer(this.known(a.id, a.action), label, a.action, this.nameOf);
+      case "hover":
+        await d.hover(this.known(a.id, "hover"), label, this.nameOf);
+        return;
+      case "drag": {
+        const to = this.known(a.to, "drag needs `to`, which");
+        await d.drag(this.known(a.id, "drag"), to, [label, a.to!.replace(/^#/, "")], this.nameOf);
+        return;
       }
-    } finally {
-      d.answerDialogsWith(undefined);
+      case "upload":
+        await d.upload(this.known(a.id, "upload"), label, this.uploadPaths(a.files), this.nameOf);
+        return;
+      case "scroll": {
+        const how = a.text?.trim().toLowerCase();
+        if (how && !["up", "down", "left", "right", "top", "bottom"].includes(how)) throw new ActionError("scroll takes text up, down, left, right, top or bottom, or no text to bring the id into view");
+        if (!how && !a.id) throw new ActionError("scroll needs an id, or text such as down");
+        const moved = await d.scroll(a.id ? this.known(a.id, "scroll") : undefined, label, how || undefined);
+        return moved ? undefined : "already at the end; nothing scrolled";
+      }
+      case "submit":
+        // Focus the element, then press Enter — submits a search box / form the way
+        // a keyboard user would (implicit form submission), which a click can't do.
+        await d.focus(this.known(a.id, "submit"), label);
+        await d.press("Enter");
+        return;
+      case "key":
+        if (!a.text) throw new ActionError("key needs text, such as Enter, Escape or Control+a");
+        if (a.id) await d.focus(this.known(a.id, "key"), label);
+        await d.press(a.text);
+        return;
+      case "type": {
+        if (a.text === undefined) throw new ActionError('type needs text (use "" to clear the field)');
+        const odd = await d.type(this.known(a.id, "type"), label, a.text);
+        return odd ? "the field does not hold exactly what was typed (the page or the field's own rules changed it)" : undefined;
+      }
     }
   }
 
@@ -514,11 +533,39 @@ export class ReflectSession {
     }
     const d = await this.page();
     // Something may have to be known first: an id is only valid once seen.
-    if (!this.full && (a.id !== undefined || a.to !== undefined)) throw new UnknownElementError((a.id ?? a.to)!);
+    const seen = this.full;
+    if (!seen && (a.id !== undefined || a.to !== undefined)) throw new UnknownElementError((a.id ?? a.to)!);
+    for (const id of [a.id, a.to]) if (id !== undefined) this.known(id, a.action);
+    // Look again first, so what the page did on its own is not taken for the
+    // effect of this action, and an id is not used for something it no longer is.
+    const { tree } = await this.read();
+    const earlier = seen ? describeChanges(seen.tree, this.full!.tree, tree) : "";
+    for (const id of [a.id, a.to]) if (id !== undefined && seen) this.sameThing(id, seen.tree);
     const before = this.moment(d);
-    const note = await this.execute(d, a);
-    if (note) this.notes.push(note);
-    return { ok: true, ...(await this.effect(before, a.action === "key")) };
+    d.answerDialogsWith(a.dialog);
+    try {
+      const note = await this.execute(d, a);
+      if (note) this.notes.push(note);
+      const effect = await this.effect(before, a.action === "key");
+      return { ok: true, ...(earlier && effect.changes !== undefined ? { earlier: earlier.split("\n").length > 20 ? "many lines; take a snapshot to see them" : earlier } : {}), ...effect };
+    } finally {
+      // Only now: a page may ask a moment after the click.
+      d.answerDialogsWith(undefined);
+    }
+  }
+
+  /**
+   * Pages reuse elements: the button read as "Delete Ada" can say "Delete Bob"
+   * by the time it is pressed. Digits may differ (counters, countdowns).
+   */
+  private sameThing(id: string, seen: UITree): void {
+    const clean = id.replace(/^#/, "");
+    const find = (t: UITree) => t.nodes.find((n) => n.id === clean);
+    const was = find(seen);
+    const now = find(this.full!.tree);
+    if (!now) throw new ActionError(`${clean} is no longer on the page (it was removed or re-created); take a new snapshot or diff to get its current id`);
+    const face = (n: UINode) => `${n.role} ${(n.name ?? "").replace(/\d+/g, "0")}`;
+    if (was && face(was) !== face(now)) throw new ActionError(`${clean} says something else now than when you last read the page; nothing was done. Take a new snapshot or diff and decide again`);
   }
 
   private moment(d: PageDriver) {
@@ -618,8 +665,9 @@ export class ReflectSession {
       if (s.do === "open") this.checkUrl(s.text ?? "");
     }
     let d = await this.page();
-    if (!this.full) await this.read();
     const before = this.moment(d);
+    // What we hold may be old; no check and no aim may rest on it.
+    await this.read();
     const already: string[] = [];
     let ran = 0;
     let failed: StepsEnvelope["failed"];
@@ -634,8 +682,10 @@ export class ReflectSession {
           if (s.on !== undefined) args.id = (await this.awaitOne(s.on, limit)).id;
           if (s.to !== undefined) args.to = (await this.awaitOne(s.to, limit)).id;
           // A check that was true beforehand proves nothing about this step.
+          if (s.url !== undefined && (await d.url()).includes(s.url)) already.push(`step ${i + 1}: url ${s.url}`);
           for (const w of wanted) if (this.met(w)) already.push(`step ${i + 1}: ${w}`);
           const mark = d.mark();
+          d.answerDialogsWith(s.dialog);
           if (s.do === "open") {
             await this.read({ url: s.text });
             navigated = true;
@@ -657,10 +707,15 @@ export class ReflectSession {
         await this.awaitAll(wanted, s.url, limit);
         ran++;
       } catch (e) {
-        if (!(e instanceof ActionError) || e instanceof UnresponsiveError) throw e;
-        failed = { step: i + 1, why: e.message, ...(e instanceof NotMetError ? { closest: this.closest(e.pattern) } : {}) };
+        // Whatever went wrong, the steps before it happened: always say which.
+        const ours = e instanceof ActionError || e instanceof NavigationAbortedError || e instanceof BrowserTimeoutError;
+        if (!ours) console.error("ui-reflect: unexpected error in run_steps:", e);
+        if (e instanceof UnresponsiveError || !ours) navigated = true;
+        failed = { step: i + 1, why: ours ? (e as Error).message : "the browser could not do that (it may have closed or moved to another page)", ...(e instanceof NotMetError ? { closest: this.closest(e.pattern) } : {}) };
         if (failed.closest?.length === 0) delete failed.closest;
         break;
+      } finally {
+        d.answerDialogsWith(undefined);
       }
     }
     const effect = await this.effect(navigated ? { ...before, full: undefined } : before);
@@ -691,8 +746,11 @@ export class ReflectSession {
   }
 
   private async awaitAll(checks: string[], url: string | undefined, limit: number): Promise<void> {
+    // All on one reading: "Saved" and then "Error" is not "Saved and Error".
+    const right = async () => checks.every((c) => this.met(c)) && (url === undefined || (await this.driver!.url()).includes(url));
+    if (checks.length + (url === undefined ? 0 : 1) === 0 || (await this.poll(limit, right))) return;
     for (const c of checks) {
-      if (await this.poll(limit, () => this.met(c))) continue;
+      if (this.met(c)) continue;
       const want = c.startsWith("gone: ") ? c.slice(6) : c;
       const { count } = parsePattern(want);
       const n = count === undefined ? 0 : findAll(this.full!.tree, parsePattern(want)).length;
@@ -700,9 +758,7 @@ export class ReflectSession {
         ? new ActionError(`still on the page after ${limit / 1000} s: ${want}`)
         : new NotMetError(`not true after ${limit / 1000} s: ${want}${count === undefined ? "" : ` (found ${n})`}`, want);
     }
-    if (url !== undefined && !(await this.poll(limit, async () => (await this.driver!.url()).includes(url)))) {
-      throw new ActionError(`the address did not come to contain ${url} within ${limit / 1000} s`);
-    }
+    throw new ActionError(url === undefined ? `never all true at the same time within ${limit / 1000} s` : `the address did not come to contain ${url} within ${limit / 1000} s`);
   }
 
   /** What is on the page that the pattern may have meant. */
@@ -803,6 +859,7 @@ export class ReflectSession {
   async closeTab(n: number | undefined): Promise<Effect> {
     const tab = n === undefined ? (await this.page(), this.tab) : await this.nthTab(n);
     if (!tab || !this.tabs) throw new ActionError("this session has a single page that cannot be closed");
+    if (!tab.ours) throw new ActionError("that tab was open before this session and is not closed by it");
     await this.tabs.close(tab);
     const d = await this.page();
     this.notes = [];

@@ -77,8 +77,9 @@ function keptAff(n: UINode): Aff[] {
 
 /** Collapse every kind of line break and control character so a node always renders on one line. */
 function oneLine(s: string): string {
+  // Direction overrides go too: they can make a line read backwards.
   // eslint-disable-next-line no-control-regex
-  return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
+  return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/[\u202a-\u202e\u2066-\u2069]/g, "").trim();
 }
 
 /**
@@ -86,7 +87,12 @@ function oneLine(s: string): string {
  * or opens like `btn "…`. Left bare, a page could print `btn "Cancel" #e7`
  * where `e7` is really its Pay button, so such text is always quoted.
  */
-const LOOKS_LIKE_A_LINE = /(^|\s)#[a-z]+\d+(~more\d+)?(\s|$)|^[+~-]?\s*[A-Za-z]+ "/;
+const LINE = /(^|\s)#[a-z]+\d+(~more\d+)?(\s|$)|^[+~-]?\s*[A-Za-z]+ "/;
+
+/** Asked of what a reader sees: without invisible characters, and with look-alikes of # as #. */
+const LOOKS_LIKE_A_LINE = {
+  test: (s: string) => LINE.test(s.replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/[＃﹟]/g, "#")),
+};
 
 /** Escape a name for the `"…"` wrapper (embedded quotes only). */
 function escapeName(s: string): string {

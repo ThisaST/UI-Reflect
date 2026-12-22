@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -17,7 +17,10 @@ symlinkSync(join(root, "secret.txt"), join(jail, "link.txt"));
 
 let l: Live;
 beforeAll(async () => void (l = await live({ uploadDir: jail, timeoutMs: 2500 })), 40_000);
-afterAll(() => l?.stop());
+afterAll(async () => {
+  await l?.stop();
+  rmSync(root, { recursive: true, force: true });
+});
 const T = 30_000;
 
 describe("page text cannot pose as the tool", () => {

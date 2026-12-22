@@ -26,7 +26,13 @@ versions, effects) → `PageDriver` (one tab: input, waiting, events) → CDP.
 4. **Never a false ok.** Every reason an action cannot happen is an
    `ActionError`. Text goes in only after the field is seen to have focus.
 5. **Never hang.** Dialogs are answered as they open. Every CDP command has a
-   timeout. A page that stops answering loses its tab.
+   timeout. A page that stops answering loses its tab, unless a person opened
+   it; a browser that stops answering is replaced.
+6. **Never on an old reading.** The page is read again before each action and at
+   the start of `run_steps`. An id whose role or text is no longer what was last
+   read is refused (digits may differ).
+7. **Never into another control.** A point inside the target that belongs to a
+   different control, such as a link in a label or a button on a card, is not used.
 
 ## Effects
 
@@ -36,7 +42,7 @@ at most 3 s, or 10 s for a load. If nothing changed it gives the page another
 400 ms before saying `none`.
 
 Changes are computed on the unfolded tree, so a change inside a `…×N more` part
-is reported. More than 60 lines, or more text than the page itself, is replaced
+is reported, and a move to another list counts as one. More than 60 lines, or more text than the page itself, is replaced
 by the page. A new tab becomes the current one; when it closes, its opener does.
 
 ## Ids and versions
@@ -61,4 +67,11 @@ by the page. A new tab becomes the current one; when it closes, its opener does.
 6. Urls: `http:`, `https:`, `data:`, `about:blank`. `file:` needs
    `UIR_ALLOW_FILE=1`.
 7. Uploads: real path inside `UIR_UPLOAD_DIR` (default cwd), no hidden files, and
-   off entirely when that folder is `/` or the home folder.
+   off entirely when that folder is `/`, the home folder or anything above it.
+   No folders: Chrome would add their hidden files.
+
+## Shutdown
+
+The server stops when its stdin closes, its stdout fails, or on a signal. From
+then on no call can start a browser. Profile folders carry the server's pid, and
+a starting server removes only those of servers that are gone.

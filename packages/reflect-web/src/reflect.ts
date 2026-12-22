@@ -19,6 +19,8 @@
  */
 
 import {
+  NAME_MAX,
+  VAL_MAX,
   prune,
   toRoleCode,
   type BBox,
@@ -64,7 +66,7 @@ export interface ReflectOptions {
    * `e1` for this capture only.
    */
   ids?: StableIds;
-  /** Also return the tree with every long list written out. */
+  /** Also return the tree with every long list and text written out. */
   full?: boolean;
 }
 
@@ -72,14 +74,15 @@ export interface ReflectResult {
   tree: UITree;
   /** id → backendDOMNodeId, for element resolution and actions. */
   backendIds: Map<string, number>;
-  /** The same tree with no list folded, and its ids; only with `full: true`. */
+  /** The same tree with nothing folded or cut short, and its ids; only with `full: true`. */
   full?: { tree: UITree; backendIds: Map<string, number> };
 }
 
 /** Extract non-default state from an AX node. */
 function stateOf(node: AXNode): UIState | undefined {
   const s: UIState = {};
-  const checked = prop(node, "checked")?.value;
+  // A toggle button's "pressed" is the same idea as a box's "checked".
+  const checked = (prop(node, "checked") ?? prop(node, "pressed"))?.value;
   if (checked === "mixed") s.chk = "mixed";
   else if (checked === true || checked === "true") s.chk = true;
 
@@ -117,6 +120,27 @@ function isSkippable(node: AXNode): boolean {
   return (hidden || ignored) && !isStateful(node);
 }
 
+/**
+ * Join text that the page shows as one run but keeps in several DOM text nodes:
+ * React renders `{n} orders` as "3" and " orders". Apart, they cost a line each
+ * and nothing on the page reads "3 orders". Only direct neighbours are joined,
+ * and only while the result is short enough to be shown whole.
+ */
+function joinTexts(children: Array<AXNode | undefined>, byId: Map<string, AXNode>): AXNode[] {
+  const out: AXNode[] = [];
+  const plain = (n: AXNode) =>
+    roleOf(n) === "StaticText" && !isSkippable(n) && (n.childIds ?? []).every((c) => !byId.has(c) || DROP_ROLES.has(roleOf(byId.get(c)!)));
+  const raw = (n: AXNode) => String(n.name?.value ?? "");
+  for (const n of children) {
+    if (!n) continue;
+    const last = out.at(-1);
+    if (last && plain(last) && plain(n) && raw(last).length + raw(n).length <= NAME_MAX) {
+      out[out.length - 1] = { ...last, name: { type: "computedString", value: raw(last) + raw(n) } };
+    } else out.push(n);
+  }
+  return out;
+}
+
 export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): ReflectResult {
   const byId = new Map<string, AXNode>();
   for (const n of ax.nodes) byId.set(n.nodeId, n);
@@ -144,17 +168,20 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
     isRoot: boolean,
     parentChildren: string[],
     parentName: string,
+    parentValue = "",
   ): void => {
     // Drop pure layout-fragment roles outright (they're leaves; nothing to keep).
     // Safe without a stateful guard ONLY because these roles never carry form
     // state — if you ever add a role here, add an isStateful() check first.
     if (!isRoot && DROP_ROLES.has(roleOf(axNode))) return;
+    // A bullet says nothing; a number ("3.") may be referred to in the text.
+    if (roleOf(axNode) === "ListMarker" && !/[\p{L}\p{N}]/u.test(nameOf(axNode))) return;
 
     // Skip hidden/ignored wrappers, but descend so stateful descendants survive.
     if (!isRoot && isSkippable(axNode)) {
       for (const cid of axNode.childIds ?? []) {
         const child = byId.get(cid);
-        if (child) build(child, false, parentChildren, parentName);
+        if (child) build(child, false, parentChildren, parentName, parentValue);
       }
       return;
     }
@@ -167,7 +194,8 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
       !isRoot &&
       (roleOf(axNode) === "StaticText" || roleOf(axNode) === "text") &&
       thisName.length > 0 &&
-      thisName === parentName &&
+      // A text field repeats its value as text inside itself.
+      (thisName === parentName || thisName === parentValue) &&
       !isStateful(axNode) &&
       (axNode.childIds ?? []).every((cid) => {
         const c = byId.get(cid);
@@ -218,9 +246,11 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
 
     const children: string[] = [];
     if (!opaque) {
-      for (const cid of axNode.childIds ?? []) {
-        const child = byId.get(cid);
-        if (child) build(child, false, children, thisName);
+      // Kept when the value is cut short on its own line, as the text then says more.
+      const own = valueOf(axNode).trim();
+      const value = own ? (own.length <= VAL_MAX ? own : "") : roleOf(axNode) === "generic" ? parentValue : "";
+      for (const child of joinTexts((axNode.childIds ?? []).map((c) => byId.get(c)), byId)) {
+        build(child, false, children, thisName, value);
       }
     }
     if (children.length > 0) node.ch = children;
@@ -254,7 +284,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
   };
   const result: ReflectResult = { tree, backendIds: surviving(tree) };
   if (opts.full) {
-    const all = prune(rawTree, { expandAll: true });
+    const all = prune(rawTree, { whole: true });
     result.full = { tree: all, backendIds: surviving(all) };
   }
   return result;

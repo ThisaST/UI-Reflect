@@ -11,7 +11,8 @@ doc "Orders"
 ```
 
 One line per element, `role "name"[: value][flags]`. The `#id` at the end is
-what the tools take. An id never comes to mean a different element.
+what the tools take. If the element behind an id is replaced, or comes to say
+something else than what you read, the action is refused.
 
 ## Tools
 
@@ -36,13 +37,16 @@ All seven definitions together cost an agent about 1,500 tokens.
 
 `+` new, `~` changed, `-` removed, `none` when nothing happened. After a
 navigation, or a change too big to list, `page` has the whole page instead.
+`earlier` has what the page had already changed by itself before the action.
 `events` lists dialogs, console errors, uncaught exceptions, failed requests and
 downloads. `stillLoading` counts requests that had not finished.
 
 An action that could not happen is an **error that says why**, never a quiet
 `ok`: the element is disabled, gone, covered (by which `#id`), not a text field,
-read-only, or moved away as it was clicked. Dialogs never block: an alert is
-closed, a confirm or prompt is dismissed unless `dialog` says otherwise.
+read-only, or moved away as it was clicked; the field refused the text; the drop
+was not accepted. Dialogs never block: an alert is
+closed, a confirm or prompt is dismissed unless `dialog` is `accept` (or, for a
+prompt, the text to enter).
 
 ### `run_steps`
 
@@ -53,8 +57,9 @@ closed, a confirm or prompt is dismissed unless `dialog` says otherwise.
 ```
 
 An element is an `#id` or a line as the snapshot writes it, with `*` as a
-wildcard and ` > ` for "inside". If several fit, the step fails and lists their
-ids; it never picks one. `expect` and `gone` wait until they are true. A check
+wildcard and ` > ` for "inside". A row or item without a name of its own goes by
+the text in it. If several fit, the step fails and lists their
+ids; it never picks one. `expect` and `gone` wait until all are true at the same time. A check
 that already held before its step is listed under `already`, because it proves
 nothing. There is no code to run, so there is nothing for a page to inject into.
 
@@ -81,7 +86,7 @@ contrast where the background is an image or gradient.
 4. `act` takes ids, never coordinates, and refuses ids that are not on the page.
 5. `file:`, `chrome:` and `javascript:` urls are refused.
 6. Uploads only come from one folder, never through a link out of it, and never
-   hidden files such as `.env`.
+   hidden files such as `.env`, and never whole folders.
 7. The managed browser uses a throwaway profile: none of your logins or cookies.
 
 ## Run it
@@ -95,7 +100,7 @@ It starts its own headless Chrome, and starts it again if it dies.
 
 | Variable | Effect |
 |---|---|
-| `UIR_CHROME_PORT`, `UIR_CHROME_HOST` | Drive a browser that is already running. Only the tab it starts on, and tabs opened from it, are touched |
+| `UIR_CHROME_PORT`, `UIR_CHROME_HOST` | Drive a browser that is already running. It reads the tab in front, opens urls in a tab of its own, and never closes a tab you had |
 | `UIR_CHROME_BINARY` | Path to Chrome, Edge or Chromium |
 | `UIR_CHROME_ARGS` | Extra Chrome flags. In a container that runs as root: `--no-sandbox` |
 | `UIR_HEADLESS=0` | Show the browser |
@@ -107,10 +112,14 @@ It starts its own headless Chrome, and starts it again if it dies.
 - Canvas and WebGL content has no text form; use `browser` with op `screenshot`.
 - Downloads are reported, not saved.
 - No request mocking, saved logins or video. Playwright MCP and agent-browser have those.
+- `type` enters the text in one go, then presses its last key. A page that
+  handles each key by itself (a terminal, a game) needs `key`.
+- At most 40 frames are read; the result says if some were left out.
 - A virtual list shows the rows it has rendered; use `act` with `scroll` for more.
 
 ## Tests
 
 `pnpm test` includes real-Chrome suites: 48 awkward-widget cases, dialogs, tabs,
-frames, crashes, hung pages, spoofed text and file access. To compare with other
+frames, crashes, hung pages, spoofed text, file access and shutdown. Run
+`pnpm build` first. To compare with other
 tools on the same cases, see `packages/bench/bin/interaction-bench.ts`.

@@ -14,6 +14,16 @@ export interface Tab {
   /** The tab that opened this one, if any. */
   openerId?: string;
   transport: CDPTransport;
+  /** Opened by us or by our actions; false for a tab a person already had. */
+  ours: boolean;
+}
+
+/** The browser itself, not just a page, has stopped answering. */
+export class BrowserTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`the browser has not answered for ${ms / 1000} s`);
+    this.name = "BrowserTimeoutError";
+  }
 }
 
 export interface TabInfo {
@@ -39,6 +49,18 @@ export interface TabsOptions {
    * drive belong to us.
    */
   owned?: boolean;
+  /** Give up on a browser that does not answer. Default 20 s. */
+  timeoutMs?: number;
+}
+
+function within<T>(work: Promise<T>, ms: number, late?: () => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      late?.();
+      reject(new BrowserTimeoutError(ms));
+    }, ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }
 
 export class BrowserTabs {
@@ -48,22 +70,33 @@ export class BrowserTabs {
   private readonly closedHandlers: Array<(tab: Tab) => void> = [];
   private alive = true;
 
+  /** For commands to the browser as a whole. One that goes unanswered ends the connection. */
+  readonly browser: CDPTransport;
+  /** Undo for every listener a tab has added. */
+  private readonly cleanup = new Map<string, Array<() => void>>();
+
   private constructor(
-    /** The browser-level transport. */
-    readonly browser: CDPTransport,
+    private readonly raw: CDPTransport,
+    timeoutMs: number,
     private readonly shut: () => Promise<void>,
     private readonly owned: boolean,
-  ) {}
+  ) {
+    this.browser = {
+      on: (m, h) => raw.on(m, h),
+      send: (m, p, sid) => within(raw.send(m, p, sid), timeoutMs, () => (this.alive = false)),
+    };
+  }
 
   static async connect(opts: TabsOptions = {}): Promise<BrowserTabs> {
     const host = opts.host ?? "localhost";
     const port = opts.port ?? 9222;
-    const res = await fetch(`http://${host}:${port}/json/version`);
+    const timeoutMs = opts.timeoutMs ?? 20_000;
+    const res = await fetch(`http://${host}:${port}/json/version`, { signal: AbortSignal.timeout(timeoutMs) });
     const { webSocketDebuggerUrl } = (await res.json()) as { webSocketDebuggerUrl: string };
     // Chrome names itself by its own idea of the address; keep the one we reached it by.
     const target = `ws://${host}:${port}${new URL(webSocketDebuggerUrl).pathname}`;
-    const conn = await connectCDP({ host, port, target });
-    const self = new BrowserTabs(conn.transport, () => conn.close(), opts.owned ?? false);
+    const conn = await within(connectCDP({ host, port, target }), timeoutMs);
+    const self = new BrowserTabs(conn.transport, timeoutMs, () => conn.close(), opts.owned ?? false);
     conn.onClose(() => (self.alive = false));
     await self.start();
     return self;
@@ -79,14 +112,14 @@ export class BrowserTabs {
     const drop = (targetId: string) => {
       const tab = this.tabs.get(targetId);
       if (!tab) return;
-      this.tabs.delete(targetId);
+      this.forget(tab);
       for (const h of this.closedHandlers) h(tab);
     };
     b.on("Target.targetDestroyed", (p) => drop((p as { targetId: string }).targetId));
     b.on("Target.targetCrashed", (p) => drop((p as { targetId: string }).targetId));
     await b.send("Target.setDiscoverTargets", { discover: true });
     const first = (await this.targets()).find((t) => !t.url.startsWith("devtools://") && !t.url.startsWith("chrome-extension://"));
-    if (first) await this.attach(first);
+    if (first) await this.attach(first, this.owned || first.url === "about:blank");
     else await this.open();
     this.ready = true;
   }
@@ -97,7 +130,7 @@ export class BrowserTabs {
     return targetInfos.filter((t) => t.type === "page");
   }
 
-  private attach(info: TargetInfo): Promise<void> {
+  private attach(info: TargetInfo, ours = true): Promise<void> {
     const known = this.pending.get(info.targetId);
     if (known) return known;
     if (this.tabs.has(info.targetId)) return Promise.resolve();
@@ -106,7 +139,7 @@ export class BrowserTabs {
         targetId: info.targetId,
         flatten: true,
       });
-      const tab: Tab = { targetId: info.targetId, openerId: info.openerId, transport: this.scoped(sessionId) };
+      const tab: Tab = { targetId: info.targetId, openerId: info.openerId, transport: this.scoped(sessionId, info.targetId), ours };
       this.tabs.set(info.targetId, tab);
       if (this.ready) for (const h of this.openedHandlers) h(tab);
     })().finally(() => this.pending.delete(info.targetId));
@@ -115,18 +148,32 @@ export class BrowserTabs {
   }
 
   /** The browser connection narrowed to one tab and the iframes inside it. */
-  private scoped(root: string): CDPTransport {
+  private scoped(root: string, targetId: string): CDPTransport {
     const family = new Set([root]);
-    this.browser.on("Target.attachedToTarget", (p, parent) => {
-      if (parent && family.has(parent)) family.add((p as { sessionId: string }).sessionId);
-    });
+    const offs: Array<() => void> = [];
+    this.cleanup.set(targetId, offs);
+    offs.push(
+      this.raw.on("Target.attachedToTarget", (p, parent) => {
+        if (parent && family.has(parent)) family.add((p as { sessionId: string }).sessionId);
+      }),
+    );
     return {
-      send: (method, params, sessionId) => this.browser.send(method, params, sessionId ?? root),
-      on: (method, handler) =>
-        this.browser.on(method, (params, sid) => {
+      // Not through `browser`: a page that hangs is no reason to give up on the rest.
+      send: (method, params, sessionId) => this.raw.send(method, params, sessionId ?? root),
+      on: (method, handler) => {
+        const off = this.raw.on(method, (params, sid) => {
           if (sid && family.has(sid)) handler(params, sid === root ? undefined : sid);
-        }),
+        });
+        offs.push(off);
+        return off;
+      },
     };
+  }
+
+  private forget(tab: Tab): void {
+    this.tabs.delete(tab.targetId);
+    for (const off of this.cleanup.get(tab.targetId) ?? []) off();
+    this.cleanup.delete(tab.targetId);
   }
 
   /** False once the browser has gone away. */
@@ -169,8 +216,9 @@ export class BrowserTabs {
 
   /** Stop counting a tab that no longer answers, and have Chrome get rid of it. */
   abandon(tab: Tab): void {
-    this.tabs.delete(tab.targetId);
-    void this.browser.send("Target.closeTarget", { targetId: tab.targetId }).catch(() => {});
+    this.forget(tab);
+    // A person's own tab may only be slow, and is not ours to close.
+    if (tab.ours) void this.browser.send("Target.closeTarget", { targetId: tab.targetId }).catch(() => {});
   }
 
   onOpened(fn: (tab: Tab) => void): void {

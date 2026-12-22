@@ -115,8 +115,11 @@ export class PageDriver {
     on<{ type: string; message: string }>("Page.javascriptDialogOpening", (p, sid) => {
       // Never leave a dialog open: the page is frozen until it is answered.
       const safe = p.type === "alert" || p.type === "beforeunload";
-      const accept = safe || (this.answer !== undefined && this.answer !== "dismiss");
-      const promptText = p.type === "prompt" && accept && this.answer !== "accept" ? this.answer : undefined;
+      const word = this.answer?.trim().toLowerCase();
+      const typed = p.type === "prompt" && this.answer !== undefined && word !== "accept" && word !== "dismiss";
+      // Only a clear yes is a yes: anything else leaves things as they are.
+      const accept = safe || word === "accept" || typed;
+      const promptText = typed ? this.answer : undefined;
       void t.send("Page.handleJavaScriptDialog", { accept, ...(promptText !== undefined ? { promptText } : {}) }, sid).catch(() => {});
       const did = p.type === "alert" ? "closed" : accept ? "accepted" : 'dismissed; repeat the action with dialog:"accept" to accept it';
       this.note("dialog", `${p.type} (${did})${p.message ? `: ${p.message}` : ""}`);
@@ -173,7 +176,10 @@ export class PageDriver {
     });
 
     const domains = (sid?: string) =>
-      Promise.all(["Page.enable", "Runtime.enable", "Network.enable"].map((m) => t.send(m, {}, sid)));
+      Promise.all([
+        ...["Page.enable", "Runtime.enable", "Network.enable"].map((m) => t.send(m, {}, sid)),
+        t.send("Page.addScriptToEvaluateOnNewDocument", { source: js.EARLY, worldName: WORLD, runImmediately: true }, sid).catch(() => {}),
+      ]);
     this.frames.onSession(domains);
     await domains();
     await this.frames.start();
@@ -223,7 +229,11 @@ export class PageDriver {
         { backendNodeId: at.backendNodeId, ...(contextId !== undefined ? { executionContextId: contextId } : {}) },
         at.frame.sessionId,
       );
-      if (object.objectId) return { objectId: object.objectId, frame: at.frame, label };
+      if (object.objectId) {
+        const target = { objectId: object.objectId, frame: at.frame, label };
+        // Chrome keeps removed nodes for a while, and they would take input silently.
+        if ((await this.call<boolean>(target, js.CONNECTED)).value !== false) return target;
+      }
     } catch (e) {
       if (e instanceof UnresponsiveError) throw e;
     }
@@ -254,17 +264,19 @@ export class PageDriver {
       },
       target.frame.sessionId,
     );
+    if (r.exceptionDetails) throw new ActionError(`${target.label}: this page interferes with the tool's own check; nothing is known about the result`);
     return { value: r.result?.value as T, objectId: r.result?.objectId };
   }
 
   /** Evaluate one of our expressions in the main frame, isolated from the page. */
   async evaluate<T>(expression: string, frame: FrameRef = this.frames.mainFrame): Promise<T | undefined> {
     const contextId = await this.world(frame);
-    const r = await this.t.send<{ result?: RemoteObject }>(
+    const r = await this.t.send<{ result?: RemoteObject; exceptionDetails?: unknown }>(
       "Runtime.evaluate",
       { expression, awaitPromise: true, returnByValue: true, ...(contextId !== undefined ? { contextId } : {}) },
       frame.sessionId,
     );
+    if (r.exceptionDetails) throw new ActionError("this page interferes with the tool's own check, so it could not be made");
     return r.result?.value as T | undefined;
   }
 
@@ -281,8 +293,8 @@ export class PageDriver {
   }
 
   /** `name` turns the element in the way into words the agent can use. */
-  private async locate(target: Target, needEnabled: boolean, name: (ids: number[]) => string): Promise<{ x: number; y: number; drag: boolean } | undefined> {
-    const { value: at } = await this.call<Located | undefined>(target, js.LOCATE, [needEnabled, PATIENCE_MS]);
+  private async locate(target: Target, needEnabled: boolean, name: (ids: number[]) => string, strict = false): Promise<{ x: number; y: number; drag: boolean } | undefined> {
+    const { value: at } = await this.call<Located | undefined>(target, js.LOCATE, [needEnabled, PATIENCE_MS, strict]);
     if (!at) throw new ActionError(`${target.label}: could not be located on the page`);
     if (at.s === "gone") throw new ActionError(`${target.label} is no longer on the page (it was removed or re-created); take a new snapshot or diff to get its current id`);
     if (at.s === "disabled") throw new ActionError(`${target.label} is disabled; nothing was done`);
@@ -317,7 +329,7 @@ export class PageDriver {
       if (picked === "ok") return undefined;
       if (picked === "opened") return "a native dropdown: its options are in the snapshot. Use type with the option's label, or click the option's id";
     }
-    const at = await this.locate(target, kind !== "rightclick", name);
+    const at = await this.locate(target, kind !== "rightclick", name, kind !== "rightclick");
     if (!at) {
       if (kind !== "click") throw new ActionError(`${label} has no visible box to point at; nothing was done`);
       await this.call(target, js.SCRIPT_CLICK);
@@ -330,13 +342,22 @@ export class PageDriver {
       await this.mouseEvent("mousePressed", at, { button, buttons, clickCount: n });
       await this.mouseEvent("mouseReleased", at, { button, buttons: 0, clickCount: n });
     }
-    // Gone context = the click navigated, so it certainly did something.
-    const landed = await this.call<boolean | null>(target, js.LANDED).catch(() => ({ value: null }));
-    if (landed.value === false) {
-      const hit = await this.coverOf(target).catch(() => []);
-      throw new ActionError(`${label} moved away as it was clicked and ${name(hit)} received the click instead; check the page before trying again`);
-    }
+    await this.checkLanded(target, name);
     return undefined;
+  }
+
+  /** Throw unless the press that was just made reached its target. */
+  private async checkLanded(target: Target, name: (ids: number[]) => string): Promise<void> {
+    let landed: boolean | null;
+    try {
+      landed = (await this.call<boolean | null>(target, js.LANDED)).value;
+    } catch (e) {
+      if (e instanceof ActionError) throw e;
+      return; // the press replaced the document, so it certainly did something
+    }
+    if (landed === true) return;
+    const hit = landed === false ? name(await this.coverOf(target).catch(() => [])) : "something else on the page (perhaps in a frame)";
+    throw new ActionError(`${target.label} moved or was covered at the last moment, and ${hit} received the press instead; check the page before trying again`);
   }
 
   async hover(encoded: number, label: string, name: (ids: number[]) => string): Promise<void> {
@@ -362,6 +383,8 @@ export class PageDriver {
       await this.mouseEvent("mouseMoved", a);
       await this.mouseEvent("mousePressed", a, { button: "left", buttons: 1, clickCount: 1 });
       down = true;
+      await this.checkLanded(source, name);
+      if (a.drag) await this.call(dest, js.WATCH_DROP);
       const move = (x: number, y: number) => this.mouseEvent("mouseMoved", { x, y }, { button: "left", buttons: 1 });
       // Small first moves get past the threshold most drag libraries use.
       for (const d of [3, 8, 12]) await move(a.x + d / 2, a.y + d);
@@ -380,6 +403,13 @@ export class PageDriver {
       else await move(b.x, b.y);
       await this.mouseEvent("mouseReleased", b, { button: "left", buttons: 0, clickCount: 1 });
       down = false;
+      if (data) {
+        const dropped = await this.call<boolean>(dest, js.DROPPED).catch((e) => {
+          if (e instanceof ActionError) throw e;
+          return { value: true };
+        });
+        if (dropped.value === false) throw new ActionError(`${labels[1]} did not accept the drop; ${labels[0]} was let go over it`);
+      }
     } finally {
       off();
       if (down) await this.mouseEvent("mouseReleased", this.mouse, { button: "left", buttons: 0, clickCount: 1 }).catch(() => {});
@@ -428,8 +458,22 @@ export class PageDriver {
         throw new ActionError(`${label} is not a text field; nothing was typed. If it opens a list, click it and then click the option`);
     }
     if (text === "") await this.press("Delete");
-    else await this.t.send("Input.insertText", { text });
-    const { value: holds } = await this.call<string | null>(target, js.FIELD_VALUE).catch(() => ({ value: null }));
+    else {
+      await this.t.send("Input.insertText", { text });
+      // Some pages act on keyup only. Press the last key once more without its
+      // text: the page sees the key and the finished value, and one input event.
+      const last = /[ -~]$/.exec(text)?.[0];
+      if (last !== undefined) {
+        const { down, up } = parseKeys(last);
+        await this.t.send("Input.dispatchKeyEvent", { ...down, type: "rawKeyDown", text: undefined });
+        await this.t.send("Input.dispatchKeyEvent", up);
+      }
+    }
+    const { value: holds } = await this.call<string | { unchanged: true } | null>(target, js.FIELD_VALUE, [text]).catch((e) => {
+      if (e instanceof ActionError) throw e;
+      return { value: null }; // typing led to another page
+    });
+    if (holds && typeof holds === "object") throw new ActionError(`${label} did not take the text (the page or the field's own rules refused it); it holds what it held before`);
     const same = (s: string) => s.replace(/\r\n/g, "\n").replace(/\u00a0/g, " ").trim();
     return typeof holds === "string" && same(holds) !== same(text) ? { holds } : undefined;
   }
@@ -450,7 +494,13 @@ export class PageDriver {
   async upload(encoded: number, label: string, files: string[], name: (ids: number[]) => string): Promise<void> {
     const target = await this.resolve(encoded, label);
     const { objectId } = await this.call(target, js.FILE_INPUT, [], false);
+    const check = async (input: Target) => {
+      const { value: rules } = await this.call<{ disabled: boolean; many: boolean } | null>(input, js.FILE_RULES);
+      if (rules?.disabled) throw new ActionError(`${label} is disabled; no file was chosen`);
+      if (rules && !rules.many && files.length > 1) throw new ActionError(`${label} takes one file only; no file was chosen`);
+    };
     if (objectId) {
+      await check({ ...target, objectId });
       await this.t.send("DOM.setFileInputFiles", { files, objectId }, target.frame.sessionId);
       return;
     }
@@ -460,6 +510,8 @@ export class PageDriver {
       await this.pointer(encoded, label, "click", name);
       const got = await Promise.race([opened, sleep(2000)]);
       if (!got?.[0]) throw new ActionError(`${label} is not a file field and clicking it opened no file chooser; no file was chosen`);
+      const { object } = await this.t.send<{ object: RemoteObject }>("DOM.resolveNode", { backendNodeId: got[0] }, got[1]);
+      await check({ ...target, objectId: object.objectId!, frame: { ...target.frame, sessionId: got[1] } });
       await this.t.send("DOM.setFileInputFiles", { files, backendNodeId: got[0] }, got[1]);
     } finally {
       this.chooser = undefined;
@@ -495,7 +547,7 @@ export class PageDriver {
     for (;;) {
       const seq = this.seq;
       await this.evaluate(`(${js.QUIET})(${QUIET_MS}, 600)`).catch((e) => {
-        if (e instanceof UnresponsiveError) throw e;
+        if (e instanceof ActionError) throw e;
         return sleep(50); // the document was replaced under us
       });
       while ((this.loading || this.waiting(since) > 0) && !over()) await sleep(20);

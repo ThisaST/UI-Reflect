@@ -31,7 +31,8 @@ export const CHECK_UI = `function(){
   const px = (n) => Math.round(n) + "px";
   const vw = document.documentElement.clientWidth;
   const modal = document.querySelector("dialog:modal,[aria-modal=true]");
-  const all = [...document.querySelectorAll("body *")].slice(0, 6000);
+  // A form answers for its fields' names (form.matches may be an <input>), so leave forms out.
+  const all = [...document.querySelectorAll("body *")].filter((e) => !(e instanceof HTMLFormElement)).slice(0, 6000);
   const css = new Map(), style = (e) => { let s = css.get(e); if (!s) css.set(e, s = getComputedStyle(e)); return s; };
   const shown = (e) => (!modal || modal.contains(e)) && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !e.closest("svg *");
   // Screen-reader-only text is hidden on purpose.
@@ -149,7 +150,7 @@ export const CHECK_UI = `function(){
   globalThis.__uirIssues = els;
   // Name each element the way its author would look for it in the code.
   const names = els.map((e) => { const text = (ownText(e).map((n) => n.data).join(" ") || e.getAttribute("aria-label") || e.getAttribute("alt") || (e.matches("button,a") && e.textContent) || "").replace(/\\s+/g, " ").trim();
-    return { css: e.localName + (e.id ? "#" + e.id : "") + [...e.classList].slice(0, 2).map((c) => "." + c).join(""), text: text.slice(0, 40) + (text.length > 40 ? "…" : "") }; });
+    return { css: e.localName + (/^[\\w-]{1,60}$/.test(e.id) ? "#" + e.id : "") + [...e.classList].filter((c) => /^[\\w-]{1,80}$/.test(c)).slice(0, 2).map((c) => "." + c).join(""), text: text.slice(0, 40) + (text.length > 40 ? "…" : "") }; });
   return { issues, names };
 }`;
 

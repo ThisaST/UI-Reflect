@@ -58,6 +58,16 @@ describe("matching", () => {
     ['btn "E.*t"', []],
     ['btn "Edit" #e5', ["e5"]],
   ])("%s", (p, want) => expect(ids(p)).toEqual(want));
+  it("knows a nameless row by the text in it", () => {
+    const rows = tree(
+      { id: "root", role: "doc", ch: ["e1", "e2"] },
+      { id: "e1", role: "row", ch: ["e3", "e4"] }, { id: "e2", role: "row", ch: ["e5", "e6"] },
+      { id: "e3", role: "cel", name: "Ada" }, { id: "e4", role: "btn", name: "Edit", aff: ["c"] },
+      { id: "e5", role: "cel", name: "Bob" }, { id: "e6", role: "btn", name: "Edit", aff: ["c"] },
+    );
+    expect(findOne(rows, 'row "Bob" > btn "Edit"')).toMatchObject({ id: "e6" });
+    expect(holds(rows, 'row "Eve"')).toBe(false);
+  });
   it("counts", () => {
     expect(holds(t, "row x2")).toBe(true);
     expect(holds(t, 'btn "None" x0')).toBe(true);

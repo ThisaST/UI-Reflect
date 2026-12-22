@@ -19,12 +19,22 @@ import { join } from "node:path";
 /** Prefix for the throwaway browser profile dirs we create. */
 const PROFILE_PREFIX = "uir-profile-";
 
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM"; // someone else's, but running
+  }
+}
+
 /**
  * Best-effort removal of stale managed-browser profile dirs left behind by prior
  * server processes that didn't shut down cleanly (on Windows, MCP clients often
- * kill the stub without our SIGTERM handler running). Only touches dirs older
- * than `maxAgeMs` so a concurrently-starting server's active profile is spared;
- * dirs still locked by a running browser simply fail to delete and are skipped.
+ * kill the stub without our SIGTERM handler running). A folder carries the pid of
+ * the server that made it and is left alone while that process lives, however old
+ * it is: outside Windows nothing stops us deleting a profile in use. Folders of
+ * versions that did not write a pid get a day.
  */
 export function sweepStaleProfiles(maxAgeMs = 10 * 60 * 1000): void {
   const root = tmpdir();
@@ -39,7 +49,9 @@ export function sweepStaleProfiles(maxAgeMs = 10 * 60 * 1000): void {
     if (!name.startsWith(PROFILE_PREFIX)) continue;
     const dir = join(root, name);
     try {
-      if (now - statSync(dir).mtimeMs < maxAgeMs) continue;
+      const pid = /^\d+(?=-)/.exec(name.slice(PROFILE_PREFIX.length))?.[0];
+      if (pid && alive(Number(pid))) continue;
+      if (now - statSync(dir).mtimeMs < (pid ? maxAgeMs : Math.max(maxAgeMs, 24 * 60 * 60 * 1000))) continue;
       rmSync(dir, { recursive: true, force: true });
     } catch {
       // locked (browser alive) or already gone — leave it
@@ -79,6 +91,7 @@ function resolveBinary(): string {
 export interface LaunchedBrowser {
   /** The chosen remote-debugging port. */
   port: number;
+  pid: number | undefined;
   /** Terminate the managed browser. */
   close: () => Promise<void>;
 }
@@ -120,10 +133,16 @@ async function devToolsPort(userDataDir: string, exited: () => number | null, ti
   throw new Error(`Chrome did not open its debugging port within ${timeoutMs / 1000} s`);
 }
 
+/** Browsers to take down with us if the process ends in any other way than `close`. */
+const running = new Set<ChildProcess>();
+process.on("exit", () => {
+  for (const child of running) child.kill("SIGKILL");
+});
+
 /** Launch a managed browser and resolve once its DevTools endpoint answers. */
 export async function launchBrowser(): Promise<LaunchedBrowser> {
   const bin = resolveBinary();
-  const userDataDir = mkdtempSync(join(tmpdir(), PROFILE_PREFIX));
+  const userDataDir = mkdtempSync(join(tmpdir(), `${PROFILE_PREFIX}${process.pid}-`));
 
   const args = [
     headless() ? "--headless=new" : "",
@@ -150,13 +169,16 @@ export async function launchBrowser(): Promise<LaunchedBrowser> {
   // is CDP `Browser.close` (see managed-browser.ts). `child.kill()` here is only
   // a best-effort backstop for the non-CDP error paths.
   const child: ChildProcess = spawn(bin, args, { stdio: "ignore" });
+  running.add(child);
   let code: number | null = null;
   const gone = new Promise<void>((r) => {
     child.once("exit", (c, signal) => {
+      running.delete(child);
       code = c ?? (signal ? 1 : 0);
       r();
     });
     child.once("error", () => {
+      running.delete(child);
       code = 1;
       r();
     });
@@ -169,7 +191,10 @@ export async function launchBrowser(): Promise<LaunchedBrowser> {
       // It writes to its profile until it is gone, so the folder cannot be
       // removed before that.
       await Promise.race([gone, sleep(2000)]);
-      if (code === null) child.kill("SIGKILL");
+      if (code === null) {
+        child.kill("SIGKILL");
+        await Promise.race([gone, sleep(1000)]);
+      }
     }
     // Always remove the throwaway profile dir so it can't accumulate in tmp.
     try {
@@ -181,7 +206,7 @@ export async function launchBrowser(): Promise<LaunchedBrowser> {
   };
 
   try {
-    return { port: await devToolsPort(userDataDir, () => code), close };
+    return { port: await devToolsPort(userDataDir, () => code), pid: child.pid, close };
   } catch (e) {
     await close();
     throw e;

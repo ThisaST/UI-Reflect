@@ -12,6 +12,8 @@ export interface Live {
   session: ReflectSession;
   /** Open a page of the given HTML. Answers its text. */
   open(body: string): Promise<string>;
+  /** What the page opened last recorded with `rec(...)`, oldest first. */
+  records(): string[];
   stop(): Promise<void>;
 }
 
@@ -30,6 +32,7 @@ export async function live(opts: SessionOptions = {}, pages: Record<string, stri
       pages[path] = body;
       return (await session.snapshot({ url: site.origin + path })).ir;
     },
+    records: () => site.records(`/p${n}`),
     async stop() {
       await browser.stop();
       await site.close();

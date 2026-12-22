@@ -57,6 +57,8 @@ async function main(): Promise<void> {
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
   process.on("SIGHUP", shutdown);
+  // Writing to a client that is gone fails here first.
+  process.stdout.on("error", () => void shutdown());
   // The reliable MCP stop signal on every platform: the client closes the pipe.
   // Hook both the SDK transport and stdin EOF directly (belt and suspenders —
   // Windows doesn't deliver SIGTERM to Node handlers).
