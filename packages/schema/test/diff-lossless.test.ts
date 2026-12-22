@@ -108,3 +108,21 @@ describe("sentinel ids", () => {
     expect(lb(page(20))).toEqual(lb(page(3)));
   });
 });
+
+describe("pruned trees rebuild byte-for-byte", () => {
+  it("a child list emptied by pruning matches what applyDiff rebuilds", () => {
+    const prev = prune(t(1, [
+      { id: "root", role: "doc", ch: ["card"] },
+      { id: "card", role: "grp", name: "Card", ch: ["x"] },
+      { id: "x", role: "btn", name: "Buy", aff: ["c"] },
+    ]));
+    // The button is replaced by an empty wrapper, which pruning collapses.
+    const next = prune(t(2, [
+      { id: "root", role: "doc", ch: ["card"] },
+      { id: "card", role: "grp", name: "Card", ch: ["w"] },
+      { id: "w", role: "generic" },
+    ]));
+    const { applied } = overWire(prev, next);
+    expect(applied).toStrictEqual(next);
+  });
+});

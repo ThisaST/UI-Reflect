@@ -307,6 +307,23 @@ function clampText(tree: UITree): UITree {
   return { ...tree, nodes };
 }
 
+/**
+ * Drop `ch` when pruning emptied it. The passes above splice children out
+ * (a collapsed wrapper with no child, an invisible node, a label echo) and can
+ * leave `ch: []`. An absent `ch` already means "no children" everywhere, and
+ * `applyDiff` produces the absent form, so keeping `[]` would make a tree
+ * rebuilt from diffs differ from the live one and cost tokens in `add` entries.
+ */
+function dropEmptyChildLists(tree: UITree): UITree {
+  if (!tree.nodes.some((n) => n.ch && n.ch.length === 0)) return tree;
+  const nodes = tree.nodes.map((n) => {
+    if (!n.ch || n.ch.length > 0) return n;
+    const { ch: _empty, ...rest } = n;
+    return rest;
+  });
+  return { ...tree, nodes };
+}
+
 /** Freeze the affordance array order for stable output. */
 export const AFF_ORDER: Aff[] = ["c", "t", "s", "f", "h"];
 
@@ -318,7 +335,7 @@ export interface PruneOptions {
 /**
  * Apply the full structural pruning pipeline. Order matters: drop label echoes
  * first (so an emptied label wrapper can then collapse), collapse wrappers,
- * drop invisible, dedup, clamp text.
+ * drop invisible, dedup, clamp text, then drop child lists left empty.
  */
 export function prune(tree: UITree, opts: PruneOptions = {}): UITree {
   let t = dropLabelEchoes(tree);
@@ -326,5 +343,6 @@ export function prune(tree: UITree, opts: PruneOptions = {}): UITree {
   t = dropInvisible(t);
   t = dedupSiblings(t, opts.expand);
   t = clampText(t);
+  t = dropEmptyChildLists(t);
   return t;
 }

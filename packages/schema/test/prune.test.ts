@@ -211,3 +211,44 @@ describe("prune — text clamp (rule 5)", () => {
     expect(a.name!.length).toBe(80);
   });
 });
+
+describe("prune — empty child lists", () => {
+  // A child list emptied by pruning must disappear, not stay as `ch: []`:
+  // applyDiff rebuilds the absent form, so `[]` made a diff-rebuilt tree differ
+  // from the live one (seen on ~2% of nodes on live pages).
+  it("drops ch when wrapper collapse removes the only child", () => {
+    const out = prune(
+      tree([
+        { id: "root", role: "doc", ch: ["card"] },
+        { id: "card", role: "grp", name: "Card", ch: ["w"] },
+        { id: "w", role: "generic" },
+      ]),
+    );
+    const card = out.nodes.find((n) => n.id === "card")!;
+    expect(card).toStrictEqual({ id: "card", role: "grp", name: "Card" });
+  });
+
+  it("drops ch when the only child is invisible", () => {
+    const out = prune(
+      tree([
+        { id: "root", role: "doc", ch: ["card"] },
+        { id: "card", role: "grp", name: "Card", ch: ["z"] },
+        { id: "z", role: "img", name: "spacer", bbox: [0, 0, 0, 0] },
+      ]),
+    );
+    expect("ch" in out.nodes.find((n) => n.id === "card")!).toBe(false);
+  });
+
+  it("leaves no empty child list anywhere and does not touch the input", () => {
+    const input = tree([
+      { id: "root", role: "doc", ch: ["a", "b"] },
+      { id: "a", role: "grp", name: "A", ch: ["w"] },
+      { id: "w", role: "generic" },
+      { id: "b", role: "grp", name: "B", ch: [] },
+    ]);
+    const before = JSON.stringify(input.nodes.find((n) => n.id === "b"));
+    const out = prune(input);
+    expect(out.nodes.filter((n) => n.ch && n.ch.length === 0)).toEqual([]);
+    expect(JSON.stringify(input.nodes.find((n) => n.id === "b"))).toBe(before);
+  });
+});
