@@ -28,5 +28,7 @@ What this does and does not show:
   shortcut without running code.
 - The cost gap is wider than the page text explains: Playwright's tool
   definitions take about 4,700 tokens, ours about 1,500.
+- UI-Reflect's runs used commit `a3eba5d`. Fixes from a later review did not touch
+  how these two tasks run, but they were not run again.
 - UI-Reflect was improved between earlier runs of these same two tasks, so they
   are not held out.
