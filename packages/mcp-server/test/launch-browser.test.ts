@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { mkdtempSync, existsSync, writeFileSync } from "node:fs";
+import { describe, it, expect, afterEach } from "vitest";
+import { mkdtempSync, existsSync, writeFileSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sweepStaleProfiles } from "../src/launch-browser.js";
@@ -7,37 +7,55 @@ import { sweepStaleProfiles } from "../src/launch-browser.js";
 /**
  * The managed-browser profile leak was the QA blocker: dirs accumulating in tmp
  * across restarts. The startup sweep is the guarantee that bounds it regardless
- * of how the previous process died. This proves the sweep deterministically.
+ * of how the previous process died.
+ *
+ * Age is set explicitly (an hour ago) rather than relying on a 0 ms max age: a
+ * fresh dir's mtime has sub-millisecond precision and can read as slightly AFTER
+ * Date.now(), so "older than 0 ms" was flaky. A 0 ms sweep could also delete the
+ * live profile of a browser another test file has open.
  */
+const MAX_AGE = 10 * 60 * 1000;
+const created: string[] = [];
+
+function profileDir(prefix = "uir-profile-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  created.push(dir);
+  return dir;
+}
+
+function age(dir: string, ms: number): void {
+  const t = new Date(Date.now() - ms);
+  utimesSync(dir, t, t);
+}
+
+afterEach(() => {
+  for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
 describe("sweepStaleProfiles", () => {
   it("removes an aged uir-profile- dir but spares a fresh one", () => {
-    const stale = mkdtempSync(join(tmpdir(), "uir-profile-"));
+    const stale = profileDir();
     writeFileSync(join(stale, "marker"), "x");
-    const fresh = mkdtempSync(join(tmpdir(), "uir-profile-"));
+    age(stale, 60 * 60 * 1000);
+    const fresh = profileDir();
 
-    // maxAge 0 → everything is "older than 0ms" → the stale one is removed.
-    // The fresh dir is created after, but both are ~now; use a tiny window so
-    // only the deterministic case is asserted: with maxAge 0 both qualify, so
-    // assert the stale one is gone and re-create-safety of the API.
-    sweepStaleProfiles(0);
+    sweepStaleProfiles(MAX_AGE);
+
     expect(existsSync(stale)).toBe(false);
-    // fresh was also eligible under maxAge 0; the point is the sweep runs and
-    // deletes qualifying dirs without throwing.
-    expect(existsSync(fresh)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
   });
 
-  it("does NOT remove a recent profile dir under a normal max age", () => {
-    const recent = mkdtempSync(join(tmpdir(), "uir-profile-"));
-    sweepStaleProfiles(10 * 60 * 1000); // 10 min — recent dir is spared
+  it("does NOT remove a profile dir younger than the max age", () => {
+    const recent = profileDir();
+    age(recent, MAX_AGE / 2);
+    sweepStaleProfiles(MAX_AGE);
     expect(existsSync(recent)).toBe(true);
-    // cleanup
-    sweepStaleProfiles(0);
-    expect(existsSync(recent)).toBe(false);
   });
 
   it("ignores unrelated tmp dirs and never throws", () => {
-    const other = mkdtempSync(join(tmpdir(), "not-ours-"));
-    expect(() => sweepStaleProfiles(0)).not.toThrow();
+    const other = profileDir("not-ours-");
+    age(other, 60 * 60 * 1000);
+    expect(() => sweepStaleProfiles(MAX_AGE)).not.toThrow();
     expect(existsSync(other)).toBe(true); // untouched
   });
 });
