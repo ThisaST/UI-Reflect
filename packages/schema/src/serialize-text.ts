@@ -75,10 +75,24 @@ function keptAff(n: UINode): Aff[] {
   return AFF_ORDER.filter((a) => present.has(a) && !implied.has(a));
 }
 
-/** Collapse newlines/tabs to spaces so a node always renders on one line. */
+/** Collapse every kind of line break and control character so a node always renders on one line. */
 function oneLine(s: string): string {
-  return s.replace(/[\r\n\t]+/g, " ").trim();
+  // Direction overrides go too: they can make a line read backwards.
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/[\u202a-\u202e\u2066-\u2069]/g, "").trim();
 }
+
+/**
+ * Page text that reads like one of our own lines: it ends in a ` #id` handle,
+ * or opens like `btn "…`. Left bare, a page could print `btn "Cancel" #e7`
+ * where `e7` is really its Pay button, so such text is always quoted.
+ */
+const LINE = /(^|\s)#[a-z]+\d+(~more\d+)?(\s|$)|^[+~-]?\s*[A-Za-z]+ "/;
+
+/** Asked of what a reader sees: without invisible characters, and with look-alikes of # as #. */
+const LOOKS_LIKE_A_LINE = {
+  test: (s: string) => LINE.test(s.replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/[＃﹟]/g, "#")),
+};
 
 /** Escape a name for the `"…"` wrapper (embedded quotes only). */
 function escapeName(s: string): string {
@@ -111,7 +125,7 @@ function renderLine(n: UINode, depth: number, refs: boolean, mode: TextMode = "f
    */
   if (mode !== "full" && depth > 0 && isTextNode(n)) {
     const prose = n.name ? truncate(oneLine(n.name), NAME_MAX) : "";
-    if (prose.length > 0) return indent + prose;
+    if (prose.length > 0 && !LOOKS_LIKE_A_LINE.test(prose)) return indent + prose;
   }
 
   let line = indent + n.role;
@@ -124,7 +138,8 @@ function renderLine(n: UINode, depth: number, refs: boolean, mode: TextMode = "f
     // Value attaches directly to the name via a colon (ARIA-style):
     //   inp "Email": ada@example.com
     if (typeof st.val === "string" && st.val.length > 0) {
-      line += `: ${truncate(oneLine(st.val), VAL_MAX)}`;
+      const val = truncate(oneLine(st.val), VAL_MAX);
+      line += LOOKS_LIKE_A_LINE.test(val) || val.includes("[") ? `: "${escapeName(val)}"` : `: ${val}`;
     }
     if (st.chk === true) line += " [x]";
     else if (st.chk === "mixed") line += " [-]";
@@ -144,6 +159,11 @@ function renderLine(n: UINode, depth: number, refs: boolean, mode: TextMode = "f
   if (refs && depth > 0 && isActionable(n)) line += ` #${n.id}`;
 
   return line;
+}
+
+/** One node as its own line, as it appears in a snapshot (no indentation). */
+export function serializeNode(n: UINode, opts: { refs?: boolean } = {}): string {
+  return renderLine(n, 1, opts.refs ?? true, "bare").trimStart();
 }
 
 /** Walk the tree from the root via `ch`, yielding each node with its depth. */

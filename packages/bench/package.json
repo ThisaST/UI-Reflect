@@ -29,6 +29,7 @@
     "perception-modes": "pnpm build && node --experimental-strip-types bin/perception-modes.ts",
     "diff-replay": "pnpm build && node --experimental-strip-types bin/diff-replay.ts",
     "worked-example": "pnpm build && node --experimental-strip-types bin/worked-example.ts",
+    "interaction-bench": "pnpm build && node --experimental-strip-types bin/interaction-bench.ts",
     "session-bench": "pnpm build && node --experimental-strip-types bin/session-bench.ts"
   },
   "dependencies": {

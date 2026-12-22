@@ -25,9 +25,9 @@ CDP connect → Accessibility.enable() → Accessibility.getFullAXTree
 
 ## Edge cases (test each explicitly)
 
-1. **Iframes (same-origin):** `getFullAXTree` returns per-frame trees. Walk `Page.getFrameTree`, reflect each frame, graft under a `frm` node with the iframe's bbox offset applied to children.
-2. **Cross-origin iframes:** need `Target.setAutoAttach` with `flatten:true` to get sessions per OOPIF. If unattachable, emit a single opaque node `{role:"frm", name:"cross-origin: <host>", aff:["c"]}` — honest degradation.
-3. **Shadow DOM:** the AX tree pierces open shadow roots natively (unlike raw DOM). Verify with a fixture using slots + `aria-owns`. Closed shadow roots: contents invisible — emit host element as-is.
+1. **Iframes (same-origin):** `FrameTracker` reads each frame's tree with `getFullAXTree({frameId})` and grafts it under the `<iframe>` node.
+2. **Cross-origin iframes:** the same, over a session of their own (`Target.setAutoAttach`, `flatten:true`). Node ids repeat between processes, so ids are keyed per frame document. A frame that cannot be read stays as a bare `Iframe` line.
+3. **Shadow DOM:** the AX tree pierces open shadow roots natively (unlike raw DOM). Verify with a fixture using slots + `aria-owns`. Closed shadow roots are in the tree as well, and can be acted on.
 4. **Virtualized lists:** only rendered rows exist in the tree. Detect scroll containers (`s` affordance) and set `name` sentinel like "list (virtualized, N visible)". Never claim completeness.
 5. **Canvas/WebGL:** no semantics. Emit `{role:"img", name:"canvas", aff:["c"]}` with bbox, plus a hook point `onOpaqueRegion(bbox)` where a vision parser (OmniParser-style) can be plugged later. Do NOT build the vision path in MVP.
 6. **aria-hidden but stateful:** keep hidden form inputs that hold values.

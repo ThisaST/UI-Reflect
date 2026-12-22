@@ -52,6 +52,7 @@ export type { PruneOptions } from "./prune.js";
 
 export {
   serializeText,
+  serializeNode,
   textLineIds,
   impliedAff,
   isActionable,

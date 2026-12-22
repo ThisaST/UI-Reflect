@@ -14,6 +14,10 @@
  *                      of launching one (host via UIR_CHROME_HOST, default localhost)
  *   UIR_CHROME_BINARY  path to a Chrome/Edge/Chromium binary (else auto-detected)
  *   UIR_HEADLESS       set to "0"/"false" to launch a visible browser
+ *   UIR_CHROME_ARGS    extra Chrome flags, separated by spaces (in a container
+ *                      that runs as root: --no-sandbox)
+ *   UIR_ALLOW_FILE     set to "1" to allow file: urls
+ *   UIR_UPLOAD_DIR     folder uploads may come from (default: working directory)
  *
  * Point an MCP client (Claude Desktop/Code, MCP Inspector) at:
  *   npx -y @ui-reflect/mcp-server        (installed)
@@ -21,60 +25,40 @@
  */
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { connectCDP } from "@ui-reflect/reflect-web/node";
-import { buildServer, ReflectSession, launchBrowser, sweepStaleProfiles } from "./index.js";
-
-// Hoisted so the startup-error handler can still tear down a browser we
-// launched before the failure (otherwise it orphans a headless Chrome + tmp dir).
-let closeBrowser: (() => Promise<void>) | undefined;
+import { buildServer, ManagedBrowser, ReflectSession, sweepStaleProfiles } from "./index.js";
 
 async function main(): Promise<void> {
-  const explicitPort = process.env.UIR_CHROME_PORT;
-
   // Reclaim any profile dirs orphaned by a previous process that didn't shut
   // down cleanly (keeps tmp bounded regardless of how the last server died).
   sweepStaleProfiles();
 
-  let port: number;
-  let host = process.env.UIR_CHROME_HOST ?? "localhost";
-
-  if (explicitPort) {
-    port = Number(explicitPort);
-    console.error(`ui-reflect: attaching to existing browser at ${host}:${port}`);
-  } else {
-    const browser = await launchBrowser();
-    port = browser.port;
-    host = "localhost";
-    closeBrowser = browser.close;
-    console.error(`ui-reflect: launched managed browser on port ${port}`);
-  }
-
-  const { transport, close: closeCdp } = await connectCDP({ host, port });
-  const session = new ReflectSession(transport);
+  const portText = process.env.UIR_CHROME_PORT;
+  const port = Number(portText);
+  if (portText && !(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error("UIR_CHROME_PORT is not a port number");
+  const browser = new ManagedBrowser(portText ? { host: process.env.UIR_CHROME_HOST ?? "localhost", port } : undefined);
+  const session = new ReflectSession(browser, {
+    allowFile: process.env.UIR_ALLOW_FILE === "1",
+    uploadDir: process.env.UIR_UPLOAD_DIR || undefined,
+  });
   const server = buildServer(session);
 
   let shuttingDown = false;
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    // Never outlive the client because a browser will not close.
+    setTimeout(() => process.exit(0), 5000).unref();
     try {
-      // Ask a managed browser to close itself (clean, cross-platform), then drop
-      // the CDP client. Don't do this when attached to a user's own browser.
-      if (closeBrowser) {
-        try {
-          await transport.send("Browser.close");
-        } catch {
-          /* fall back to killing the process */
-        }
-      }
-      await closeCdp();
-      if (closeBrowser) await closeBrowser();
+      await browser.stop();
     } finally {
       process.exit(0);
     }
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+  process.on("SIGHUP", shutdown);
+  // Writing to a client that is gone fails here first.
+  process.stdout.on("error", () => void shutdown());
   // The reliable MCP stop signal on every platform: the client closes the pipe.
   // Hook both the SDK transport and stdin EOF directly (belt and suspenders —
   // Windows doesn't deliver SIGTERM to Node handlers).
@@ -86,18 +70,15 @@ async function main(): Promise<void> {
   await server.connect(stdio);
   // stderr is safe for logs; stdout is the MCP transport.
   console.error("ui-reflect MCP server ready");
+  // Start the browser now so the first call is quick, but do not make the
+  // client wait for it. If it fails, that first call says why.
+  browser.acquire().then(
+    () => console.error(portText ? `ui-reflect: attached to the browser on port ${port}` : "ui-reflect: managed browser started"),
+    (e: Error) => console.error(`ui-reflect: ${e.message}`),
+  );
 }
 
-main().catch(async (err) => {
+main().catch((err) => {
   console.error("ui-reflect MCP server failed to start:", err?.message ?? err);
-  console.error("Set UIR_CHROME_BINARY to a Chrome/Edge path, or UIR_CHROME_PORT to attach to a running browser.");
-  // Tear down a browser we managed to launch before the failure.
-  if (closeBrowser) {
-    try {
-      await closeBrowser();
-    } catch {
-      /* best effort */
-    }
-  }
   process.exit(1);
 });

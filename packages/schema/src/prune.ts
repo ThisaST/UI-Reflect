@@ -78,34 +78,27 @@ function isCollapsibleWrapper(n: UINode): boolean {
  * child. Applied to a fixed point (collapsing one wrapper can expose another).
  */
 function collapseWrappers(tree: UITree): UITree {
-  let nodes = tree.nodes;
-  let changed = true;
-  while (changed) {
-    changed = false;
-    const ctx = buildCtx({ ...tree, nodes });
-    for (const n of nodes) {
-      if (n.id === tree.root) continue; // never collapse the root
-      if (!isCollapsibleWrapper(n)) continue;
-
-      const parentId = ctx.parentOf.get(n.id);
-      if (parentId === undefined) continue;
-      const parent = ctx.byId.get(parentId)!;
-      const onlyChild = n.ch?.[0];
-
-      // Splice this node out of the parent's child list, inserting its (0..1)
-      // child in its place.
-      const pch = parent.ch ?? [];
-      const idx = pch.indexOf(n.id);
-      if (idx === -1) continue;
-      const replacement = onlyChild ? [onlyChild] : [];
-      parent.ch = [...pch.slice(0, idx), ...replacement, ...pch.slice(idx + 1)];
-
-      nodes = nodes.filter((x) => x.id !== n.id);
-      changed = true;
-      break; // rebuild ctx after each structural edit
-    }
+  const { byId, parentOf } = buildCtx(tree);
+  const gone = new Set<string>();
+  // One worklist instead of rescanning after every edit, which was quadratic
+  // and took seconds on pages with thousands of wrappers.
+  const queue = tree.nodes.map((n) => n.id);
+  for (let i = 0; i < queue.length; i++) {
+    const n = byId.get(queue[i]!)!;
+    if (n.id === tree.root || gone.has(n.id) || !isCollapsibleWrapper(n)) continue;
+    const parentId = parentOf.get(n.id);
+    if (parentId === undefined) continue;
+    const parent = byId.get(parentId)!;
+    const at = parent.ch?.indexOf(n.id) ?? -1;
+    if (at === -1) continue;
+    const child = n.ch?.[0];
+    parent.ch = [...parent.ch!.slice(0, at), ...(child ? [child] : []), ...parent.ch!.slice(at + 1)];
+    if (child) parentOf.set(child, parentId);
+    gone.add(n.id);
+    // Losing a child can make the parent collapsible in turn.
+    queue.push(parentId);
   }
-  return { ...tree, nodes };
+  return { ...tree, nodes: tree.nodes.filter((n) => !gone.has(n.id)) };
 }
 
 /** Two siblings are "identical" for dedup if role, name and affordances match. */
@@ -330,6 +323,8 @@ export const AFF_ORDER: Aff[] = ["c", "t", "s", "f", "h"];
 export interface PruneOptions {
   /** Parent ids whose children must not be collapsed into a `…×N more` sentinel. */
   expand?: ReadonlySet<string>;
+  /** Fold no list and cut no text short: for searching and comparing, not for sending. */
+  whole?: boolean;
 }
 
 /**
@@ -338,11 +333,11 @@ export interface PruneOptions {
  * drop invisible, dedup, clamp text, then drop child lists left empty.
  */
 export function prune(tree: UITree, opts: PruneOptions = {}): UITree {
-  let t = dropLabelEchoes(tree);
+  // The passes rewrite child lists in place, so work on copies.
+  let t = dropLabelEchoes({ ...tree, nodes: tree.nodes.map((n) => ({ ...n })) });
   t = collapseWrappers(t);
   t = dropInvisible(t);
-  t = dedupSiblings(t, opts.expand);
-  t = clampText(t);
+  if (!opts.whole) t = clampText(dedupSiblings(t, opts.expand));
   t = dropEmptyChildLists(t);
   return t;
 }

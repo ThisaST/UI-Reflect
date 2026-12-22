@@ -14,6 +14,7 @@ import type { CDPTransport } from "../transport.js";
 
 /** Minimal shape we use from a chrome-remote-interface client. */
 interface CriClient {
+  setMaxListeners(n: number): void;
   send(method: string, params?: Record<string, unknown>, sessionId?: string): Promise<unknown>;
   on(event: string, handler: (...args: unknown[]) => void): void;
   removeListener(event: string, handler: (...args: unknown[]) => void): void;
@@ -29,6 +30,8 @@ export interface ConnectOptions {
 export interface CDPConnection {
   transport: CDPTransport;
   close(): Promise<void>;
+  /** Called once when the browser or tab goes away (not after `close()`). */
+  onClose(handler: () => void): void;
 }
 
 /**
@@ -47,6 +50,9 @@ export async function connectCDP(opts: ConnectOptions = {}): Promise<CDPConnecti
     target: opts.target,
   });
 
+  // One listener per event and tab is normal here, not a leak.
+  client.setMaxListeners(0);
+
   const transport: CDPTransport = {
     send<T>(method: string, params?: Record<string, unknown>, sessionId?: string) {
       return client.send(method, params, sessionId) as Promise<T>;
@@ -59,8 +65,13 @@ export async function connectCDP(opts: ConnectOptions = {}): Promise<CDPConnecti
     },
   };
 
+  let closing = false;
   return {
     transport,
-    close: () => client.close(),
+    close: () => {
+      closing = true;
+      return client.close();
+    },
+    onClose: (handler) => client.on("disconnect", () => void (closing || handler())),
   };
 }

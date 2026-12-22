@@ -6,6 +6,7 @@
  * (spatial only) gather geometry + viewport → reflectAXTree.
  */
 
+import type { FrameTracker } from "./frames.js";
 import { reflectAXTree, type ReflectResult } from "../reflect.js";
 import type { StableIds } from "../stable-ids.js";
 import type { AXTreeResult, CDPTransport, PxBox, Viewport } from "../transport.js";
@@ -19,10 +20,16 @@ export interface ReflectPageOptions {
   version?: number;
   /** Milliseconds to wait after navigation for the page to settle. */
   settleMs?: number;
+  /** Runs after navigation instead of the fixed `settleMs` wait. */
+  settle?: () => Promise<unknown>;
   /** Parent ids whose `…×N more` collapse is lifted (see schema `sentinelParent`). */
   expand?: ReadonlySet<string>;
   /** Session-scoped id allocator, so nodes keep their ids between captures. */
   ids?: StableIds;
+  /** Read iframes too. Without it only the main frame is reflected. */
+  frames?: FrameTracker;
+  /** Also return the tree with every long list written out. */
+  full?: boolean;
 }
 
 export interface ReflectPageResult extends ReflectResult {
@@ -77,6 +84,7 @@ async function getViewport(t: CDPTransport): Promise<Viewport> {
 async function gatherGeometry(
   t: CDPTransport,
   ax: AXTreeResult,
+  frames?: FrameTracker,
 ): Promise<Map<number, PxBox>> {
   const geometry = new Map<number, PxBox>();
   const seen = new Set<number>();
@@ -85,10 +93,19 @@ async function gatherGeometry(
     if (backendId === undefined || seen.has(backendId)) continue;
     seen.add(backendId);
     try {
-      const { model } = await t.send<{ model: { content: number[] } }>("DOM.getBoxModel", {
-        backendNodeId: backendId,
-      });
-      const q = model.content; // [x1,y1,x2,y2,x3,y3,x4,y4]
+      const at = frames?.decode(backendId);
+      if (frames && !at) continue;
+      const { model } = await t.send<{ model: { content: number[] } }>(
+        "DOM.getBoxModel",
+        { backendNodeId: at?.backendNodeId ?? backendId },
+        at?.frame.sessionId,
+      );
+      let q = model.content; // [x1,y1,x2,y2,x3,y3,x4,y4]
+      if (at?.frame.sessionId) {
+        // Boxes in an out-of-process frame are relative to that frame.
+        const o = await frames!.originOf(at.frame);
+        q = q.map((v, i) => v + (i % 2 ? o.y : o.x));
+      }
       const xs = [q[0]!, q[2]!, q[4]!, q[6]!];
       const ys = [q[1]!, q[3]!, q[5]!, q[7]!];
       const x = Math.min(...xs);
@@ -101,6 +118,13 @@ async function gatherGeometry(
   return geometry;
 }
 
+/**
+ * Wait until the page is usable: its load event, or 5 s after its DOM is ready
+ * when some straggler (an ad, a hung image) keeps the load event from coming.
+ */
+const LOAD_LIMIT_MS = 15_000;
+const STRAGGLER_MS = 5_000;
+
 /** Re-reads allowed when a navigation lands mid-capture (redirect chains). */
 const MAX_REREADS = 3;
 
@@ -109,11 +133,14 @@ export async function reflectPage(
   opts: ReflectPageOptions = {},
 ): Promise<ReflectPageResult> {
   await enableDomains(t);
+  await opts.frames?.start();
 
   if (opts.url) {
-    let off = () => {};
+    const offs: Array<() => void> = [];
     const navigated = new Promise<void>((resolve) => {
-      off = t.on("Page.loadEventFired", () => resolve());
+      // Only the page's own session: an iframe's load is not the page's.
+      offs.push(t.on("Page.loadEventFired", (_p, sid) => void (sid || resolve())));
+      offs.push(t.on("Page.domContentEventFired", (_p, sid) => void (sid || setTimeout(resolve, STRAGGLER_MS).unref?.())));
     });
     try {
       const { errorText, loaderId } = await t.send<{ errorText?: string; loaderId?: string }>(
@@ -123,11 +150,12 @@ export async function reflectPage(
       if (errorText === "net::ERR_ABORTED") throw new NavigationAbortedError();
       // No loaderId means the URL only jumped within the open document (`#section`).
       // That fires no load event, so wait only if the document is still loading.
-      if (loaderId || !(await isLoaded(t))) await Promise.race([navigated, delay(15000)]);
+      if (loaderId || !(await isLoaded(t))) await Promise.race([navigated, delay(LOAD_LIMIT_MS)]);
     } finally {
-      off();
+      for (const off of offs) off();
     }
-    if (opts.settleMs) await delay(opts.settleMs);
+    if (opts.settle) await opts.settle();
+    else if (opts.settleMs) await delay(opts.settleMs);
   }
 
   let rawAX: AXTreeResult;
@@ -137,10 +165,12 @@ export async function reflectPage(
   // document; numbering it under the new one's ids would mix the two. Re-read.
   for (let attempt = 0; ; attempt++) {
     const generation = opts.ids?.generation;
-    rawAX = await t.send<AXTreeResult>("Accessibility.getFullAXTree");
+    rawAX = opts.frames
+      ? await opts.frames.readTree()
+      : await t.send<AXTreeResult>("Accessibility.getFullAXTree");
     if (opts.spatial) {
       viewport = await getViewport(t);
-      geometry = await gatherGeometry(t, rawAX);
+      geometry = await gatherGeometry(t, rawAX, opts.frames);
     }
     if (opts.ids?.generation === generation || attempt >= MAX_REREADS) break;
   }
@@ -152,11 +182,12 @@ export async function reflectPage(
     version: opts.version,
     expand: opts.expand,
     ids: opts.ids,
+    full: opts.full,
   });
 
   return { ...result, rawAX };
 }
 
 function delay(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
+  return new Promise((r) => void setTimeout(r, ms).unref?.());
 }

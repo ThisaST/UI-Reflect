@@ -15,7 +15,16 @@ export {
   type DiffEnvelope,
   type DescribeEnvelope,
   type Action,
+  type ActArgs,
+  type ActEnvelope,
+  type BrowserSource,
+  type Effect,
+  type SessionOptions,
+  type Step,
+  type StepsEnvelope,
 } from "./session.js";
+export { ActionError, BlockedUrlError, UnresponsiveError } from "./errors.js";
+export { ManagedBrowser } from "./managed-browser.js";
 export { SnapshotStore, DEFAULT_KEEP } from "./snapshot-store.js";
 export type { ResetReason } from "./snapshot-store.js";
 export { launchBrowser, sweepStaleProfiles, type LaunchedBrowser } from "./launch-browser.js";

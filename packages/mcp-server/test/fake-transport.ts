@@ -1,3 +1,4 @@
+import { FILL, FOCUS, LANDED, LOCATE } from "../src/in-page.js";
 import type { CDPTransport } from "@ui-reflect/reflect-web";
 
 interface AXNodeLite {
@@ -35,6 +36,13 @@ export class FakeTransport implements CDPTransport {
         return { model: { content: [0, 0, 100, 0, 100, 40, 0, 40] } } as T;
       case "DOM.resolveNode":
         return { object: { objectId: `obj-${params?.backendNodeId}` } } as T;
+      case "Runtime.callFunctionOn": {
+        // What the in-page helpers answer for an ordinary, visible, editable element.
+        const fn = String(params?.functionDeclaration);
+        const value =
+          fn === LOCATE ? { s: "ok", x: 50, y: 20, w: 1000, h: 800 } : fn === FILL ? "insert" : fn === FOCUS ? "ok" : fn === LANDED ? true : null;
+        return { result: { value } } as T;
+      }
       case "DOM.getOuterHTML":
         return { outerHTML: `<button id="n${params?.backendNodeId}">content</button>` } as T;
       default:

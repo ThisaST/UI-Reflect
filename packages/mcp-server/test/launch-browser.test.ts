@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { mkdtempSync, existsSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sweepStaleProfiles } from "../src/launch-browser.js";
@@ -23,6 +24,9 @@ function profileDir(prefix = "uir-profile-"): string {
   return dir;
 }
 
+/** The pid of a process that has just ended. */
+const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
+
 function age(dir: string, ms: number): void {
   const t = new Date(Date.now() - ms);
   utimesSync(dir, t, t);
@@ -33,8 +37,8 @@ afterEach(() => {
 });
 
 describe("sweepStaleProfiles", () => {
-  it("removes an aged uir-profile- dir but spares a fresh one", () => {
-    const stale = profileDir();
+  it("removes the aged profile of a dead server but spares a fresh one", () => {
+    const stale = profileDir(`uir-profile-${deadPid()}-`);
     writeFileSync(join(stale, "marker"), "x");
     age(stale, 60 * 60 * 1000);
     const fresh = profileDir();
@@ -45,8 +49,25 @@ describe("sweepStaleProfiles", () => {
     expect(existsSync(fresh)).toBe(true);
   });
 
+  it("never removes the profile of a server that still runs, however old", () => {
+    const live = profileDir(`uir-profile-${process.pid}-`);
+    age(live, 30 * 24 * 60 * 60 * 1000);
+    sweepStaleProfiles(MAX_AGE);
+    expect(existsSync(live)).toBe(true);
+  });
+
+  it("gives a profile without a pid a day, since its server may still run", () => {
+    const young = profileDir();
+    age(young, 60 * 60 * 1000);
+    const old = profileDir();
+    age(old, 2 * 24 * 60 * 60 * 1000);
+    sweepStaleProfiles(MAX_AGE);
+    expect(existsSync(young)).toBe(true);
+    expect(existsSync(old)).toBe(false);
+  });
+
   it("does NOT remove a profile dir younger than the max age", () => {
-    const recent = profileDir();
+    const recent = profileDir(`uir-profile-${deadPid()}-`);
     age(recent, MAX_AGE / 2);
     sweepStaleProfiles(MAX_AGE);
     expect(existsSync(recent)).toBe(true);

@@ -37,6 +37,10 @@ export const ROLE_TO_CODE: Readonly<Record<string, RoleCode>> = {
   row: "row",
   cell: "cel",
   gridcell: "cel",
+  // Chrome's names for tables it takes for layout (small ones, mostly).
+  LayoutTable: "tbl",
+  LayoutTableRow: "row",
+  LayoutTableCell: "cel",
   columnheader: "cel",
   rowheader: "cel",
   navigation: "nav",

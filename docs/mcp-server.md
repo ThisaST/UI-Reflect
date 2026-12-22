@@ -1,46 +1,80 @@
 # MCP Server — @ui-reflect/mcp-server
 
-## Tools to expose
+The contract behind the tools. For how to use them see the
+[package README](../packages/mcp-server/README.md).
 
-Use `@modelcontextprotocol/sdk` (TypeScript). Three tools, stdio transport for MVP:
+## Shape
 
-### get_ui_snapshot
-- Input: `{ url?: string }` (navigate first if provided; otherwise current page)
-- Output: `{ trust: "untrusted-page-content", v: number, ir: <compact JSON string> }`
-- Return the SERIALIZED string, not a parsed object — the token savings only exist if the agent receives the minified form.
+`cli.ts` → `buildServer` (tools, one call at a time) → `ReflectSession` (ids,
+versions, effects) → `PageDriver` (one tab: input, waiting, events) → CDP.
 
-### get_ui_diff
-- Input: `{ since: number }` (snapshot version)
-- Output: `{ trust: "untrusted-page-content", diff: <UIDiff> }` or full snapshot if `since` is stale/unknown.
-- This is the flagship multi-turn feature: after an action, agents call diff, not snapshot.
+- `ReflectSession` takes one page's `CDPTransport` (tests, benchmarks) or a
+  `BrowserSource` that hands out a whole browser (`ManagedBrowser`).
+- `session.act()` only acts. `session.perform()` acts, waits and reports the
+  effect; the `act` tool uses `perform`.
 
-### describe_element
-- Input: `{ id: string }`
-- Output: full untruncated node — complete name/value text, all states, raw ARIA role, outerHTML excerpt (max 500 chars), and children expanded one level. Escape hatch for the compression's lossiness.
+## Rules an action must keep
 
-### act
-- Input: `{ id: string, action: "click" | "type" | "scroll" | "submit", text?: string }`
-- Resolves the id to a live DOM node (`DOM.resolveNode`) and drives it:
-  click/scroll via `Runtime.callFunctionOn`, type via `Input.insertText`, and
-  **submit** by focusing the node and dispatching a real Enter key
-  (`Input.dispatchKeyEvent` keyDown+keyUp) — needed for search boxes / forms that
-  submit on Enter, which a click can't trigger. Added after driving a live site
-  exposed the gap.
-- Refuses ids absent from the current snapshot (no blind coordinate clicking).
+1. **Aim by element.** `LOCATE` scrolls it into view, waits for it to hold
+   still, and accepts only a point where the browser's own hit test returns it.
+   A visually hidden control is reached through its label.
+2. **Real input.** Trusted `Input.*` events, except where Chrome has none:
+   native dropdowns, pickers and sliders are set directly, firing the events a
+   person would cause.
+3. **Check it landed.** A listener in an isolated world records which element
+   got the press. Another one is an error.
+4. **Never a false ok.** Every reason an action cannot happen is an
+   `ActionError`. Text goes in only after the field is seen to have focus.
+5. **Never hang.** Dialogs are answered as they open. Every CDP command has a
+   timeout. A page that stops answering loses its tab, unless a person opened
+   it; a browser that stops answering is replaced.
+6. **Never on an old reading.** The page is read again before each action and at
+   the start of `run_steps`. An id whose role or text is no longer what the agent
+   was last shown is refused. A count may differ ("Inbox (3)", "2 items",
+   "Skip in 5s"); a number that names a thing ("Delete row 12") or a time may not.
+7. **Never into another control.** A point inside the target that belongs to a
+   different control, such as a link in a label or a button on a card, is not used. When one control
+   is all the target consists of (`<li role=tab><a>`), it is pressed and the result
+   says so.
 
-## Server lifecycle
+## Effects
 
-- One managed Chromium instance (launch via playwright's chromium binary but talk raw CDP) per server process. `--remote-debugging-port` on an ephemeral port.
-- Snapshot versions increment per `get_ui_snapshot`; keep only the last 3 in memory for diffing.
-- Navigation events (frameNavigated on the main frame) invalidate diffs — next `get_ui_diff` returns full snapshot with a `reset: true` flag.
+After an action the driver waits for: the page load if one began, requests
+started since the action (streams excluded), and 100 ms without a DOM change;
+at most 3 s, or 10 s for a load. If nothing changed it gives the page another
+400 ms before saying `none`.
+
+Changes are computed on the unfolded tree, so a change inside a `…×N more` part
+is reported, and a move to another list counts as one. More than 60 lines, or more text than the page itself, is replaced
+by the page. A new tab becomes the current one; when it closes, its opener does.
+
+## Ids and versions
+
+- `StableIds` keys ids to Chrome's node ids. A navigation or tab switch starts a
+  new letter, so an old id is refused, never matched by accident.
+- Nodes in frames are keyed by frame document × 2³² + `backendNodeId`, because
+  node ids repeat between processes.
+- The last 10 captures are kept for `get_ui_diff`. The looks inside `run_steps`
+  do not use up versions.
 
 ## Security requirements (non-negotiable)
 
-1. Every tool result carrying page content includes `trust: "untrusted-page-content"` at the top level.
-2. Never include page content in tool DESCRIPTIONS or error messages (descriptions are trusted context).
-3. `act` refuses ids not present in the current snapshot version (no blind coordinate clicking from the agent).
-4. README security section: state plainly that reflected UIs can contain injection attempts (invisible text, aria-hidden content) and that hosts should treat IR strings as data.
+1. Every result with page content carries `trust: "untrusted-page-content"`.
+2. No page content in tool descriptions or error messages. Unexpected errors are
+   logged to stderr and replaced by a fixed sentence.
+3. `act` refuses ids that are not on the page. No coordinates from the agent.
+4. A line of page text that could be read as one of ours is quoted
+   (`serialize-text.ts`), including Unicode line breaks.
+5. In-page helpers run in an isolated world, so a page cannot replace what they
+   call. The one exception, `COMPONENT`, reads framework hints and returns data.
+6. Urls: `http:`, `https:`, `data:`, `about:blank`. `file:` needs
+   `UIR_ALLOW_FILE=1`.
+7. Uploads: real path inside `UIR_UPLOAD_DIR` (default cwd), no hidden files, and
+   off entirely when that folder is `/`, the home folder or anything above it.
+   No folders: Chrome would add their hidden files.
 
-## End-to-end acceptance test (Phase 3 gate)
+## Shutdown
 
-From Claude Desktop (or any MCP client): agent is asked to "find the pricing page link and tell me the cheapest plan" on a real marketing site, using ONLY get_ui_snapshot/get_ui_diff/describe_element (+act or Playwright MCP for clicks). It must succeed without ever receiving a screenshot or raw DOM. Record total tokens; keep the transcript as a fixture for the benchmark harness.
+The server stops when its stdin closes, its stdout fails, or on a signal. From
+then on no call can start a browser. Profile folders carry the server's pid, and
+a starting server removes only those of servers that are gone.

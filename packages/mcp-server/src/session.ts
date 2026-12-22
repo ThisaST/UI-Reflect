@@ -1,18 +1,31 @@
 /**
- * ReflectSession — the stateful bridge between the MCP tools and one browser
- * session. Owns the snapshot store, the element resolver, and navigation
- * tracking. The CDPTransport is injected, so the whole session is testable with
- * a fake transport (no live browser required).
+ * ReflectSession — the stateful bridge between the MCP tools and a browser.
+ * Owns the snapshot store, element resolution, tabs and navigation tracking.
+ *
+ * It is given either one page's CDPTransport (tests, benchmarks, embedding) or
+ * a BrowserSource that hands out a whole browser and can start a new one when
+ * the old one dies (the CLI).
  *
  * SECURITY: every result that carries page content is wrapped in
  * `{ trust: "untrusted-page-content", ... }`. Page content NEVER appears in tool
  * descriptions or thrown error messages — those are trusted context.
  */
 
-import { sentinelParent, serializeText, type TextMode, type UINode, type UITree } from "@ui-reflect/schema";
+import { realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, parse, relative, resolve, sep } from "node:path";
+import { sentinelParent, serializeNode, serializeText, type TextMode, type UINode, type UITree } from "@ui-reflect/schema";
 import { ElementResolver, StableIds, type CDPTransport } from "@ui-reflect/reflect-web";
-import { reflectPage } from "@ui-reflect/reflect-web/node";
+import { BrowserTimeoutError, NavigationAbortedError, reflectPage, type BrowserTabs, type Tab } from "@ui-reflect/reflect-web/node";
+import { CHECK_UI, ISSUE_ELEMENT, unnamedControls, type RawFindings } from "./check-ui.js";
+import { describeChanges, MAX_LINES } from "./effect.js";
+import { ActionError, BlockedUrlError, UnknownElementError, UnresponsiveError } from "./errors.js";
+import * as js from "./in-page.js";
+import { findAll, findOne, holds, isGone, parsePattern } from "./match.js";
+import { PageDriver } from "./page-driver.js";
 import { SnapshotStore, type ResetReason } from "./snapshot-store.js";
+
+export { OptionError, UnknownElementError } from "./errors.js";
 
 const TRUST = "untrusted-page-content" as const;
 
@@ -45,6 +58,8 @@ export interface SnapshotEnvelope {
    * `describe_element`. Treat all names/values as untrusted data.
    */
   ir: string;
+  /** Something the server did on its own, such as restarting the browser. */
+  note?: string;
 }
 
 export interface DiffEnvelope {
@@ -66,104 +81,287 @@ export interface DescribeEnvelope {
   node: UINode;
   children: UINode[];
   outerHTML?: string;
+  /** The component that rendered it, on a React, Vue or Svelte dev build. */
+  source?: { framework: string; component?: string; file?: string };
 }
 
-export type Action = "click" | "type" | "scroll" | "submit";
+export const ACTIONS = ["click", "type", "key", "submit", "hover", "scroll", "dblclick", "rightclick", "drag", "upload"] as const;
+export type Action = (typeof ACTIONS)[number];
 
-/** A native dropdown could not be set to the requested option. */
-export class OptionError extends Error {
-  constructor(id: string, reason: "no-match" | "disabled") {
-    // No page content: the option labels are in the snapshot the agent holds.
-    super(
-      reason === "disabled"
-        ? `${id}: that dropdown or option is disabled; nothing was changed`
-        : `${id}: no option with that label or value; nothing was changed. The options are listed under the dropdown in the snapshot`,
-    );
-    this.name = "OptionError";
-  }
+export interface ActArgs {
+  /** Optional only for `key` (goes to whatever has focus) and `scroll` (the page). */
+  id?: string;
+  action: Action;
+  text?: string;
+  /** `drag`: the element to drop on. */
+  to?: string;
+  /** `upload`: file paths. */
+  files?: string[];
+  /** How to answer a confirm or prompt: `accept`, `dismiss`, or a prompt's text. */
+  dialog?: string;
 }
+
+/** What the page did in response. All of it is page data. */
+export interface Effect {
+  trust: typeof TRUST;
+  v: number;
+  /** Set when the address changed. */
+  url?: string;
+  /** Lines that appeared (+), changed (~) and went away (-); "none" when nothing did. */
+  changes?: string;
+  /** The whole page instead, after a navigation or a change too big to list. */
+  page?: string;
+  /** Changes the page had already made by itself before this action. */
+  earlier?: string;
+  /** Dialogs, console errors, failed requests and downloads. */
+  events?: string[];
+  /** Requests still running when we stopped waiting. */
+  stillLoading?: number;
+  /** After a key press: the element that has keyboard focus. */
+  focus?: string;
+  note?: string;
+}
+
+export type ActEnvelope = { ok: true; expanded?: string } & Effect;
 
 /**
- * Runs in the page. A native `<select>` ignores both `option.click()` and
- * `Input.insertText` (whose text then lands in the last edited field), so set
- * the option directly and fire the events a user's choice would.
- *
- * With `text`, picks the option with that label or value. Without it (a click),
- * `this` must be the option itself. Returns null for anything else.
+ * A name without the parts that count or tick: "(3)", "60s", "50%", and "1 item"
+ * like "2 items". A number after a word names a thing ("Delete row 12") and
+ * stays, as does a time of day, which may be what is being booked.
  */
-const PICK_OPTION = `function(text){
-  const select = this.closest && this.closest("select");
-  const byClick = text === undefined;
-  if (!select || (byClick && this.localName !== "option")) return null;
-  let option = this;
-  if (!byClick) {
-    const want = text.trim(), options = [...select.options];
-    const find = (test) => { const hits = options.filter(test); return hits.find((o) => !o.matches(":disabled")) || hits[0]; };
-    option = find((o) => o.label.trim() === want) || find((o) => o.value === want) ||
-      find((o) => o.label.trim().toLowerCase() === want.toLowerCase());
-    if (!option) return "no-match";
-  }
-  if (select.matches(":disabled") || option.matches(":disabled")) return "disabled";
-  select.scrollIntoView({block:"center"});
-  select.focus();
-  if (select.multiple && byClick) option.selected = !option.selected;
-  else if (option.selected && select.selectedOptions.length === 1) return "ok";
-  else select.selectedIndex = option.index;
-  select.dispatchEvent(new Event("input", {bubbles:true, composed:true}));
-  select.dispatchEvent(new Event("change", {bubbles:true}));
-  return "ok";
-}`;
-
-export class UnknownElementError extends Error {
-  constructor(public readonly id: string) {
-    // No page content — just the id, which the agent already holds.
-    super(`element id not present in the current snapshot: ${id}`);
-    this.name = "UnknownElementError";
-  }
+export function withoutCounters(name: string): string {
+  return name
+    .replace(/[([]\s*\d[\d.,]*\s*[kKmM+]?\s*[)\]]/g, " ")
+    .replace(/(?<![\p{L}\p{N}\-#.:])(?:\d+ ?(?:ms|s|sec|m|min|h|hr|d)\b|\d+(?:[.,]\d+)? ?%)/gu, " ")
+    .replace(/[([]\s*[)\]]/g, " ")
+    .replace(/^\s*\d{1,3}(?:[.,]\d{3})*(?:[.,]\d)?[kKmM+]?\s+(\p{Ll}+?)s?\s*$/u, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
 }
+
+/** Some pages reorder while dragging and ignore the drop, so this alone is no failure. */
+const NOT_DROPPED = "the page did not accept the drop itself; what changed came from the dragging, so check that it is what you wanted";
+
+export const STEP_ACTIONS = [...ACTIONS, "open", "back", "forward", "reload", "check"] as const;
+
+export interface Step {
+  do?: (typeof STEP_ACTIONS)[number];
+  /** The element: `#id` or its snapshot line. */
+  on?: string;
+  text?: string;
+  to?: string;
+  files?: string[];
+  dialog?: string;
+  /** Must become true. */
+  expect?: string[];
+  /** Must be, or become, absent. */
+  gone?: string[];
+  /** The address must come to contain this. */
+  url?: string;
+}
+
+export type StepsEnvelope = { ok: boolean; ran: number; failed?: { step: number; why: string; closest?: string[] }; already?: string[] } & Effect;
+
+export interface SessionOptions {
+  /** Allow `file:` urls. Default false. */
+  allowFile?: boolean;
+  /** `upload` may only use files under this folder. Default: the working directory. */
+  uploadDir?: string;
+  /** Give up on an unresponsive page after this long. */
+  timeoutMs?: number;
+}
+
+/** Hands out a connected browser, starting or restarting it when needed. */
+export interface BrowserSource {
+  acquire(): Promise<BrowserTabs>;
+}
+
+interface Read {
+  tree: UITree;
+  backendIds: Map<string, number>;
+}
+
+const MAX_WAIT_MS = 30_000;
+const DEFAULT_WAIT_MS = 5_000;
 
 export class ReflectSession {
   private store = new SnapshotStore();
   private resolver = new ElementResolver();
   /** Keeps a node's id the same from one capture to the next. */
   private ids = new StableIds();
-  private navWired = false;
   /**
    * Parent ids whose `…×N more` collapse the agent has lifted by acting on the
    * sentinel. Cleared on main-frame navigation: an id never outlives its page.
    */
   private expanded = new Set<string>();
+  /** The latest read with no list folded. Everything on the page is in here. */
+  private full: Read | undefined;
+  /** The page as the agent was last shown it. Reads it never saw do not count. */
+  private told: UITree | undefined;
+  private lastUrl = "";
 
-  constructor(private readonly transport: CDPTransport) {}
+  private readonly drivers = new WeakMap<CDPTransport, PageDriver>();
+  private driver: PageDriver | undefined;
+  private tabs: BrowserTabs | undefined;
+  private tab: Tab | undefined;
+  /** Tabs that opened by themselves since we last looked. */
+  private opened: Tab[] = [];
+  private notes: string[] = [];
 
-  /** Subscribe to main-frame navigations (diffs across them reset). */
-  private wireNavigation(): void {
-    if (this.navWired) return;
-    this.navWired = true;
-    this.transport.on("Page.frameNavigated", (params) => {
-      const frame = (params as { frame?: { parentId?: string } })?.frame;
-      // Only the main frame (no parent) invalidates the whole session.
-      if (frame && !frame.parentId) {
-        this.store.markNavigated();
-        this.resolver.invalidateAll();
-        this.ids.navigated();
-        this.expanded.clear();
+  constructor(
+    private readonly source: CDPTransport | BrowserSource,
+    private readonly opts: SessionOptions = {},
+  ) {}
+
+  // ---- which page are we on ------------------------------------------------
+
+  /** Everything known about the old page is void. */
+  private reset(): void {
+    this.told = undefined;
+    this.store.markNavigated();
+    this.resolver.invalidateAll();
+    this.ids.navigated();
+    this.expanded.clear();
+    this.full = undefined;
+  }
+
+  private driverFor(t: CDPTransport): PageDriver {
+    let d = this.drivers.get(t);
+    if (!d) {
+      const driver = new PageDriver(t, this.opts.timeoutMs);
+      d = driver;
+      this.drivers.set(t, driver);
+      t.on("Page.frameNavigated", (params, sid) => {
+        const frame = (params as { frame?: { parentId?: string } })?.frame;
+        // Only the main frame (no parent) invalidates the whole session.
+        if (frame && !frame.parentId && !sid && this.driver === driver) this.reset();
+      });
+    }
+    return d;
+  }
+
+  private use(tab: Tab): void {
+    if (this.tab === tab && this.driver) return;
+    this.tab = tab;
+    this.driver = this.driverFor(tab.transport);
+    this.lastUrl = "";
+    this.reset();
+  }
+
+  /** The page to work on now, on a browser that is alive. */
+  private async page(): Promise<PageDriver> {
+    if (!("acquire" in this.source)) {
+      this.driver ??= this.driverFor(this.source);
+      await this.driver.start();
+      return this.driver;
+    }
+    const tabs = await this.source.acquire();
+    if (tabs !== this.tabs) {
+      if (this.tabs) this.notes.push("the browser had closed and was started again on an empty page; open your url again");
+      this.tabs = tabs;
+      this.opened = [];
+      tabs.onOpened((t) => {
+        if (this.tabs !== tabs) return;
+        this.opened.push(t);
+        // Listen at once: a dialog in the new tab can freeze the one that opened it.
+        void this.driverFor(t.transport).start().catch(() => {});
+      });
+      this.use(tabs.list()[0] ?? (await tabs.open()));
+    }
+    if (this.driver?.dead) {
+      const old = this.tab!;
+      let next: Tab;
+      try {
+        next = await tabs.open();
+      } catch (e) {
+        if (!tabs.connected) return this.page(); // the whole browser is stuck: get another
+        throw e;
       }
+      this.use(next);
+      this.opened = [];
+      tabs.abandon(old);
+      this.notes.push("the page had stopped answering, so an empty tab was opened instead");
+    } else if (!tabs.has(this.tab!)) {
+      const gone = this.tab!;
+      const next = tabs.list().find((t) => t.targetId === gone.openerId) ?? tabs.list().at(-1) ?? (await tabs.open());
+      this.opened = this.opened.filter((t) => t !== next);
+      this.use(next);
+      this.notes.push("the tab closed; this is the one before it");
+    }
+    try {
+      await this.driver!.start();
+    } catch (e) {
+      if (tabs.has(this.tab!) && !this.driver!.dead) throw e;
+      return this.page(); // it went away while we were connecting
+    }
+    return this.driver!;
+  }
+
+  private takeNote(): { note?: string } {
+    const note = [...new Set(this.notes)].join(". ");
+    this.notes = [];
+    return note ? { note } : {};
+  }
+
+  // ---- reading --------------------------------------------------------------
+
+  private checkUrl(url: string): void {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      throw new BlockedUrlError("other");
+    }
+    if (u.protocol === "file:") {
+      if (!this.opts.allowFile) throw new BlockedUrlError("file");
+    } else if (!["http:", "https:", "data:"].includes(u.protocol) && url !== "about:blank") throw new BlockedUrlError("other");
+  }
+
+  /** Look at the page without using up a snapshot version. */
+  private async read(args: SnapshotArgs = {}): Promise<Read> {
+    if (args.url) this.checkUrl(args.url);
+    let d = await this.page();
+    if (args.url && this.tab && !this.tab.ours) {
+      // Attached to a person's browser: leave the page they have open alone.
+      this.use(await this.tabs!.open());
+      d = await this.page();
+    }
+    if (args.url) {
+      // A new page does not need the old one: if that is stuck, or crashed and
+      // Chrome has not said so yet, go on in a fresh tab.
+      try {
+        await d.t.send("Page.enable");
+      } catch (e) {
+        if (!d.dead) throw e;
+        d = await this.page();
+      }
+    }
+    const mark = d.mark();
+    const r = await reflectPage(d.t, {
+      url: args.url,
+      spatial: args.spatial,
+      settle: () => d.settle(mark),
+      expand: this.expanded,
+      ids: this.ids,
+      frames: d.frames,
+      full: true,
     });
+    this.full = r.full!;
+    if (d.frames.skipped) this.notes.push(`${d.frames.skipped} frames were left out; the page has too many`);
+    return r;
+  }
+
+  private record(r: Read): UITree {
+    const v = this.store.record(r.tree, r.backendIds);
+    this.resolver.update(r.backendIds, v);
+    this.told = this.full!.tree;
+    return this.store.current!.tree;
   }
 
   private async capture(args: SnapshotArgs): Promise<UITree> {
-    this.wireNavigation();
-    const { tree, backendIds } = await reflectPage(this.transport, {
-      url: args.url,
-      spatial: args.spatial,
-      settleMs: args.url ? 500 : 0,
-      expand: this.expanded,
-      ids: this.ids,
-    });
-    const v = this.store.record(tree, backendIds);
-    this.resolver.update(backendIds, v);
-    return this.store.current!.tree;
+    const tree = this.record(await this.read(args));
+    this.lastUrl = await this.driver!.url();
+    return tree;
   }
 
   /** get_ui_snapshot — full compact IR of the current (or navigated) page. */
@@ -177,6 +375,7 @@ export class ReflectSession {
       v: tree.v,
       fmt: "text",
       ir: serializeText(tree, { refs: true, text: args.text ?? "bare" }),
+      ...this.takeNote(),
     };
   }
 
@@ -211,98 +410,539 @@ export class ReflectSession {
 
   /** describe_element — full untruncated detail for one node. */
   async describe(id: string): Promise<DescribeEnvelope> {
-    const cur = this.store.current;
-    if (!cur) throw new Error("no snapshot recorded yet — call get_ui_snapshot first");
-    const node = cur.tree.nodes.find((n) => n.id === id);
+    if (!this.store.current) throw new ActionError("no snapshot recorded yet — call get_ui_snapshot first");
+    // The full tree first: the stored one has long text cut short.
+    const tree = this.full?.tree.nodes.some((n) => n.id === id) ? this.full.tree : this.store.current.tree;
+    const node = tree.nodes.find((n) => n.id === id);
     if (!node) throw new UnknownElementError(id);
-
-    const children = (node.ch ?? [])
-      .map((cid) => cur.tree.nodes.find((n) => n.id === cid))
-      .filter((n): n is UINode => !!n);
+    const children = (node.ch ?? []).map((cid) => tree.nodes.find((n) => n.id === cid)).filter((n): n is UINode => !!n);
 
     let outerHTML: string | undefined;
-    const backendId = this.resolver.resolveBackendId(id);
-    if (backendId !== undefined) {
+    let source: DescribeEnvelope["source"];
+    const d = await this.page();
+    const encoded = this.encoded(id);
+    const at = encoded !== undefined ? d.frames.decode(encoded) : undefined;
+    if (at) {
       try {
-        const res = await this.transport.send<{ outerHTML: string }>("DOM.getOuterHTML", {
-          backendNodeId: backendId,
-        });
+        const res = await d.t.send<{ outerHTML: string }>("DOM.getOuterHTML", { backendNodeId: at.backendNodeId }, at.frame.sessionId);
         outerHTML = res.outerHTML.slice(0, 500);
-      } catch {
+        source = (await d.call<DescribeEnvelope["source"]>(await d.resolve(encoded!, id, false), js.COMPONENT)).value ?? undefined;
+      } catch (e) {
+        if (e instanceof UnresponsiveError) throw e;
         // Node may be gone; describe still returns the IR-level detail.
       }
     }
-    return { trust: TRUST, node, children, outerHTML };
+    return { trust: TRUST, node, children, outerHTML, ...(source ? { source } : {}) };
+  }
+
+  // ---- acting ----------------------------------------------------------------
+
+  private encoded(id: string): number | undefined {
+    return this.resolver.resolveBackendId(id) ?? this.full?.backendIds.get(id);
+  }
+
+  private known(id: string | undefined, what: string): number {
+    if (id === undefined) throw new ActionError(`${what} needs an id`);
+    const clean = id.replace(/^#/, "");
+    const n = this.encoded(clean);
+    if (n === undefined) throw new UnknownElementError(id);
+    return n;
+  }
+
+  /** Name whatever is in the way by an id the agent knows. */
+  private readonly nameOf = (encoded: number[]): string => {
+    for (const e of encoded) {
+      for (const [id, b] of this.full?.backendIds ?? []) if (b === e && id !== "root") return `#${id}`;
+    }
+    return "another element (one without an id in the snapshot)";
+  };
+
+  private uploadPaths(files: string[] | undefined): string[] {
+    if (!files?.length) throw new ActionError("upload needs files: a list of file paths");
+    const real = (p: string) => {
+      try {
+        return realpathSync(p);
+      } catch {
+        throw new ActionError("no such file to upload");
+      }
+    };
+    const root = real(this.opts.uploadDir ?? process.cwd());
+    // A client may start the server in / or the home folder, which is no limit at all.
+    const inside = relative(root, real(homedir()));
+    if (root === parse(root).root || !(inside.startsWith("..") || isAbsolute(inside))) {
+      throw new ActionError("uploads are off because the server runs in a folder that holds everything; start it with UIR_UPLOAD_DIR set to the folder files may come from");
+    }
+    return files.map((f) => {
+      const path = real(resolve(root, f));
+      const rel = relative(root, path);
+      if (rel.startsWith("..") || isAbsolute(rel)) throw new ActionError("that file is outside the folder uploads may come from (the server's working directory, or UIR_UPLOAD_DIR)");
+      if (rel.split(sep).some((s) => s.startsWith("."))) throw new ActionError("hidden files (such as .env) are never uploaded");
+      // Chrome would add everything in a folder, hidden files included.
+      if (!statSync(path).isFile()) throw new ActionError("only files can be uploaded, not folders; list the files");
+      return path;
+    });
+  }
+
+  /** Do one thing to the page. Returns a note when it was not quite ordinary. */
+  private async execute(d: PageDriver, a: ActArgs): Promise<string | undefined> {
+    const id = a.id?.replace(/^#/, "");
+    const label = id ?? "the page";
+    switch (a.action) {
+      case "click":
+      case "dblclick":
+      case "rightclick":
+        return await d.pointer(this.known(a.id, a.action), label, a.action, this.nameOf);
+      case "hover":
+        await d.hover(this.known(a.id, "hover"), label, this.nameOf);
+        return;
+      case "drag": {
+        const to = this.known(a.to, "drag needs `to`, which");
+        const taken = await d.drag(this.known(a.id, "drag"), to, [label, a.to!.replace(/^#/, "")], this.nameOf);
+        return taken ? undefined : NOT_DROPPED;
+      }
+      case "upload":
+        await d.upload(this.known(a.id, "upload"), label, this.uploadPaths(a.files), this.nameOf);
+        return;
+      case "scroll": {
+        const how = a.text?.trim().toLowerCase();
+        if (how && !["up", "down", "left", "right", "top", "bottom"].includes(how)) throw new ActionError("scroll takes text up, down, left, right, top or bottom, or no text to bring the id into view");
+        if (!how && !a.id) throw new ActionError("scroll needs an id, or text such as down");
+        const moved = await d.scroll(a.id ? this.known(a.id, "scroll") : undefined, label, how || undefined);
+        return moved ? undefined : "already at the end; nothing scrolled";
+      }
+      case "submit":
+        // Focus the element, then press Enter — submits a search box / form the way
+        // a keyboard user would (implicit form submission), which a click can't do.
+        await d.focus(this.known(a.id, "submit"), label);
+        await d.press("Enter");
+        return;
+      case "key":
+        if (!a.text) throw new ActionError("key needs text, such as Enter, Escape or Control+a");
+        if (a.id) await d.focus(this.known(a.id, "key"), label);
+        await d.press(a.text);
+        return;
+      case "type": {
+        if (a.text === undefined) throw new ActionError('type needs text (use "" to clear the field)');
+        const odd = await d.type(this.known(a.id, "type"), label, a.text);
+        return odd ? "the field does not hold exactly what was typed (the page or the field's own rules changed it)" : undefined;
+      }
+    }
+  }
+
+  /** Lift the collapse a `…×N more` sentinel stands for; false for any other id. */
+  private expand(id: string | undefined): string | undefined {
+    const clean = id?.replace(/^#/, "") ?? "";
+    const parent = sentinelParent(clean);
+    if (parent === undefined) return undefined;
+    if (!this.store.current?.tree.nodes.some((n) => n.id === clean)) throw new UnknownElementError(clean);
+    this.expanded.add(parent);
+    return parent;
   }
 
   /**
    * act — perform an action on a node addressed by id. Refuses ids absent from
-   * the current snapshot version (no blind coordinate clicking).
+   * the current snapshot version (no blind coordinate clicking). Returns as soon
+   * as the action is done; {@link perform} also waits and reports the effect.
    */
   async act(id: string, action: Action, text?: string): Promise<{ ok: true; expanded?: string }> {
     // A `…×N more` sentinel is not a DOM node: acting on it lifts the collapse,
     // so the NEXT snapshot (or diff) lists every item of that parent.
-    const parent = sentinelParent(id);
-    if (parent !== undefined) {
-      if (!this.store.current?.tree.nodes.some((n) => n.id === id)) throw new UnknownElementError(id);
-      this.expanded.add(parent);
-      return { ok: true, expanded: parent };
-    }
-    if (!this.resolver.has(id)) throw new UnknownElementError(id);
-    const backendId = this.resolver.resolveBackendId(id)!;
-
-    const { object } = await this.transport.send<{ object: { objectId?: string } }>(
-      "DOM.resolveNode",
-      { backendNodeId: backendId },
-    );
-    const objectId = object.objectId;
-    if (!objectId) throw new Error(`could not resolve a live DOM node for ${id}`);
-
-    if (action === "scroll") {
-      await this.callOn(objectId, "function(){this.scrollIntoView({block:'center'});}");
-    } else if (action === "click") {
-      if (await this.pickOption(id, objectId)) return { ok: true };
-      await this.callOn(objectId, "function(){this.scrollIntoView({block:'center'});this.click();}");
-    } else if (action === "submit") {
-      // Focus the element, then press Enter — submits a search box / form the way
-      // a keyboard user would (implicit form submission), which a click can't do.
-      await this.callOn(objectId, "function(){this.focus&&this.focus();}");
-      await this.pressEnter();
-    } else {
-      if (await this.pickOption(id, objectId, text ?? "")) return { ok: true };
-      // type: focus + select existing, then insert text via the input pipeline.
-      await this.callOn(objectId, "function(){this.focus&&this.focus();this.select&&this.select();}");
-      await this.transport.send("Input.insertText", { text: text ?? "" });
-    }
+    const expanded = this.expand(id);
+    if (expanded !== undefined) return { ok: true, expanded };
+    if (this.encoded(id.replace(/^#/, "")) === undefined) throw new UnknownElementError(id);
+    await this.execute(await this.page(), { id, action, text: text ?? (action === "type" ? "" : undefined) });
     return { ok: true };
   }
 
-  /** Set a native dropdown. False when the element is not a select or option. */
-  private async pickOption(id: string, objectId: string, text?: string): Promise<boolean> {
-    const { result } = await this.transport.send<{ result?: { value?: unknown } }>("Runtime.callFunctionOn", {
-      objectId,
-      functionDeclaration: PICK_OPTION,
-      arguments: text === undefined ? [] : [{ value: text }],
-      returnByValue: true,
-    });
-    const outcome = result?.value;
-    if (outcome === "no-match" || outcome === "disabled") throw new OptionError(id, outcome);
-    return outcome === "ok";
+  /** act, then wait for the page to react and say what it did. */
+  async perform(a: ActArgs): Promise<ActEnvelope> {
+    const parent = this.expand(a.id);
+    if (parent !== undefined) {
+      const tree = await this.capture({});
+      // Send just the list that was opened, not the page around it.
+      const list = tree.nodes.some((n) => n.id === parent) ? serializeText({ ...tree, root: parent }, { refs: true, text: "bare" }) : serializeText(tree, { refs: true, text: "bare" });
+      return { ok: true, expanded: parent, trust: TRUST, v: tree.v, page: list };
+    }
+    const d = await this.page();
+    // Something may have to be known first: an id is only valid once seen.
+    const seen = this.told;
+    if (!this.full && (a.id !== undefined || a.to !== undefined)) throw new UnknownElementError((a.id ?? a.to)!);
+    for (const id of [a.id, a.to]) if (id !== undefined) this.known(id, a.action);
+    // Look again first, so what the page did on its own is not taken for the
+    // effect of this action, and an id is not used for something it no longer is.
+    const { tree } = await this.read();
+    const earlier = seen ? describeChanges(seen, this.full!.tree, tree) : "";
+    for (const id of [a.id, a.to]) if (id !== undefined && seen) this.sameThing(id, seen);
+    const before = this.moment(d);
+    d.answerDialogsWith(a.dialog);
+    try {
+      const note = await this.execute(d, a);
+      if (note) this.notes.push(note);
+      const effect = await this.effect(before, a.action === "key");
+      if (note === NOT_DROPPED && effect.changes === "none") throw new ActionError(`${a.to!.replace(/^#/, "")} did not accept the drop, and nothing changed`);
+      return { ok: true, ...(earlier && effect.changes !== undefined ? { earlier: earlier.split("\n").length > 20 ? "many lines; take a snapshot to see them" : earlier } : {}), ...effect };
+    } finally {
+      // Only now: a page may ask a moment after the click.
+      d.answerDialogsWith(undefined);
+    }
   }
 
-  private async callOn(objectId: string, functionDeclaration: string): Promise<void> {
-    await this.transport.send("Runtime.callFunctionOn", { objectId, functionDeclaration });
+  /**
+   * Pages reuse elements: the button read as "Delete Ada" can say "Delete Bob"
+   * by the time it is pressed. Counters and clocks may differ, see {@link withoutCounters}.
+   */
+  private sameThing(id: string, seen: UITree): void {
+    const clean = id.replace(/^#/, "");
+    const find = (t: UITree) => t.nodes.find((n) => n.id === clean);
+    const was = find(seen);
+    const now = find(this.full!.tree);
+    if (!now) throw new ActionError(`${clean} is no longer on the page (it was removed or re-created); take a new snapshot or diff to get its current id`);
+    const face = (n: UINode) => `${n.role} ${withoutCounters(n.name ?? "")}`;
+    if (was && face(was) !== face(now)) throw new ActionError(`${clean} says something else now than when you last read the page; nothing was done. Take a new snapshot or diff and decide again. If it changes all the time, use run_steps with its fixed part, such as btn "Pay*"`);
   }
 
-  /** Dispatch a real Enter keydown+keyup to the focused element. */
-  private async pressEnter(): Promise<void> {
-    const key = {
-      key: "Enter",
-      code: "Enter",
-      windowsVirtualKeyCode: 13,
-      nativeVirtualKeyCode: 13,
+  private moment(d: PageDriver) {
+    return { mark: d.mark(), driver: d, full: this.full, generation: this.ids.generation, url: this.lastUrl };
+  }
+
+  /** Wait for the page to react; move to a tab the action opened. */
+  private async react(mark: number): Promise<number> {
+    let pending = 0;
+    let d = this.driver!;
+    try {
+      pending = await d.settle(mark);
+    } catch (e) {
+      // The tab may have closed itself; page() below moves to another.
+      if (!this.tabs || (this.tabs.has(this.tab!) && this.tabs.connected)) throw e;
+    }
+    await this.tabs?.settled();
+    const fresh = this.opened.filter((t) => this.tabs!.has(t)).at(-1);
+    this.opened = [];
+    if (fresh) {
+      this.use(fresh);
+      this.notes.push("this opened a new tab, which is now the current one");
+    }
+    d = await this.page();
+    if (fresh) {
+      await d.firstLoad();
+      pending = await d.settle(0);
+    }
+    return pending;
+  }
+
+  /** Compare the page with an earlier moment and describe the difference. */
+  private async effect(before: ReturnType<ReflectSession["moment"]>, focus = false): Promise<Effect> {
+    let pending = await this.react(before.mark);
+    let r = await this.read();
+    const stayed = () => this.driver === before.driver && this.ids.generation === before.generation && !!before.full;
+    let changes = stayed() ? describeChanges(before.full!.tree, this.full!.tree, r.tree) : undefined;
+    if (changes === "" && (await this.driver!.nextChange(400))) {
+      // Slow starters: a debounce or a timer that had not fired yet.
+      pending = await this.react(before.mark);
+      r = await this.read();
+      changes = stayed() ? describeChanges(before.full!.tree, this.full!.tree, r.tree) : undefined;
+    }
+    const tree = this.record(r);
+    const url = await this.driver!.url();
+    const page = serializeText(tree, { refs: true, text: "bare" });
+    const small = changes !== undefined && changes.split("\n").length <= MAX_LINES && changes.length < page.length;
+    const events = this.eventList(before.driver.since(before.mark), this.driver === before.driver ? [] : this.driver!.since(0));
+    const focused = focus ? await this.focusedId() : undefined;
+    const out: Effect = {
+      trust: TRUST,
+      v: tree.v,
+      ...(url !== before.url ? { url } : {}),
+      ...(small ? { changes: changes || "none" } : { page }),
+      ...(events.length ? { events } : {}),
+      ...(pending > 0 ? { stillLoading: pending } : {}),
+      ...(focused ? { focus: focused } : {}),
+      ...this.takeNote(),
     };
-    await this.transport.send("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", ...key });
-    await this.transport.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+    this.lastUrl = url;
+    return out;
+  }
+
+  private async focusedId(): Promise<string | undefined> {
+    const d = this.driver!;
+    try {
+      const contextual = await d.t.send<{ result?: { objectId?: string } }>("Runtime.evaluate", {
+        expression: "(()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e})()",
+      });
+      if (!contextual.result?.objectId) return undefined;
+      const { node } = await d.t.send<{ node: { backendNodeId: number } }>("DOM.describeNode", { objectId: contextual.result.objectId });
+      for (const [id, b] of this.full?.backendIds ?? []) if (b === node.backendNodeId && id !== "root") return `#${id}`;
+    } catch {
+      // Only a convenience.
+    }
+    return undefined;
+  }
+
+  private eventList(...lists: { text: string; kind: string }[][]): string[] {
+    const counts = new Map<string, number>();
+    for (const e of lists.flat()) {
+      const line = e.kind === "download" ? `download started (not saved): ${e.text}` : e.text;
+      counts.set(line, (counts.get(line) ?? 0) + 1);
+    }
+    const all = [...counts].map(([t, n]) => (n > 1 ? `${t} (×${n})` : t));
+    return all.length > 8 ? [...all.slice(0, 8), `… ${all.length - 8} more`] : all;
+  }
+
+  // ---- several steps in one call ------------------------------------------------
+
+  /** Run steps in order, checking as it goes. Stops at the first that fails. */
+  async steps(steps: Step[], waitMs = DEFAULT_WAIT_MS): Promise<StepsEnvelope> {
+    const limit = Math.min(Math.max(waitMs, 0), MAX_WAIT_MS);
+    // Reject a malformed plan before touching anything.
+    for (const s of steps) {
+      for (const p of [s.on, s.to, ...(s.expect ?? []), ...(s.gone ?? [])]) if (p !== undefined) parsePattern(p);
+      if (s.do === "open") this.checkUrl(s.text ?? "");
+    }
+    // An action that was left out must not pass for a check.
+    const lost = steps.findIndex((s) => (!s.do || s.do === "check") && [s.text, s.to, s.files, s.dialog].some((x) => x !== undefined));
+    if (lost !== -1) throw new ActionError(`step ${lost + 1} has text, to, files or dialog but no action; add do, such as "type"`);
+    // `on` without an action can only mean "this should be there".
+    steps = steps.map((s) => (s.on !== undefined && (!s.do || s.do === "check") ? { ...s, expect: [s.on, ...(s.expect ?? [])] } : s));
+    const idle = steps.findIndex((s) => (!s.do || s.do === "check") && !s.expect?.length && !s.gone?.length && s.url === undefined);
+    if (idle !== -1) throw new ActionError(`step ${idle + 1} neither does nor checks anything; give it do, expect, gone or url`);
+    let d = await this.page();
+    const seen = this.told;
+    const before = { ...this.moment(d), ...(seen && this.full ? { full: { ...this.full, tree: seen } } : {}) };
+    // What we hold may be old; no check and no aim may rest on it.
+    await this.read();
+    // Ids stand for what they were read as. Later steps may well change that.
+    for (const s of steps) {
+      for (const p of [s.on, s.to]) if (seen && p && /^#[a-z]+\d+$/.test(p.trim())) this.sameThing(p.trim(), seen);
+    }
+    const already: string[] = [];
+    let ran = 0;
+    let failed: StepsEnvelope["failed"];
+    let navigated = false;
+
+    for (const [i, s] of steps.entries()) {
+      try {
+        const wanted = [...(s.expect ?? []), ...(s.gone ?? []).map((g) => `gone: ${g}`)];
+        if (s.do && s.do !== "check") {
+          d = await this.page();
+          const args: ActArgs = { action: "click", text: s.text, files: s.files, dialog: s.dialog };
+          if (s.on !== undefined) args.id = (await this.awaitOne(s.on, limit)).id;
+          if (s.to !== undefined) args.to = (await this.awaitOne(s.to, limit)).id;
+          // A check that was true beforehand proves nothing about this step.
+          if (s.url !== undefined && (await d.url()).includes(s.url)) already.push(`step ${i + 1}: url ${s.url}`);
+          for (const w of wanted) if (this.met(w)) already.push(`step ${i + 1}: ${w}`);
+          const mark = d.mark();
+          const was = this.full?.tree;
+          let undropped = false;
+          d.answerDialogsWith(s.dialog);
+          if (s.do === "open") {
+            await this.read({ url: s.text });
+            navigated = true;
+          } else {
+            if (s.do === "back" || s.do === "forward") {
+              if (!(await d.history(s.do === "back" ? -1 : 1))) throw new ActionError(`there is no page to go ${s.do} to`);
+              navigated = true;
+            } else if (s.do === "reload") {
+              await d.reload();
+              navigated = true;
+            } else {
+              const note = await this.execute(d, { ...args, action: s.do });
+              if (note) this.notes.push(`step ${i + 1}: ${note}`);
+              undropped = note === NOT_DROPPED;
+            }
+            await this.react(mark);
+            const { tree } = await this.read();
+            if (undropped && was && describeChanges(was, this.full!.tree, tree) === "") throw new ActionError("the page did not accept the drop, and nothing changed");
+          }
+        }
+        await this.awaitAll(wanted, s.url, limit);
+        ran++;
+      } catch (e) {
+        // Whatever went wrong, the steps before it happened: always say which.
+        const ours = e instanceof ActionError || e instanceof NavigationAbortedError || e instanceof BrowserTimeoutError;
+        if (!ours) console.error("ui-reflect: unexpected error in run_steps:", e);
+        if (e instanceof UnresponsiveError || !ours) navigated = true;
+        failed = { step: i + 1, why: ours ? (e as Error).message : "the browser could not do that (it may have closed or moved to another page)", ...(e instanceof NotMetError ? { closest: this.closest(e.pattern) } : {}) };
+        if (failed.closest?.length === 0) delete failed.closest;
+        break;
+      } finally {
+        d.answerDialogsWith(undefined);
+      }
+    }
+    const effect = await this.effect(navigated ? { ...before, full: undefined } : before);
+    return { ok: !failed, ran, ...(failed ? { failed } : {}), ...(already.length ? { already } : {}), ...effect };
+  }
+
+  private met(check: string): boolean {
+    const tree = this.full!.tree;
+    return check.startsWith("gone: ") ? isGone(tree, check.slice(6)) : holds(tree, check);
+  }
+
+  /** Keep looking until `test` passes or time is up. */
+  private async poll(limit: number, test: () => boolean | Promise<boolean>): Promise<boolean> {
+    const end = Date.now() + limit;
+    for (;;) {
+      if (this.full && (await test())) return true;
+      const left = end - Date.now();
+      if (left <= 0) return false;
+      await (await this.page()).nextChange(Math.min(left, 250));
+      await this.read();
+    }
+  }
+
+  private async awaitOne(on: string, limit: number): Promise<UINode> {
+    let hit: UINode | "none" = "none";
+    if (!(await this.poll(limit, () => (hit = findOne(this.full!.tree, on)) !== "none"))) throw new NotMetError(`nothing on the page fits ${on}`, on);
+    return hit as unknown as UINode;
+  }
+
+  private async awaitAll(checks: string[], url: string | undefined, limit: number): Promise<void> {
+    // All on one reading: "Saved" and then "Error" is not "Saved and Error".
+    const right = async () => checks.every((c) => this.met(c)) && (url === undefined || (await this.driver!.url()).includes(url));
+    if (checks.length + (url === undefined ? 0 : 1) === 0 || (await this.poll(limit, right))) return;
+    for (const c of checks) {
+      if (this.met(c)) continue;
+      const want = c.startsWith("gone: ") ? c.slice(6) : c;
+      const { count } = parsePattern(want);
+      const n = count === undefined ? 0 : findAll(this.full!.tree, parsePattern(want)).length;
+      throw c.startsWith("gone: ")
+        ? new ActionError(`still on the page after ${limit / 1000} s: ${want}`)
+        : new NotMetError(`not true after ${limit / 1000} s: ${want}${count === undefined ? "" : ` (found ${n})`}`, want);
+    }
+    throw new ActionError(url === undefined ? `never all true at the same time within ${limit / 1000} s` : `the address did not come to contain ${url} within ${limit / 1000} s`);
+  }
+
+  /** What is on the page that the pattern may have meant. */
+  private closest(src: string): string[] {
+    const tree = this.full?.tree;
+    const last = parsePattern(src).parts.at(-1)!;
+    if (!tree) return [];
+    const words = (last.name ?? last.words ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1);
+    const score = (n: UINode) => {
+      const text = `${n.name ?? ""} ${n.state?.val ?? ""}`.toLowerCase();
+      return words.filter((w) => text.includes(w)).length * 2 + (last.role && n.role === last.role ? 1 : 0);
+    };
+    return tree.nodes
+      .map((n) => ({ n, s: score(n) }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 4)
+      .map((x) => serializeNode(x.n));
+  }
+
+  // ---- layout check -----------------------------------------------------------------
+
+  /** Find visual bugs, optionally at several screen widths. */
+  async check(widths: number[] = []): Promise<{ trust: typeof TRUST; v: number; issues: string; note?: string }> {
+    const d = await this.page();
+    const found = new Map<string, number[]>();
+    const sizes = widths.length ? [...new Set(widths)] : [0];
+    try {
+      for (const w of sizes) {
+        if (w) await d.resize(w, w < 768 ? 812 : 900);
+        await d.settle(d.mark());
+        await this.read();
+        const lines = [...(await this.issues(d)), ...unnamedControls(this.full!.tree)];
+        for (const l of lines) found.set(l, [...(found.get(l) ?? []), w]);
+      }
+    } finally {
+      if (widths.length) await d.restoreSize();
+    }
+    // The answer lists problems, not the page, so it is not a reading of it.
+    const told = this.told;
+    const tree = await this.capture({});
+    this.told = told ?? this.told;
+    const out = [...found].map(([l, at]) => (widths.length && at.length < sizes.length ? `at ${at.join(", ")}px: ${l}` : l));
+    return { trust: TRUST, v: tree.v, issues: out.length ? out.join("\n") : "none found", ...this.takeNote() };
+  }
+
+  private async issues(d: PageDriver): Promise<string[]> {
+    const found = await d.evaluate<RawFindings>(`(${CHECK_UI})()`);
+    if (!found) return [];
+    const idOf = new Map([...this.full!.backendIds].map(([id, b]) => [b, id]));
+    const handles = await Promise.all(
+      found.names.map(async (_n, i) => {
+        for (let depth = 0; depth < 6; depth++) {
+          const objectId = await d.handle(`(${ISSUE_ELEMENT})(${i}, ${depth})`);
+          if (!objectId) return "";
+          const { node } = await d.t.send<{ node: { backendNodeId: number } }>("DOM.describeNode", { objectId });
+          const id = idOf.get(node.backendNodeId);
+          if (id && id !== "root") return depth === 0 ? ` #${id}` : ` in #${id}`;
+        }
+        return "";
+      }),
+    );
+    // Written by the page, so quoted; the ids are ours.
+    const name = (i: number) => `${found.names[i]!.css}${found.names[i]!.text ? ` ${JSON.stringify(found.names[i]!.text)}` : ""}${handles[i]}`;
+    return found.issues.map((x) => `${x.kind}: ${x.at.map(name).join(" and ")} (${x.detail})`);
+  }
+
+  // ---- the browser itself --------------------------------------------------------------
+
+  async go(op: "back" | "forward" | "reload"): Promise<Effect> {
+    const d = await this.page();
+    const before = { ...this.moment(d), full: undefined };
+    if (op === "reload") await d.reload();
+    else if (!(await d.history(op === "back" ? -1 : 1))) throw new ActionError(`there is no page to go ${op} to`);
+    return this.effect(before);
+  }
+
+  async listTabs(): Promise<{ trust: typeof TRUST; tabs: { n: number; url: string; title: string; current?: true }[] }> {
+    await this.page();
+    if (!this.tabs) return { trust: TRUST, tabs: [{ n: 1, url: await this.driver!.url(), title: "", current: true }] };
+    const infos = await this.tabs.describe();
+    return {
+      trust: TRUST,
+      tabs: infos.map((t, i) => ({ n: i + 1, url: t.url, title: t.title.slice(0, 80), ...(t.targetId === this.tab!.targetId ? { current: true as const } : {}) })),
+    };
+  }
+
+  private async nthTab(n: number | undefined): Promise<Tab> {
+    await this.page();
+    const tab = this.tabs?.list()[(n ?? 0) - 1];
+    if (!tab) throw new ActionError("no tab with that number; use op tabs to list them");
+    return tab;
+  }
+
+  async selectTab(n: number | undefined): Promise<Effect> {
+    this.use(await this.nthTab(n));
+    const d = await this.page();
+    return this.effect({ ...this.moment(d), full: undefined });
+  }
+
+  async closeTab(n: number | undefined): Promise<Effect> {
+    const tab = n === undefined ? (await this.page(), this.tab) : await this.nthTab(n);
+    if (!tab || !this.tabs) throw new ActionError("this session has a single page that cannot be closed");
+    if (!tab.ours) throw new ActionError("that tab was open before this session and is not closed by it");
+    await this.tabs.close(tab);
+    const d = await this.page();
+    this.notes = [];
+    return this.effect({ ...this.moment(d), full: undefined });
+  }
+
+  async resize(width: number | undefined, height: number | undefined, dark: boolean | undefined): Promise<Effect> {
+    const d = await this.page();
+    if (width === undefined && dark === undefined) throw new ActionError("resize needs width, or dark");
+    if (!this.full) await this.read();
+    const before = this.moment(d);
+    if (dark !== undefined) await d.t.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+    if (width !== undefined) d.keepSize(await d.resize(width, height ?? (width < 768 ? 812 : 900)));
+    return this.effect(before);
+  }
+
+  /** Console errors, failed requests and dialogs seen on this page so far. */
+  async problems(): Promise<{ trust: typeof TRUST; events: string[] }> {
+    const d = await this.page();
+    return { trust: TRUST, events: this.eventList(d.since(0)) };
+  }
+
+  async screenshot(id?: string): Promise<string> {
+    const d = await this.page();
+    return d.screenshot(id === undefined ? undefined : this.known(id, "screenshot"), id ?? "the page");
+  }
+}
+
+/** A target or check that never came true; `pattern` is the agent's own text. */
+class NotMetError extends ActionError {
+  constructor(message: string, readonly pattern: string) {
+    super(message);
   }
 }
