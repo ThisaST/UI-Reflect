@@ -125,17 +125,16 @@ export interface Effect {
 export type ActEnvelope = { ok: true; expanded?: string } & Effect;
 
 /**
- * A name without the parts that count or tick: "(3)", "60s", "02:15", "50%", and
- * a number in front, "1 item" like "2 items". A number after a word names a
- * thing ("Delete row 12") and stays.
+ * A name without the parts that count or tick: "(3)", "60s", "50%", and "1 item"
+ * like "2 items". A number after a word names a thing ("Delete row 12") and
+ * stays, as does a time of day, which may be what is being booked.
  */
 export function withoutCounters(name: string): string {
-  const time = String.raw`\d+:\d{2}(?::\d{2})?|\d+ ?(?:ms|s|sec|m|min|h|hr|d)\b|\d+(?:[.,]\d+)? ?%`;
   return name
     .replace(/[([]\s*\d[\d.,]*\s*[kKmM+]?\s*[)\]]/g, " ")
-    .replace(new RegExp(String.raw`(?<![\p{L}\p{N}\-#.])(?:${time})`, "gu"), " ")
+    .replace(/(?<![\p{L}\p{N}\-#.:])(?:\d+ ?(?:ms|s|sec|m|min|h|hr|d)\b|\d+(?:[.,]\d+)? ?%)/gu, " ")
     .replace(/[([]\s*[)\]]/g, " ")
-    .replace(/^\s*\d{1,3}(?:[.,]\d{3})*(?:[.,]\d)?[kKmM+]?\s+(\p{Ll}+?)s?(?=\s|$)/u, "$1")
+    .replace(/^\s*\d{1,3}(?:[.,]\d{3})*(?:[.,]\d)?[kKmM+]?\s+(\p{Ll}+?)s?\s*$/u, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -599,7 +598,7 @@ export class ReflectSession {
     const now = find(this.full!.tree);
     if (!now) throw new ActionError(`${clean} is no longer on the page (it was removed or re-created); take a new snapshot or diff to get its current id`);
     const face = (n: UINode) => `${n.role} ${withoutCounters(n.name ?? "")}`;
-    if (was && face(was) !== face(now)) throw new ActionError(`${clean} says something else now than when you last read the page; nothing was done. Take a new snapshot or diff and decide again`);
+    if (was && face(was) !== face(now)) throw new ActionError(`${clean} says something else now than when you last read the page; nothing was done. Take a new snapshot or diff and decide again. If it changes all the time, use run_steps with its fixed part, such as btn "Pay*"`);
   }
 
   private moment(d: PageDriver) {

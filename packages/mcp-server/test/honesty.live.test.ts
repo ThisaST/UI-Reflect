@@ -198,10 +198,11 @@ describe("ordinary pages are not refused", () => {
   it.each([
     ["a link around a button", `<a href=#x><button onclick="rec('hit')">Go</button></a>`, "lnk"],
     ["a menu item", `<ul role=menu aria-label=m><li role=menuitem tabindex=-1><a href=#x style="display:block" onclick="rec('hit')">Go</a></li></ul>`, "menuitem"],
+    ["a padded menu item", `<ul role=menu aria-label=m style="padding:0"><li role=menuitem tabindex=-1 style="padding:12px 40px"><a href=#x onclick="rec('hit')">Go</a></li></ul>`, "menuitem"],
     ["a tab", `<ul role=tablist><li role=tab tabindex=0 style="display:inline-block"><a href=#x onclick="rec('hit')">Go</a></li></ul>`, "tab \""],
   ])("clicks %s that another control fills, and says so", async (_, html, on) => {
     const ir = await l.open(html);
-    expect((await act(ir, on)).note).toMatch(/this pressed #\w+, which fills/);
+    expect((await act(ir, on)).note).toMatch(/this pressed #\w+, which is what \w+ consists of/);
     expect(log()).toBe("hit");
   }, T);
   it("takes text a field uses up, and text it formats to what it was", async () => {
@@ -232,7 +233,7 @@ describe("ordinary pages are not refused", () => {
   }, T);
   it("lets counters change, not numbers that name a thing", async () => {
     const page = (a: string, b: string) => `<button id=b>${a}</button><script>setTimeout(() => { b.textContent = "${b}" }, 200)</script>`;
-    for (const [a, b, fine] of [["Inbox", "Inbox (1)", true], ["999 likes", "1,000 likes", true], ["Continue (60s)", "Continue (59s)", true], ["1 item", "2 items", true], ["Delete row 12", "Delete row 13", false], ["Open 1001", "Open 1002", false], ["Open NW-7", "Open NW-8", false]] as const) {
+    for (const [a, b, fine] of [["Inbox", "Inbox (1)", true], ["999 likes", "1,000 likes", true], ["Continue (60s)", "Continue (59s)", true], ["1 item", "2 items", true], ["9:00 AM", "9:30 AM", false], ["12 main street", "14 main street", false], ["Delete row 12", "Delete row 13", false], ["Open 1001", "Open 1002", false], ["Open NW-7", "Open NW-8", false]] as const) {
       const ir = await l.open(page(a, b));
       await sleep(500);
       const r = await act(ir, a).then(() => true, () => false);
@@ -264,6 +265,15 @@ describe("what the agent was told is what counts", () => {
     const ir = await l.open(`<p><span>3</span><span style="margin-left:20px">12</span></p><p>Left<i hidden>x</i>Right</p>`);
     expect(ir).not.toMatch(/312|LeftRight/);
     expect((await l.session.steps([{ expect: ["312"] }], 0)).ok).toBe(false);
+  }, T);
+  it("does not make a sentence out of separate elements, nor miss one with bold text or a link", async () => {
+    await l.open(`<div style="display:grid;grid-template-columns:1fr 1fr"><div>Passed</div><div>0</div><div>Failed</div><div>3</div></div><p>Payment</p><p>failed logins: none</p><p>Found <strong>3</strong> errors</p><p>Signed in as <a href=#>Ada</a></p>`);
+    const ok = async (s: object) => (await l.session.steps([s], 0)).ok;
+    expect(await ok({ expect: ["0 Failed"] })).toBe(false);
+    expect(await ok({ expect: ["Payment failed"] })).toBe(false);
+    expect(await ok({ gone: ["3 errors"] })).toBe(false);
+    expect(await ok({ gone: ["Signed in as Ada"] })).toBe(false);
+    expect(await ok({ gone: ["4 errors"] })).toBe(true);
   }, T);
   it("finds text that a framework split", async () => {
     const ir = await l.open(`<p id=a></p><p id=b></p><p id=c></p><script>a.append("$", "5"); b.append("50", "%"); c.append("3", "h")</script>`);

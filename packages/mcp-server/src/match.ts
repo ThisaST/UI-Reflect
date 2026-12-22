@@ -203,28 +203,61 @@ export function findOne(tree: UITree, src: string): UINode | "none" {
 }
 
 /**
- * Text that a framework or styling splits over neighbours, as one run: "3" and
- * "h" as "3h". `loose` also joins what may well be two separate things, such as
- * "3" and "12": good enough to doubt that a text is gone, not to say it is there.
+ * Text split over neighbours without a space, such as "3" and "h" for "3h".
+ * Two words or two numbers side by side are taken for separate things: "Passed",
+ * "0", "Failed", "3" in four tiles does not say "0 Failed".
  */
-function inRuns(tree: UITree, words: string, loose: boolean): boolean {
+function inPieces(tree: UITree, words: string): boolean {
   const byId = new Map(tree.nodes.map((n) => [n.id, n]));
-  const same = (a: string, b: string) => /\d$/.test(a) ? /^\d/.test(b) : /\p{L}$/u.test(a) && /^\p{L}/u.test(b);
-  for (const n of tree.nodes) {
-    let tight = "";
-    let spaced = "";
-    for (const c of [...(n.ch ?? []), ""]) {
+  const alike = (a: string, b: string) => (/\d$/.test(a) && /^\d/.test(b)) || (/\p{L}$/u.test(a) && /^\p{L}/u.test(b));
+  return tree.nodes.some((n) => {
+    let run = "";
+    for (const c of n.ch ?? []) {
       const child = byId.get(c);
-      if (child?.role === "txt" && child.name && !child.ch?.length) {
-        tight += (tight && !loose && same(tight, child.name) ? " " : "") + child.name;
-        spaced += ` ${child.name}`;
-      } else {
-        if (tight && (wordsIn(tight, words) || wordsIn(spaced, words))) return true;
-        tight = spaced = "";
-      }
+      const text = child?.role === "txt" && !child.ch?.length ? (child.name ?? "") : "\0";
+      run += (alike(run, text) ? "\0" : "") + text;
     }
-  }
-  return false;
+    return wordsIn(run, words);
+  });
+}
+
+/** Roles that sit inside a sentence. */
+const INLINE = new Set("txt lnk btn generic strong emphasis code mark subscript superscript time insertion deletion Abbr".split(" "));
+
+/**
+ * Could a reader find this in a sentence made of several elements, such as
+ * "Found <b>3</b> errors"? Joins generously, with and without spaces: enough to
+ * doubt that a text is gone, not to say that it is there.
+ */
+function inSentence(tree: UITree, words: string): boolean {
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  const seen = new Map<string, string[] | null>();
+  let found = false;
+  /** The texts of an inline element in order, or null when it holds more than a sentence does. */
+  const texts = (id: string): string[] | null => {
+    if (seen.has(id)) return seen.get(id)!;
+    seen.set(id, null);
+    const n = byId.get(id);
+    if (!n) return null;
+    let run: string[] = [];
+    let whole = INLINE.has(n.role);
+    const end = () => {
+      if (run.length > 1 && (wordsIn(run.join(""), words) || wordsIn(run.join(" "), words))) found = true;
+      run = [];
+    };
+    for (const c of n.ch ?? []) {
+      const t = texts(c);
+      if (t) run.push(...t);
+      else (end(), (whole = false));
+    }
+    const all = n.name ? [n.name] : run;
+    end();
+    const out = whole ? all : null;
+    seen.set(id, out);
+    return out;
+  };
+  texts(tree.root);
+  return found;
 }
 
 /** Does the page satisfy one `gone` entry? */
@@ -232,7 +265,7 @@ export function isGone(tree: UITree, src: string): boolean {
   if (holds(tree, src)) return false;
   const { parts, count } = parsePattern(src);
   const words = parts.length === 1 && count === undefined ? parts[0]!.words : undefined;
-  return words === undefined || !inRuns(tree, words, true);
+  return words === undefined || !(inPieces(tree, words) || inSentence(tree, words));
 }
 
 /** Does the page satisfy one `expect` entry? */
@@ -243,5 +276,5 @@ export function holds(tree: UITree, src: string): boolean {
   const n = findAll(tree, pattern).length;
   if (pattern.count !== undefined) return n === pattern.count;
   const words = pattern.parts.length === 1 ? pattern.parts[0]!.words : undefined;
-  return n > 0 || (words !== undefined && inRuns(tree, words, false));
+  return n > 0 || (words !== undefined && inPieces(tree, words));
 }

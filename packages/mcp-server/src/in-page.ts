@@ -46,13 +46,19 @@ export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
   let why = "nobox", cover = null;
   globalThis.__uir = { cover: null, landed: null, seen: null };
   ${HEAR}
+  // The one control in here when it has all the words, as in a padded <li role=menuitem><a>: it is what this is for.
+  const sole = (e) => {
+    const c = strict && !e.hasAttribute("aria-label") && !e.hasAttribute("aria-labelledby") ? e.querySelectorAll(TAKES_CLICKS) : [];
+    const words = e.textContent.trim();
+    return c.length === 1 && words && c[0].textContent.trim() === words ? [c[0]] : [];
+  };
   for (;;) {
     // Other controls that sit where this element is, with a point on each.
     const within = new Map();
     let outside = null;
     if (!el || !el.isConnected) return { s: "gone" };
     if (needEnabled && isDisabled(el)) why = "disabled";
-    else for (const t of [el, ...(el.labels || [])]) {
+    else for (const t of [...sole(el), el, ...(el.labels || [])]) {
       const labels = [...(el.labels || [])];
       // Under the pointer: this element, or its label, and not another control within them.
       const go = (x, y, own, inner) => {
@@ -88,6 +94,7 @@ export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
             const x = x0 + (x1 - x0) * fx, y = y0 + (y1 - y0) * fy, h = hitAt(t, x, y);
             if (mine(h)) return go(x, y, mine);
             const o = h && inside(el, h) && other(el, h);
+            if (o && sole(el)[0] === o) return go(x, y, (n) => inside(o, n), o);
             if (o) within.set(o, [x, y]);
             else if (h) outside = h;
             if (h) { why = "covered"; cover = outside || h; }

@@ -30,11 +30,11 @@ versions, effects) → `PageDriver` (one tab: input, waiting, events) → CDP.
    it; a browser that stops answering is replaced.
 6. **Never on an old reading.** The page is read again before each action and at
    the start of `run_steps`. An id whose role or text is no longer what the agent
-   was last shown is refused. A count or clock may differ ("Inbox (3)",
-   "2 items", "Skip in 5s"), a number that names a thing ("Delete row 12") may not.
+   was last shown is refused. A count may differ ("Inbox (3)", "2 items",
+   "Skip in 5s"); a number that names a thing ("Delete row 12") or a time may not.
 7. **Never into another control.** A point inside the target that belongs to a
    different control, such as a link in a label or a button on a card, is not used. When one control
-   takes up the target's own area (`<li role=tab><a>`), it is pressed and the result
+   is all the target consists of (`<li role=tab><a>`), it is pressed and the result
    says so.
 
 ## Effects

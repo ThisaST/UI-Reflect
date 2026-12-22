@@ -347,7 +347,7 @@ export class PageDriver {
       await this.mouseEvent("mouseReleased", at, { button, buttons: 0, clickCount: n });
     }
     await this.checkLanded(target, name);
-    return at.filledBy && `this pressed ${at.filledBy}, which fills ${label}`;
+    return at.filledBy && `this pressed ${at.filledBy}, which is what ${label} consists of`;
   }
 
   /** Throw unless the press that was just made reached its target. */
