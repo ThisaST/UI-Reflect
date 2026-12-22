@@ -10,7 +10,7 @@ Authoritative spec: [`docs/mcp-server.md`](../../docs/mcp-server.md).
 | `get_ui_snapshot` | `{ url?, spatial? }` | `{ trust, v, fmt:"text", ir }` — `ir` is the compact indentation text IR; actionable lines end with a ` #id` handle. An aborted load of `url` (a 204 response or a download) is an error and leaves the open page alone |
 | `get_ui_diff` | `{ since, spatial? }` | `{ trust, v, diff }` — only changes since `since`; `reset:true` + full snapshot after a navigation |
 | `describe_element` | `{ id }` | `{ trust, node, children, outerHTML }` — the escape hatch for lossy compression |
-| `act` | `{ id, action: click\|type\|scroll, text? }` | `{ ok }` — id-gated, resolves a live node (no blind coordinate clicks) |
+| `act` | `{ id, action: click\|type\|scroll, text? }` | `{ ok }` — id-gated, resolves a live node (no blind coordinate clicks). On a native dropdown, `type` the option's label or `click` the option's id |
 
 `get_ui_diff` re-snapshots internally and diffs against `since`, so after an
 action an agent calls `get_ui_diff`, not `get_ui_snapshot` — that's the flagship

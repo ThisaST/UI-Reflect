@@ -70,6 +70,50 @@ export interface DescribeEnvelope {
 
 export type Action = "click" | "type" | "scroll" | "submit";
 
+/** A native dropdown could not be set to the requested option. */
+export class OptionError extends Error {
+  constructor(id: string, reason: "no-match" | "disabled") {
+    // No page content: the option labels are in the snapshot the agent holds.
+    super(
+      reason === "disabled"
+        ? `${id}: that dropdown or option is disabled; nothing was changed`
+        : `${id}: no option with that label or value; nothing was changed. The options are listed under the dropdown in the snapshot`,
+    );
+    this.name = "OptionError";
+  }
+}
+
+/**
+ * Runs in the page. A native `<select>` ignores both `option.click()` and
+ * `Input.insertText` (whose text then lands in the last edited field), so set
+ * the option directly and fire the events a user's choice would.
+ *
+ * With `text`, picks the option with that label or value. Without it (a click),
+ * `this` must be the option itself. Returns null for anything else.
+ */
+const PICK_OPTION = `function(text){
+  const select = this.closest && this.closest("select");
+  const byClick = text === undefined;
+  if (!select || (byClick && this.localName !== "option")) return null;
+  let option = this;
+  if (!byClick) {
+    const want = text.trim(), options = [...select.options];
+    const find = (test) => { const hits = options.filter(test); return hits.find((o) => !o.matches(":disabled")) || hits[0]; };
+    option = find((o) => o.label.trim() === want) || find((o) => o.value === want) ||
+      find((o) => o.label.trim().toLowerCase() === want.toLowerCase());
+    if (!option) return "no-match";
+  }
+  if (select.matches(":disabled") || option.matches(":disabled")) return "disabled";
+  select.scrollIntoView({block:"center"});
+  select.focus();
+  if (select.multiple && byClick) option.selected = !option.selected;
+  else if (option.selected && select.selectedOptions.length === 1) return "ok";
+  else select.selectedIndex = option.index;
+  select.dispatchEvent(new Event("input", {bubbles:true, composed:true}));
+  select.dispatchEvent(new Event("change", {bubbles:true}));
+  return "ok";
+}`;
+
 export class UnknownElementError extends Error {
   constructor(public readonly id: string) {
     // No page content — just the id, which the agent already holds.
@@ -217,6 +261,7 @@ export class ReflectSession {
     if (action === "scroll") {
       await this.callOn(objectId, "function(){this.scrollIntoView({block:'center'});}");
     } else if (action === "click") {
+      if (await this.pickOption(id, objectId)) return { ok: true };
       await this.callOn(objectId, "function(){this.scrollIntoView({block:'center'});this.click();}");
     } else if (action === "submit") {
       // Focus the element, then press Enter — submits a search box / form the way
@@ -224,11 +269,25 @@ export class ReflectSession {
       await this.callOn(objectId, "function(){this.focus&&this.focus();}");
       await this.pressEnter();
     } else {
+      if (await this.pickOption(id, objectId, text ?? "")) return { ok: true };
       // type: focus + select existing, then insert text via the input pipeline.
       await this.callOn(objectId, "function(){this.focus&&this.focus();this.select&&this.select();}");
       await this.transport.send("Input.insertText", { text: text ?? "" });
     }
     return { ok: true };
+  }
+
+  /** Set a native dropdown. False when the element is not a select or option. */
+  private async pickOption(id: string, objectId: string, text?: string): Promise<boolean> {
+    const { result } = await this.transport.send<{ result?: { value?: unknown } }>("Runtime.callFunctionOn", {
+      objectId,
+      functionDeclaration: PICK_OPTION,
+      arguments: text === undefined ? [] : [{ value: text }],
+      returnByValue: true,
+    });
+    const outcome = result?.value;
+    if (outcome === "no-match" || outcome === "disabled") throw new OptionError(id, outcome);
+    return outcome === "ok";
   }
 
   private async callOn(objectId: string, functionDeclaration: string): Promise<void> {
