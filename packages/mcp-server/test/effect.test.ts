@@ -68,6 +68,11 @@ describe("matching", () => {
     expect(findOne(rows, 'row "Bob" > btn "Edit"')).toMatchObject({ id: "e6" });
     expect(holds(rows, 'row "Eve"')).toBe(false);
   });
+  it("finds text that looks like structure", () => {
+    const t = tree({ id: "root", role: "doc", ch: ["e1", "e2"] }, { id: "e1", role: "txt", name: "Go to Home > Shop" }, { id: "e2", role: "txt", name: "Milk x2" });
+    for (const s of ["Home > Shop", "Milk x2"]) expect(holds(t, s)).toBe(true);
+    expect(holds(t, "Milk x3")).toBe(false);
+  });
   it("counts", () => {
     expect(holds(t, "row x2")).toBe(true);
     expect(holds(t, 'btn "None" x0')).toBe(true);

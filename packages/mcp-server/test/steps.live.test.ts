@@ -98,6 +98,13 @@ describe("describe_element", () => {
 });
 
 describe("text as a person reads it", () => {
+  it("names a removed row by its text, and takes check as a step", async () => {
+    await l.open(`<button onclick="r.remove()">Drop</button><table><tr id=r><td>Ada</td><td>Paid</td></tr><tr><td>Bob</td><td>Due</td></tr><tr><td>Eve</td><td>Due</td></tr></table>`);
+    const r = await l.session.steps([{ do: "click", on: 'btn "Drop"' }, { do: "check", gone: ["Ada"] }]);
+    expect(r).toMatchObject({ ok: true, changes: expect.stringContaining('- row "Ada"') });
+    expect((await l.session.steps([{ do: "check", on: 'btn "Nope"' }], 0)).ok).toBe(false);
+    await expect(l.session.steps([{ do: "check" }])).rejects.toThrow("step 1 neither");
+  }, T);
   it("joins text a framework split, and does not repeat a field's value", async () => {
     const ir = await l.open(`<p id=p></p><label>Find <input value=ada></label><script>p.append("0"," orders")</script>`);
     expect(ir).toMatch(/^\s*0 orders$/m);

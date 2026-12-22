@@ -29,10 +29,13 @@ versions, effects) → `PageDriver` (one tab: input, waiting, events) → CDP.
    timeout. A page that stops answering loses its tab, unless a person opened
    it; a browser that stops answering is replaced.
 6. **Never on an old reading.** The page is read again before each action and at
-   the start of `run_steps`. An id whose role or text is no longer what was last
-   read is refused (digits may differ).
+   the start of `run_steps`. An id whose role or text is no longer what the agent
+   was last shown is refused. A counter may differ, a number that names a thing
+   ("Order 1001") may not.
 7. **Never into another control.** A point inside the target that belongs to a
-   different control, such as a link in a label or a button on a card, is not used.
+   different control, such as a link in a label or a button on a card, is not used. When one control
+   fills the target completely (`<li role=tab><a>`), it is pressed and the result
+   says so.
 
 ## Effects
 

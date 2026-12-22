@@ -12,7 +12,8 @@ doc "Orders"
 
 One line per element, `role "name"[: value][flags]`. The `#id` at the end is
 what the tools take. If the element behind an id is replaced, or comes to say
-something else than what you read, the action is refused.
+something else than what you were last shown, the action is refused (a counter
+such as "Inbox (3)" may change).
 
 ## Tools
 
@@ -58,7 +59,8 @@ prompt, the text to enter).
 
 An element is an `#id` or a line as the snapshot writes it, with `*` as a
 wildcard and ` > ` for "inside". A row or item without a name of its own goes by
-the text in it. If several fit, the step fails and lists their
+the text in it. A role alone (`dialog`) means the role, so put a text that is
+also a role in quotes. If several fit, the step fails and lists their
 ids; it never picks one. `expect` and `gone` wait until all are true at the same time. A check
 that already held before its step is listed under `already`, because it proves
 nothing. There is no code to run, so there is nothing for a page to inject into.

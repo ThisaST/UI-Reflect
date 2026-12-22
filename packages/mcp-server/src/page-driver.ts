@@ -47,12 +47,14 @@ interface RemoteObject {
 }
 
 interface Located {
-  s: "ok" | "gone" | "disabled" | "covered" | "nobox";
+  s: "ok" | "gone" | "disabled" | "covered" | "several" | "nobox";
   x: number;
   y: number;
   w: number;
   h: number;
   drag?: boolean;
+  /** Another control fills the element; the point is on that one. */
+  filled?: boolean;
 }
 
 interface Target {
@@ -293,14 +295,16 @@ export class PageDriver {
   }
 
   /** `name` turns the element in the way into words the agent can use. */
-  private async locate(target: Target, needEnabled: boolean, name: (ids: number[]) => string, strict = false): Promise<{ x: number; y: number; drag: boolean } | undefined> {
+  private async locate(target: Target, needEnabled: boolean, name: (ids: number[]) => string, strict = false): Promise<{ x: number; y: number; drag: boolean; filledBy?: string } | undefined> {
     const { value: at } = await this.call<Located | undefined>(target, js.LOCATE, [needEnabled, PATIENCE_MS, strict]);
     if (!at) throw new ActionError(`${target.label}: could not be located on the page`);
     if (at.s === "gone") throw new ActionError(`${target.label} is no longer on the page (it was removed or re-created); take a new snapshot or diff to get its current id`);
     if (at.s === "disabled") throw new ActionError(`${target.label} is disabled; nothing was done`);
+    if (at.s === "several") throw new ActionError(`${target.label} is made up of other controls and has no spot of its own to press; nothing was done. Act on the one you mean, such as ${name(await this.coverOf(target))}`);
     if (at.s === "covered") throw new ActionError(`${target.label} is covered by ${name(await this.coverOf(target))}; nothing was done. Close or move what is in front first`);
     if (at.s === "nobox") return undefined;
 
+    const filledBy = at.filled ? name(await this.coverOf(target)) : undefined;
     let point = { x: at.x, y: at.y };
     if (target.frame.parent) {
       point = await this.frames.toPage(target.frame, at.x, at.y, { w: at.w, h: at.h });
@@ -311,7 +315,7 @@ export class PageDriver {
       const { value: shown } = await this.call<boolean>(owner, js.SHOWN_AT, [point.x, point.y]);
       if (shown === false) throw new ActionError(`${target.label} is covered by ${name(await this.coverOf(owner))}; nothing was done. Close or move what is in front first`);
     }
-    return { ...point, drag: !!at.drag };
+    return { ...point, drag: !!at.drag, filledBy };
   }
 
   // ---- hands ----------------------------------------------------------------
@@ -343,7 +347,7 @@ export class PageDriver {
       await this.mouseEvent("mouseReleased", at, { button, buttons: 0, clickCount: n });
     }
     await this.checkLanded(target, name);
-    return undefined;
+    return at.filledBy && `this pressed ${at.filledBy}, which fills ${label}`;
   }
 
   /** Throw unless the press that was just made reached its target. */
@@ -366,7 +370,8 @@ export class PageDriver {
     await this.mouseEvent("mouseMoved", at);
   }
 
-  async drag(from: number, to: number, labels: [string, string], name: (ids: number[]) => string): Promise<void> {
+  /** Answers false when the page did not take the drop (it may have acted on the drag all the same). */
+  async drag(from: number, to: number, labels: [string, string], name: (ids: number[]) => string): Promise<boolean> {
     const source = await this.resolve(from, labels[0]);
     const dest = await this.resolve(to, labels[1]);
     // Look at the destination first: the look that must be fresh is the source's.
@@ -408,8 +413,9 @@ export class PageDriver {
           if (e instanceof ActionError) throw e;
           return { value: true };
         });
-        if (dropped.value === false) throw new ActionError(`${labels[1]} did not accept the drop; ${labels[0]} was let go over it`);
+        return dropped.value !== false;
       }
+      return true;
     } finally {
       off();
       if (down) await this.mouseEvent("mouseReleased", this.mouse, { button: "left", buttons: 0, clickCount: 1 }).catch(() => {});
@@ -463,17 +469,24 @@ export class PageDriver {
       // Some pages act on keyup only. Press the last key once more without its
       // text: the page sees the key and the finished value, and one input event.
       const last = /[ -~]$/.exec(text)?.[0];
-      if (last !== undefined) {
+      // Only while the field has the keyboard: a full code box passes it on.
+      if (last !== undefined && (await this.call<boolean>(target, js.FIELD_FOCUSED).catch(() => ({ value: false }))).value) {
         const { down, up } = parseKeys(last);
         await this.t.send("Input.dispatchKeyEvent", { ...down, type: "rawKeyDown", text: undefined });
         await this.t.send("Input.dispatchKeyEvent", up);
       }
     }
-    const { value: holds } = await this.call<string | { unchanged: true } | null>(target, js.FIELD_VALUE, [text]).catch((e) => {
+    const { value: holds } = await this.call<string | { unchanged: true; stopped: boolean } | null>(target, js.FIELD_VALUE, [text]).catch((e) => {
       if (e instanceof ActionError) throw e;
       return { value: null }; // typing led to another page
     });
-    if (holds && typeof holds === "object") throw new ActionError(`${label} did not take the text (the page or the field's own rules refused it); it holds what it held before`);
+    if (holds && typeof holds === "object") {
+      throw new ActionError(
+        holds.stopped
+          ? `${label} did not take the text within 1.5 s; the page handles typing here itself, so look again before you retry`
+          : `${label} did not take the text (the field's own rules refused it); it holds what it held before`,
+      );
+    }
     const same = (s: string) => s.replace(/\r\n/g, "\n").replace(/\u00a0/g, " ").trim();
     return typeof holds === "string" && same(holds) !== same(text) ? { holds } : undefined;
   }

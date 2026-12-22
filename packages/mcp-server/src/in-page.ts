@@ -6,6 +6,12 @@
  * Kept as strings because they are sent to Chrome, not called here.
  */
 
+/**
+ * Listen for presses. Safe to run again: the same function is only added once,
+ * and `document.open()` takes listeners away without making a new window.
+ */
+const HEAR = `globalThis.__uirHear ||= (e) => { const u = globalThis.__uir; if (u && u.seen) u.seen(e); }; addEventListener("pointerdown", globalThis.__uirHear, true);`;
+
 /** Shared helpers, prepended to the functions that need them. */
 const HELPERS = `
 const elementOf = (n) => n.nodeType === 1 ? n : n.parentElement;
@@ -39,13 +45,27 @@ export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
   const limit = performance.now() + patience;
   let why = "nobox", cover = null;
   globalThis.__uir = { cover: null, landed: null, seen: null };
-  if (!globalThis.__uirWatching) { globalThis.__uirWatching = true; addEventListener("pointerdown", (e) => __uir && __uir.seen && __uir.seen(e), true); }
+  ${HEAR}
   for (;;) {
+    // Other controls that sit where this element is, with a point on each.
+    const within = new Map();
     if (!el || !el.isConnected) return { s: "gone" };
     if (needEnabled && isDisabled(el)) why = "disabled";
     else for (const t of [el, ...(el.labels || [])]) {
       const labels = [...(el.labels || [])];
       // Under the pointer: this element, or its label, and not another control within them.
+      const go = (x, y, own, inner) => {
+        __uir.seen = (e) => {
+          const at = e.composedPath()[0];
+          // From inside a closed shadow root only its host is visible out here.
+          const hosted = at.getRootNode && at.getRootNode() !== el.getRootNode() && inside(at, el);
+          __uir.seen = null;
+          __uir.landed = !!own(at) || !!hosted;
+          if (!__uir.landed) __uir.cover = at;
+        };
+        if (inner) __uir.cover = inner;
+        return { s: "ok", x, y, w: innerWidth, h: innerHeight, drag: !!el.closest('[draggable="true"],a[href],img'), filled: !!inner };
+      };
       const mine = (h) => { if (!h) return false; if (inside(el, h)) return !(strict && other(el, h)); const l = labels.find((x) => inside(x, h)); return !!l && !other(l, h); };
       for (const block of ["nearest", "center", "end", "start"]) {
         t.scrollIntoView({ block, inline: block, behavior: "instant" });
@@ -65,27 +85,21 @@ export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
           if (x1 - x0 < 1 || y1 - y0 < 1) continue;
           for (const [fx, fy] of [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75], [.06, .5], [.94, .5], [.1, .1], [.9, .1], [.1, .9], [.9, .9]]) {
             const x = x0 + (x1 - x0) * fx, y = y0 + (y1 - y0) * fy, h = hitAt(t, x, y);
-            if (mine(h)) {
-              const seen = (e) => {
-                const at = e.composedPath()[0];
-                // From inside a closed shadow root only its host is visible out here.
-                const hosted = at.getRootNode && at.getRootNode() !== el.getRootNode() && inside(at, el);
-                __uir.seen = null;
-                __uir.landed = !!mine(at) || !!hosted;
-                __uir.cover = __uir.landed ? null : at;
-              };
-              __uir.seen = seen;
-              return { s: "ok", x, y, w: innerWidth, h: innerHeight, drag: !!el.closest('[draggable="true"],a[href],img') };
-            }
+            if (mine(h)) return go(x, y, mine);
+            const o = h && inside(el, h) && other(el, h);
+            if (o) within.set(o, [x, y]);
             if (h) { why = "covered"; cover = h; }
           }
         }
+        // One control fills this one, as in <li role=tab><a>…</a></li>: pressing it is pressing this.
+        if (within.size === 1) for (const [o, [x, y]] of within) if (inside(o, hitAt(t, x, y))) return go(x, y, (n) => inside(o, n), o);
       }
     }
     if (performance.now() > limit) break;
     await new Promise((r) => setTimeout(r, 80));
   }
   __uir.cover = cover;
+  if (why === "covered" && el && inside(el, cover)) why = "several";
   return { s: why };
 }`;
 
@@ -93,7 +107,7 @@ export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
  * Runs before any script of a page, so that our listener hears a press even if
  * the page stops the event first.
  */
-export const EARLY = `if (!globalThis.__uirWatching) { globalThis.__uirWatching = true; globalThis.__uir = null; addEventListener("pointerdown", (e) => globalThis.__uir && __uir.seen && __uir.seen(e), true); }`;
+export const EARLY = HEAR;
 
 /** Is the element still part of the page? */
 export const CONNECTED = `function(){ return this.isConnected; }`;
@@ -146,6 +160,10 @@ export const FILL = `function(text){${HELPERS}
   el.scrollIntoView({ block: "nearest", behavior: "instant" });
   globalThis.__uirField = el;
   globalThis.__uirBefore = "value" in el ? el.value : el.innerText;
+  // Did the page hear of the text, or take it away before the field got it?
+  globalThis.__uirInput = globalThis.__uirStopped = false;
+  el.addEventListener("input", () => { globalThis.__uirInput = true; }, { capture: true, once: true });
+  addEventListener("beforeinput", (e) => { if (e.defaultPrevented) globalThis.__uirStopped = true; }, { once: true });
   if (["date", "time", "month", "week", "datetime-local", "range", "color"].includes(type)) {
     const set = (v) => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v);
     const old = el.value, want = type === "color" ? text.trim().toLowerCase() : text.trim();
@@ -169,12 +187,21 @@ export const FILL = `function(text){${HELPERS}
   return "insert";
 }`;
 
-/** What the field prepared by \`FILL\` holds now, or null when it is gone. */
-export const FIELD_VALUE = `async function(text){ const el = globalThis.__uirField, now = () => "value" in el ? el.value : el.innerText;
-  // Rich-text editors take the text themselves and draw it a moment later.
-  for (let i = 0; i < 15 && el && el.isConnected && now() === __uirBefore && __uirBefore.trim() !== text.trim(); i++) await new Promise((r) => setTimeout(r, 20));
-  if (el && el.isConnected && now() === __uirBefore && __uirBefore.trim() !== text.trim()) return { unchanged: true };
-  return !el || !el.isConnected ? null : "value" in el ? el.value : el.innerText; }`;
+/** Does the field prepared by \`FILL\` still have the keyboard? */
+export const FIELD_FOCUSED = `function(){ const el = globalThis.__uirField, r = el && el.getRootNode(), a = r && r.activeElement; return !!a && (a === el || el.contains(a) || (a.isContentEditable && a.contains(el))); }`;
+
+/**
+ * What the field prepared by \`FILL\` holds now, or null when it is gone.
+ * \`unchanged\` when the text never reached it; \`stopped\` when that was the
+ * page's doing, as in editors that draw the text themselves a moment later.
+ */
+export const FIELD_VALUE = `async function(text){
+  const el = globalThis.__uirField, now = () => "value" in el ? el.value : el.innerText;
+  const waiting = () => el && el.isConnected && !globalThis.__uirInput && now() === __uirBefore && __uirBefore.trim() !== text.trim();
+  for (const t = performance.now(); waiting() && performance.now() - t < (globalThis.__uirStopped ? 1500 : 300); ) await new Promise((r) => setTimeout(r, 20));
+  if (waiting()) return { unchanged: true, stopped: globalThis.__uirStopped };
+  return el && el.isConnected ? now() : null;
+}`;
 
 /**
  * A native \`<select>\` ignores both \`option.click()\` and inserted text, so set

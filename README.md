@@ -41,19 +41,25 @@ success, we publish the negative result and pivot.
 | [`@ui-reflect/schema`](packages/schema) | ✅ | Node types, compact JSON + text serializers, diff, token accounting, A2UI export |
 | [`@ui-reflect/reflect-web`](packages/reflect-web) | ✅ | CDP reflector + pruning pipeline; verified on live pages |
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
-| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **below the 30% gate** on agent snapshots (28.6% median vs real ARIA, 24.8% with lists expanded, N=18 pages; re-measured 2026-12-16); 50-task success sweep on Claude Opus 5.5 after fixes: A 50/50 vs B 47/50 (same tasks that informed the fixes; held-out set still needed) |
+| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **just above the 30% gate** on agent snapshots (31.5% median vs real ARIA), below it with lists expanded (26.8%), N=18 pages, re-measured 2026-12-22; 50-task success sweep on Claude Opus 5.5 after fixes: A 50/50 vs B 47/50 (same tasks that informed the fixes; held-out set still needed) |
 
-**Over 440 tests** across the workspace, many against real Chrome. **The token half of the go/no-go is below
-the gate on the snapshot agents actually receive.** Re-measured 2026-12-16 on
+**Over 440 tests** across the workspace, many against real Chrome. **The token half of the go/no-go is
+just above the gate on the snapshot agents actually receive, and below it at equal
+information.** Re-measured 2026-12-22 on
 18 live pages (o200k, Playwright's ARIA snapshot captured in the same loop),
 the median saving against Playwright's real ARIA snapshot is:
 
 | What is compared | Median saving | vs ≥30% gate |
 |---|---:|---|
-| `get_ui_snapshot` as served (`bare`, `#id` handles, long lists folded) | **28.6%** | below |
-| same, every folded list expanded (equal information) | **24.8%** | below |
-| `outline` mode, with handles (prose deferred behind ids) | 38.1% | above |
-| `bare` without handles (encoding only; the old 40.8% headline) | 41.4% | above, but not what an agent gets |
+| `get_ui_snapshot` as served (`bare`, `#id` handles, long lists folded) | **31.5%** | just above |
+| same, every folded list expanded (equal information) | **26.8%** | below |
+| `outline` mode, with handles (prose deferred behind ids) | 38.4% | above |
+| `bare` without handles (encoding only; the old 40.8% headline) | 46.9% | above, but not what an agent gets |
+
+It was 28.6% on 2026-12-16. Since then split text is joined, bullets and repeated
+field values are gone, and the browser window went from Chrome's 800 to 1280
+pixels wide, which shows more of some pages to both tools. The live pages change
+too, so 1.5 points over the gate is not a safe margin.
 
 The earlier 40.8% headline measured our snapshot without the `#id` handles an
 agent needs to act, so it overstated the saving. The spread stays wide: about
@@ -108,7 +114,8 @@ date fields, drags, new tabs) it completes all 48 with no silent failure.
 Playwright MCP 0.0.88 completes 43 and agent-browser 0.45.1 completes 44, each
 with 2 failures it does not mention. We wrote the cases and fixed UI-Reflect
 against them, so read that as "these work", not as a neutral ranking
-([table and caveats](packages/bench/report/interaction-gauntlet.md)).
+([table and caveats](packages/bench/report/interaction-gauntlet.md)). For cost on two real
+coding tasks see [`agent-ui-tasks.md`](packages/bench/report/agent-ui-tasks.md).
 
 Which perception to use is **workload-dependent**, and measured end-to-end in
 [`worked-example.md`](packages/bench/report/worked-example.md): a 4-step
@@ -151,7 +158,7 @@ real API budgets.
 - ✅ **P1** — schema expresses diverse pages at ≤25 tokens/node (fixtures avg ~22)
 - ✅ **P2** — reflector runs on live pages (example.com, HN, Wikipedia) without crashing
 - ✅ **P3** — an MCP client drives a live page using only the IR tools (snapshot → act → diff)
-- 🟡 **P4 (GO/NO-GO)** — token half **below the gate on agent snapshots**: 28.6% median vs real ARIA for `get_ui_snapshot` as served, 24.8% with every folded list expanded, 38.1% for `outline` (N=18 live pages, re-measured 2026-12-16; the old 40.8% left out the `#id` handles); per-task in the sweeps agents saw ~75% fewer perception tokens, on a different page mix; 50-task success sweeps on **Claude Opus 5.5** (agent and judge, effort medium): run 1 A 45/50 vs B 46/50 (Δ −2.0 pts, CI [−12.5, +8.1]; [report](packages/bench/report/claude-opus-5-5/task-success.md)); after fixing the three issues run 1 exposed, run 2 **A 50/50 vs B 47/50** (Δ +6.0 pts, paired 95% CI [−1.3, +16.2], McNemar p=0.25) at **−75.4% median perception tokens** and $4.64 vs $12.16 agent spend ([report](packages/bench/report/claude-opus-5-5-r2/task-success.md)). Run 2's interval clears the −3-point margin, but on the same 50 tasks whose failures shaped the fixes, so it is not yet a clean claim (see caveats). **`outline` mode** (Arm A only, 2026-12-17, with a `read <id>` action for held-back text): **50/50**, but total perception tokens over the sweep are the same as `bare` (1.018M vs 1.020M) and spend is $4.73 vs $4.64 ([report](packages/bench/report/claude-opus-5-5-outline/task-success.md)). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
+- 🟡 **P4 (GO/NO-GO)** — token half **just above the gate on agent snapshots**: 31.5% median vs real ARIA for `get_ui_snapshot` as served, but 26.8% with every folded list expanded; 38.4% for `outline` (N=18 live pages, re-measured 2026-12-22; the old 40.8% left out the `#id` handles); per-task in the sweeps agents saw ~75% fewer perception tokens, on a different page mix; 50-task success sweeps on **Claude Opus 5.5** (agent and judge, effort medium): run 1 A 45/50 vs B 46/50 (Δ −2.0 pts, CI [−12.5, +8.1]; [report](packages/bench/report/claude-opus-5-5/task-success.md)); after fixing the three issues run 1 exposed, run 2 **A 50/50 vs B 47/50** (Δ +6.0 pts, paired 95% CI [−1.3, +16.2], McNemar p=0.25) at **−75.4% median perception tokens** and $4.64 vs $12.16 agent spend ([report](packages/bench/report/claude-opus-5-5-r2/task-success.md)). Run 2's interval clears the −3-point margin, but on the same 50 tasks whose failures shaped the fixes, so it is not yet a clean claim (see caveats). **`outline` mode** (Arm A only, 2026-12-17, with a `read <id>` action for held-back text): **50/50**, but total perception tokens over the sweep are the same as `bare` (1.018M vs 1.020M) and spend is $4.73 vs $4.64 ([report](packages/bench/report/claude-opus-5-5-outline/task-success.md)). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
 - ⚪ **P5** — open-source publish (after P4 holds at headline scale; negative results published too)
 
 Caveats kept honest:
@@ -178,7 +185,7 @@ Caveats kept honest:
   expand it by acting on the id). On 7 of the 18 token-table pages that hides
   list content: Hacker News stories 4–92, 47 bookstore categories, 96–370
   Wikipedia entries. With every list expanded, the median saving vs Playwright
-  ARIA drops from 28.6% to 24.8% (both on the snapshots agents receive, with
+  ARIA drops from 31.5% to 26.8% (both on the snapshots agents receive, with
   `#id` handles). Until 2026-12-16 a folded list whose items have an inert
   role (Hacker News's table rows) got no handle and could not be expanded at
   all; every sentinel now carries one. The task sweeps count exactly what each
@@ -187,7 +194,7 @@ Caveats kept honest:
   tasks where it took as many steps as `bare` it used 13% fewer perception
   tokens; on long Wikipedia articles the agent needed a `read`, which costs an
   extra step, and each step re-sends the whole page, cancelling the saving.
-  So the 38.1% page-level figure for `outline` does not carry over to tasks.
+  So the 38.4% page-level figure for `outline` does not carry over to tasks.
   The outline run was Arm A only, a day after run 2, and compared with run 2's
   Arm B; one episode (wiki-apollo11-year) was graded from Arm A's own snapshot
   because the browser connection dropped just before judging.
@@ -204,7 +211,7 @@ Caveats kept honest:
   whichever is smaller; 16 of 46 same-page diffs were larger than the full
   snapshot). Under task-bench's accounting, where each call carries only the
   latest perception, a diff must travel with its baseline and costs 14% more.
-  Neither change affects the 28.6% single-snapshot figure: handles cost the
+  Neither change affects the single-snapshot figure: handles cost the
   same as before.
 - Two model families now (`minimax-m3` pilot, Claude Opus 5.5 at N=50).
 

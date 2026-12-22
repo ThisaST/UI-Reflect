@@ -185,3 +185,86 @@ describe("text that poses as the tool", () => {
     expect((await l.session.check()).issues).toContain("low contrast");
   }, T);
 });
+
+describe("ordinary pages are not refused", () => {
+  it("clicks in a document written by script", async () => {
+    let ir = await l.open(`<iframe id=f></iframe><script>const d = f.contentDocument; d.open(); d.write("<button onclick='parent.rec(1)'>In</button>"); d.close()</script>`);
+    await act(ir, "In");
+    expect(log()).toBe("1");
+    ir = await l.open(`<button onclick="const r = rec; document.open(); document.write('<button onclick=&quot;this.textContent=\\'Done\\'&quot;>Next</button>'); document.close()">Start</button>`);
+    await act(ir, "Start");
+    expect((await act((await l.session.snapshot()).ir, "Next")).changes).toContain("Done");
+  }, T);
+  it.each([
+    ["a link around a button", `<a href=#x><button onclick="rec('hit')">Go</button></a>`, "lnk"],
+    ["a menu item", `<ul role=menu aria-label=m><li role=menuitem tabindex=-1><a href=#x style="display:block" onclick="rec('hit')">Go</a></li></ul>`, "menuitem"],
+    ["a tab", `<ul role=tablist><li role=tab tabindex=0 style="display:inline-block"><a href=#x onclick="rec('hit')">Go</a></li></ul>`, "tab \""],
+  ])("clicks %s that another control fills, and says so", async (_, html, on) => {
+    const ir = await l.open(html);
+    expect((await act(ir, on)).note).toMatch(/this pressed #\w+, which fills/);
+    expect(log()).toBe("hit");
+  }, T);
+  it("takes text a field uses up, and text it formats to what it was", async () => {
+    let ir = await l.open(`<label>Tag <input oninput="if (this.value.endsWith(',')) { rec(this.value); this.value = '' }"></label>`);
+    expect((await act(ir, "Tag", "type", { text: "red," })).ok).toBe(true);
+    expect(log()).toBe("red,");
+    ir = await l.open(`<label>Phone <input value="(555) 123" oninput="this.value = '(555) 123'"></label>`);
+    expect((await act(ir, "Phone", "type", { text: "555123" })).ok).toBe(true);
+  }, T);
+  it("waits for an editor that draws the text itself", async () => {
+    const ir = await l.open(`<div contenteditable role=textbox aria-label=Doc>a</div><script>document.querySelector("div").addEventListener("beforeinput", function (e) { e.preventDefault(); setTimeout(() => { this.textContent = e.data }, 600) })</script>`);
+    expect((await act(ir, "Doc", "type", { text: "hello" })).ok).toBe(true);
+  }, T);
+  it("sends the last key to the field only", async () => {
+    const ir = await l.open(`<label>Code <input oninput="if (this.value.length === 3) this.blur()"></label><script>addEventListener("keydown", (e) => rec("shortcut " + e.key))</script>`);
+    await act(ir, "Code", "type", { text: "abe" });
+    expect(log()).toBe("");
+  }, T);
+  it("accepts a list that reorders while dragging", async () => {
+    const ir = await l.open(`<ul><li><a href=# draggable=true id=a>A</a></li><li><a href=# draggable=true id=b>B</a></li></ul><script>b.ondragover = () => b.parentNode.after(a.parentNode); a.ondragend = () => rec("moved")</script>`);
+    expect((await act(ir, 'lnk "A"', "drag", { to: refFor(ir, 'lnk "B"') })).note).toContain("did not accept the drop itself");
+  }, T);
+  it("lets counters change, not numbers that name a thing", async () => {
+    const page = (a: string, b: string) => `<button id=b>${a}</button><script>setTimeout(() => { b.textContent = "${b}" }, 200)</script>`;
+    for (const [a, b, fine] of [["Inbox", "Inbox (1)", true], ["999 likes", "1,000 likes", true], ["Open 1001", "Open 1002", false], ["Open NW-7", "Open NW-8", false]] as const) {
+      const ir = await l.open(page(a, b));
+      await sleep(500);
+      const r = await act(ir, a).then(() => true, () => false);
+      expect(r, `${a} → ${b}`).toBe(fine);
+    }
+  }, T);
+});
+
+describe("what the agent was told is what counts", () => {
+  it("keeps refusing a changed element until it is read again", async () => {
+    const ir = await l.open(`<button id=b onclick="rec(this.textContent)">Delete Ada</button><script>setTimeout(() => { b.textContent = "Delete Bob" }, 200)</script>`);
+    await sleep(500);
+    const id = refFor(ir, "Delete Ada");
+    await l.session.check();
+    for (let i = 0; i < 2; i++) await expect(l.session.perform({ id, action: "click" })).rejects.toThrow("something else now");
+    expect(await l.session.steps([{ do: "click", on: `#${id}` }]).catch((e: Error) => e.message)).toMatch("something else now");
+    expect(log()).toBe("");
+    await l.session.snapshot();
+    await l.session.perform({ id, action: "click" });
+    expect(log()).toBe("Delete Bob");
+  }, T);
+  it("does not lose the page's own change in a failed action", async () => {
+    const ir = await l.open(`<button disabled>Off</button><button>Dead</button><p id=p>fine</p><script>setTimeout(() => { p.textContent = "Payment overdue" }, 200)</script>`);
+    await sleep(500);
+    await expect(act(ir, "Off")).rejects.toThrow("disabled");
+    expect((await act(ir, "Dead")).earlier).toContain("Payment overdue");
+  }, T);
+  it("does not join numbers or words of separate elements", async () => {
+    const ir = await l.open(`<p><span>3</span><span style="margin-left:20px">12</span></p><p>Left<i hidden>x</i>Right</p>`);
+    expect(ir).not.toMatch(/312|LeftRight/);
+  }, T);
+  it("reads a role alone as a role, and any line of a snapshot as an element", async () => {
+    const ir = await l.open(`<div role=dialog aria-label=Hi><button>x</button></div><label>Qty <input type=number value=1></label><select aria-label=S><option>L</select><ol><li>one</li></ol><table><tr><td>a</td><td>b</td></tr></table><div tabindex=0 style="overflow:auto;height:20px"><p style="height:90px">tall</p></div>`);
+    for (const gone of ["dialog", "dlg", "dialog x1", 'Button "x"']) expect((await l.session.steps([{ gone: [gone] }], 0)).ok, gone).toBe(false);
+    for (const line of ir.split("\n").map((x) => x.trim())) expect((await l.session.steps([{ expect: [line] }], 0)).ok, line).toBe(true);
+  }, T);
+  it("does not call it a move when only a wrapper changed", async () => {
+    const ir = await l.open(`<button onclick="w.tabIndex = 0">Go</button><div id=w><a href=#1>One</a><a href=#2>Two</a></div>`);
+    expect((await act(ir, "Go")).changes).not.toContain("moved");
+  }, T);
+});

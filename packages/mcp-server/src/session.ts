@@ -124,7 +124,10 @@ export interface Effect {
 
 export type ActEnvelope = { ok: true; expanded?: string } & Effect;
 
-export const STEP_ACTIONS = [...ACTIONS, "open", "back", "forward", "reload"] as const;
+/** Some pages reorder while dragging and ignore the drop, so this alone is no failure. */
+const NOT_DROPPED = "the page did not accept the drop itself; what changed came from the dragging, so check that it is what you wanted";
+
+export const STEP_ACTIONS = [...ACTIONS, "open", "back", "forward", "reload", "check"] as const;
 
 export interface Step {
   do?: (typeof STEP_ACTIONS)[number];
@@ -178,6 +181,8 @@ export class ReflectSession {
   private expanded = new Set<string>();
   /** The latest read with no list folded. Everything on the page is in here. */
   private full: Read | undefined;
+  /** The page as the agent was last shown it. Reads it never saw do not count. */
+  private told: UITree | undefined;
   private lastUrl = "";
 
   private readonly drivers = new WeakMap<CDPTransport, PageDriver>();
@@ -197,6 +202,7 @@ export class ReflectSession {
 
   /** Everything known about the old page is void. */
   private reset(): void {
+    this.told = undefined;
     this.store.markNavigated();
     this.resolver.invalidateAll();
     this.ids.navigated();
@@ -323,6 +329,7 @@ export class ReflectSession {
   private record(r: Read): UITree {
     const v = this.store.record(r.tree, r.backendIds);
     this.resolver.update(r.backendIds, v);
+    this.told = this.full!.tree;
     return this.store.current!.tree;
   }
 
@@ -465,8 +472,8 @@ export class ReflectSession {
         return;
       case "drag": {
         const to = this.known(a.to, "drag needs `to`, which");
-        await d.drag(this.known(a.id, "drag"), to, [label, a.to!.replace(/^#/, "")], this.nameOf);
-        return;
+        const taken = await d.drag(this.known(a.id, "drag"), to, [label, a.to!.replace(/^#/, "")], this.nameOf);
+        return taken ? undefined : NOT_DROPPED;
       }
       case "upload":
         await d.upload(this.known(a.id, "upload"), label, this.uploadPaths(a.files), this.nameOf);
@@ -533,20 +540,21 @@ export class ReflectSession {
     }
     const d = await this.page();
     // Something may have to be known first: an id is only valid once seen.
-    const seen = this.full;
-    if (!seen && (a.id !== undefined || a.to !== undefined)) throw new UnknownElementError((a.id ?? a.to)!);
+    const seen = this.told;
+    if (!this.full && (a.id !== undefined || a.to !== undefined)) throw new UnknownElementError((a.id ?? a.to)!);
     for (const id of [a.id, a.to]) if (id !== undefined) this.known(id, a.action);
     // Look again first, so what the page did on its own is not taken for the
     // effect of this action, and an id is not used for something it no longer is.
     const { tree } = await this.read();
-    const earlier = seen ? describeChanges(seen.tree, this.full!.tree, tree) : "";
-    for (const id of [a.id, a.to]) if (id !== undefined && seen) this.sameThing(id, seen.tree);
+    const earlier = seen ? describeChanges(seen, this.full!.tree, tree) : "";
+    for (const id of [a.id, a.to]) if (id !== undefined && seen) this.sameThing(id, seen);
     const before = this.moment(d);
     d.answerDialogsWith(a.dialog);
     try {
       const note = await this.execute(d, a);
       if (note) this.notes.push(note);
       const effect = await this.effect(before, a.action === "key");
+      if (note === NOT_DROPPED && effect.changes === "none") throw new ActionError(`${a.to!.replace(/^#/, "")} did not accept the drop, and nothing changed`);
       return { ok: true, ...(earlier && effect.changes !== undefined ? { earlier: earlier.split("\n").length > 20 ? "many lines; take a snapshot to see them" : earlier } : {}), ...effect };
     } finally {
       // Only now: a page may ask a moment after the click.
@@ -556,7 +564,8 @@ export class ReflectSession {
 
   /**
    * Pages reuse elements: the button read as "Delete Ada" can say "Delete Bob"
-   * by the time it is pressed. Digits may differ (counters, countdowns).
+   * by the time it is pressed. A counter in it may differ: "Inbox" and "Inbox (1)",
+   * "999 likes" and "1,000 likes", but not "Order 1001" and "Order 1002".
    */
   private sameThing(id: string, seen: UITree): void {
     const clean = id.replace(/^#/, "");
@@ -564,7 +573,13 @@ export class ReflectSession {
     const was = find(seen);
     const now = find(this.full!.tree);
     if (!now) throw new ActionError(`${clean} is no longer on the page (it was removed or re-created); take a new snapshot or diff to get its current id`);
-    const face = (n: UINode) => `${n.role} ${(n.name ?? "").replace(/\d+/g, "0")}`;
+    const face = (n: UINode) =>
+      `${n.role} ${(n.name ?? "")
+        .replace(/([([])(?=\d)/g, " $1")
+        .split(/\s+/)
+        .filter((w) => !/^[([]?\d{1,3}([.,]\d{3})*([.,]\d{1,2})?[kKmM%+]?[)\].,:]*$/.test(w))
+        .join(" ")
+        .trim()}`;
     if (was && face(was) !== face(now)) throw new ActionError(`${clean} says something else now than when you last read the page; nothing was done. Take a new snapshot or diff and decide again`);
   }
 
@@ -664,10 +679,19 @@ export class ReflectSession {
       for (const p of [s.on, s.to, ...(s.expect ?? []), ...(s.gone ?? [])]) if (p !== undefined) parsePattern(p);
       if (s.do === "open") this.checkUrl(s.text ?? "");
     }
+    // `on` without an action can only mean "this should be there".
+    steps = steps.map((s) => (s.on !== undefined && (!s.do || s.do === "check") ? { ...s, expect: [s.on, ...(s.expect ?? [])] } : s));
+    const idle = steps.findIndex((s) => (!s.do || s.do === "check") && !s.expect?.length && !s.gone?.length && s.url === undefined);
+    if (idle !== -1) throw new ActionError(`step ${idle + 1} neither does nor checks anything; give it do, expect, gone or url`);
     let d = await this.page();
-    const before = this.moment(d);
+    const seen = this.told;
+    const before = { ...this.moment(d), ...(seen && this.full ? { full: { ...this.full, tree: seen } } : {}) };
     // What we hold may be old; no check and no aim may rest on it.
     await this.read();
+    // Ids stand for what they were read as. Later steps may well change that.
+    for (const s of steps) {
+      for (const p of [s.on, s.to]) if (seen && p && /^#[a-z]+\d+$/.test(p.trim())) this.sameThing(p.trim(), seen);
+    }
     const already: string[] = [];
     let ran = 0;
     let failed: StepsEnvelope["failed"];
@@ -676,7 +700,7 @@ export class ReflectSession {
     for (const [i, s] of steps.entries()) {
       try {
         const wanted = [...(s.expect ?? []), ...(s.gone ?? []).map((g) => `gone: ${g}`)];
-        if (s.do) {
+        if (s.do && s.do !== "check") {
           d = await this.page();
           const args: ActArgs = { action: "click", text: s.text, files: s.files, dialog: s.dialog };
           if (s.on !== undefined) args.id = (await this.awaitOne(s.on, limit)).id;
@@ -685,6 +709,8 @@ export class ReflectSession {
           if (s.url !== undefined && (await d.url()).includes(s.url)) already.push(`step ${i + 1}: url ${s.url}`);
           for (const w of wanted) if (this.met(w)) already.push(`step ${i + 1}: ${w}`);
           const mark = d.mark();
+          const was = this.full?.tree;
+          let undropped = false;
           d.answerDialogsWith(s.dialog);
           if (s.do === "open") {
             await this.read({ url: s.text });
@@ -699,9 +725,11 @@ export class ReflectSession {
             } else {
               const note = await this.execute(d, { ...args, action: s.do });
               if (note) this.notes.push(`step ${i + 1}: ${note}`);
+              undropped = note === NOT_DROPPED;
             }
             await this.react(mark);
-            await this.read();
+            const { tree } = await this.read();
+            if (undropped && was && describeChanges(was, this.full!.tree, tree) === "") throw new ActionError("the page did not accept the drop, and nothing changed");
           }
         }
         await this.awaitAll(wanted, s.url, limit);
@@ -797,7 +825,10 @@ export class ReflectSession {
     } finally {
       if (widths.length) await d.restoreSize();
     }
+    // The answer lists problems, not the page, so it is not a reading of it.
+    const told = this.told;
     const tree = await this.capture({});
+    this.told = told ?? this.told;
     const out = [...found].map(([l, at]) => (widths.length && at.length < sizes.length ? `at ${at.join(", ")}px: ${l}` : l));
     return { trust: TRUST, v: tree.v, issues: out.length ? out.join("\n") : "none found", ...this.takeNote() };
   }

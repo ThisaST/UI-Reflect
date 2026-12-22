@@ -4,6 +4,7 @@
  *   #e12                     the id itself
  *   btn "Save"               role and full name (case ignored if nothing fits exactly)
  *   button "Save"            the ARIA name of a role works too
+ *   dialog                   a role alone; put a text in quotes if it is also a role
  *   btn "Save*"              * stands for anything
  *   btn "Save" [disabled]    with a state: disabled enabled x unchecked + collapsed selected
  *   inp "Email": a@b.co      with a value
@@ -45,14 +46,31 @@ const FLAGS: Record<string, (n: UINode) => boolean> = {
   empty: (n) => !n.state?.val,
 };
 
-/** Roles a snapshot can show besides the short codes. A misspelt one must not make `gone` pass. */
-const ROLES = new Set(
-  ("alert article banner blockquote caption code complementary contentinfo definition deletion emphasis feed figure generic Iframe insertion log main marquee " +
-    "math menubar menuitem menuitemcheckbox menuitemradio meter note option paragraph progressbar region rowgroup scrollbar search sectionheader sectionfooter separator " +
-    "slider spinbutton status strong subscript superscript switch tablist tabpanel term time timer toolbar tooltip tree treegrid treeitem " +
-    "Audio Video Canvas DescriptionList Details DisclosureTriangle DisclosureTriangleGrouped Legend Figcaption EmbeddedObject PluginObject Pre Section Abbr Date DateTime InputTime ColorWell MenuListPopup application").split(" "),
+/** ARIA roles without a short code. */
+const ARIA = new Set(
+  ("alert article banner blockquote caption complementary contentinfo definition deletion directory emphasis feed figure group insertion log main marquee math menubar " +
+    "menuitem menuitemcheckbox menuitemradio meter option progressbar radiogroup region rowgroup scrollbar search sectionheader sectionfooter separator slider spinbutton " +
+    "status strong subscript superscript switch tablist tabpanel timer toolbar tooltip tree treegrid treeitem").split(" "),
 );
-const known = (role: string) => isRoleCode(role) || ROLES.has(role) || isRoleCode(toRoleCode(role));
+/** The same, but more likely meant as text when written alone, plus what Chrome calls things. */
+const OTHER = new Set(
+  ("application code comment document generic mark none note paragraph presentation suggestion term time figcaption " +
+    "Abbr Audio Canvas ColorWell Date DateTime DescriptionList DescriptionListDetail DescriptionListTerm Details DisclosureTriangle DisclosureTriangleGrouped EmbeddedObject " +
+    "Figcaption FooterAsNonLandmark HeaderAsNonLandmark Iframe IframePresentational ImageMap InputTime Legend LineBreak ListGrid ListMarker MenuListOption MenuListPopup " +
+    "PdfRoot PluginObject Pre RootWebArea Ruby RubyAnnotation Section SvgRoot Video WebArea WebView").split(" "),
+);
+
+/** The role as a snapshot writes it; undefined when there is no such role, so a typo cannot make `gone` pass. */
+function roleCode(word: string): string | undefined {
+  for (const w of [word, word.toLowerCase()]) {
+    const code = toRoleCode(w);
+    if (isRoleCode(code) || ARIA.has(w) || OTHER.has(w) || /^(MathML|Graphics|graphics-|Doc)/.test(w)) return code;
+  }
+  return undefined;
+}
+/** A role standing alone, as in `gone: dialog`. Lower case only: "Search" is a text. */
+const bareRole = (word: string) =>
+  /^[a-z]+$/.test(word) ? word !== "text" && (word === "generic" || ARIA.has(word) || isRoleCode(toRoleCode(word))) : word === "Iframe" || (/[a-z][A-Z]/.test(word) && OTHER.has(word));
 
 const unescape = (s: string) => s.replace(/\\(["\\])/g, "$1");
 
@@ -62,13 +80,14 @@ function parsePart(src: string): Part {
   if (id) return { id: id[1], flags: [] };
   // role ["name"] [: value] [flags] [#id]
   const m = /^([A-Za-z]+)?\s*(?:"((?:[^"\\]|\\.)*)")?\s*(?::\s*(?:"((?:[^"\\]|\\.)*)"|([^[]*?)))?\s*((?:\[[^\]]*\]\s*)*)(?:#([a-z]+\d+))?$/.exec(s);
-  const structured = m && (m[2] !== undefined || m[5] || m[3] !== undefined || (m[1] && /^(btn|lnk|inp|chk|rad|sel|img|txt|hdg|lst|itm|tbl|row|cel|nav|frm|dlg|tab|grp|doc|option|alert|status|switch|slider|menuitem|spinbutton)$/.test(m[1])));
+  const structured = m && (m[2] !== undefined || m[5] || m[3] !== undefined || (m[1] && bareRole(m[1])));
   if (!structured) return { words: s, flags: [] };
-  if (m[1] && !known(m[1])) throw new ActionError(`unknown role before the quotes; use one as the snapshot writes it (btn, lnk, inp, sel, row, …), or the quoted name alone`);
-  const flags = [...(m[5] ?? "").matchAll(/\[([^\]]*)\]/g)].map((f) => f[1]!.trim());
+  const role = m[1] && roleCode(m[1]);
+  if (m[1] && !role) throw new ActionError(`unknown role before the quotes; use one as the snapshot writes it (btn, lnk, inp, sel, row, …), or the quoted name alone`);
+  const flags = [...(m[5] ?? "").matchAll(/\[([^\]]*)\]/g)].map((f) => f[1]!.trim()).filter((f) => !/^([ctsfh]+|off)$/.test(f)); // what it can do, not how it is
   for (const f of flags) if (!(f in FLAGS)) throw new ActionError(`unknown state in brackets; use one of: ${Object.keys(FLAGS).join(", ")}`);
   const value = m[3] !== undefined ? unescape(m[3]) : m[4]?.trim() || undefined;
-  return { id: m[6], role: m[1] && toRoleCode(m[1]), name: m[2] === undefined ? undefined : unescape(m[2]), value, flags };
+  return { id: m[6], role, name: m[2] === undefined ? undefined : unescape(m[2]), value, flags };
 }
 
 /** Split on `>` outside quotes. */
@@ -185,6 +204,8 @@ export function findOne(tree: UITree, src: string): UINode | "none" {
 
 /** Does the page satisfy one `expect` entry? */
 export function holds(tree: UITree, src: string): boolean {
+  // "Milk x2" and "Home > Shop" may simply be what the page says.
+  if (!src.includes('"') && / > | [x×]\d+\s*$/.test(src) && tree.nodes.some((n) => wordsIn(n.name ?? "", src))) return true;
   const pattern = parsePattern(src);
   const n = findAll(tree, pattern).length;
   return pattern.count === undefined ? n > 0 : n === pattern.count;

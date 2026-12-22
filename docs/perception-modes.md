@@ -30,19 +30,20 @@ below.
 ## What the measurements actually showed
 
 Measured on 18 live pages, `o200k_base`, reproducible via
-`pnpm --filter @ui-reflect/bench perception-modes`. Re-measured 2026-12-16 with
+`pnpm --filter @ui-reflect/bench perception-modes`. Re-measured 2026-12-22 with
 Playwright's snapshot captured in the same loop, and with two new columns taken
 through `ReflectSession` (the object behind `get_ui_snapshot`):
 
 | Comparison (vs Playwright ARIA) | Median |
 |---|---:|
-| `get_ui_snapshot` as served: `bare`, `#id` handles, long lists folded | **28.6%** |
-| the same with every folded list expanded (equal information) | **24.8%** |
-| `outline`, with handles | **38.1%** |
-| `bare` without handles (encoding only; not what an agent receives) | 41.4% |
+| `get_ui_snapshot` as served: `bare`, `#id` handles, long lists folded | **31.5%** |
+| the same with every folded list expanded (equal information) | **26.8%** |
+| `outline`, with handles | **38.4%** |
+| `bare` without handles (encoding only; not what an agent receives) | 46.9% |
 
-The first row is the one that counts for an agent, and it is below the 30%
-gate. The last row is the comparison the earlier 40.8% headline used: it left
+The first row is the one that counts for an agent, and it is only just above the 30%
+gate (28.6% on 2026-12-16, before split text was joined and the window widened
+to 1280 px); at equal information it is below. The last row is the comparison the earlier 40.8% headline used: it left
 out the handles an agent needs to act at all.
 
 Against `agent-browser` (measured 2026-08 with the old no-handles method, not

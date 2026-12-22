@@ -123,8 +123,9 @@ function isSkippable(node: AXNode): boolean {
 /**
  * Join text that the page shows as one run but keeps in several DOM text nodes:
  * React renders `{n} orders` as "3" and " orders". Apart, they cost a line each
- * and nothing on the page reads "3 orders". Only direct neighbours are joined,
- * and only while the result is short enough to be shown whole.
+ * and nothing on the page reads "3 orders". Joined only where the text itself has
+ * a space, since "3" and "12" in two styled spans are not 312, and only while the
+ * result is short enough to be shown whole.
  */
 function joinTexts(children: Array<AXNode | undefined>, byId: Map<string, AXNode>): AXNode[] {
   const out: AXNode[] = [];
@@ -134,7 +135,7 @@ function joinTexts(children: Array<AXNode | undefined>, byId: Map<string, AXNode
   for (const n of children) {
     if (!n) continue;
     const last = out.at(-1);
-    if (last && plain(last) && plain(n) && raw(last).length + raw(n).length <= NAME_MAX) {
+    if (last && plain(last) && plain(n) && (/\s$/.test(raw(last)) || /^\s/.test(raw(n))) && raw(last).length + raw(n).length <= NAME_MAX) {
       out[out.length - 1] = { ...last, name: { type: "computedString", value: raw(last) + raw(n) } };
     } else out.push(n);
   }

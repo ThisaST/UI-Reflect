@@ -102,6 +102,11 @@ export function describeChanges(prev: UITree, next: UITree, shown: UITree): stri
     return p;
   };
 
+  const under = (id: string, top: string, tree: Indexed): boolean => {
+    for (let p = tree.parent.get(id); p !== undefined; p = tree.parent.get(p)) if (p === top) return true;
+    return false;
+  };
+
   /** Write a new subtree, counting instead of listing a long run of siblings. */
   const write = (from: string[], depth: number, mark: string, tree: Indexed, refs: boolean, parentId?: string, other?: Indexed): void => {
     const ids = see(from, tree, other);
@@ -110,7 +115,7 @@ export function describeChanges(prev: UITree, next: UITree, shown: UITree): stri
       if (!n || lines.length > MAX_LINES) return;
       // Long text the page wrote anew: say where it differs from what it replaced.
       const twin = refs && other && (n.name?.length ?? 0) > SAME_START ? gone.find((g) => g.role === n.role && g.name!.slice(0, SAME_START) === n.name!.slice(0, SAME_START)) : undefined;
-      lines.push(mark + "  ".repeat(depth) + (twin ? changed(twin, n) : serializeNode(n, { refs })));
+      lines.push(mark + "  ".repeat(depth) + (twin ? changed(twin, n) : serializeNode(refs || n.name ? n : { ...n, name: words(n, tree) }, { refs })));
       if (refs) write(n.ch ?? [], depth + 1, mark, tree, refs, id, other);
     });
     const rest = ids.length - MAX_SIBLINGS;
@@ -134,7 +139,10 @@ export function describeChanges(prev: UITree, next: UITree, shown: UITree): stri
     if (face(p) !== face(n)) lines.push(`~ ${changed(p, n)}`);
     const from = home(n.id, a);
     const to = home(n.id, b);
-    if (from !== to && n.id !== next.root) {
+    // Wrappers that gain or lose a meaning change what is "nearest"; only a new
+    // place among elements that were there all along is a move.
+    const moved = (to !== undefined && a.byId.has(to) && !under(n.id, to, a)) || (from !== undefined && b.byId.has(from) && !under(n.id, from, b));
+    if (from !== to && moved && n.id !== next.root) {
       const at = to === next.root || to === undefined ? "" : b.byId.get(to)!;
       lines.push(`~ moved: ${serializeNode({ ...n, name: n.name ?? words(n, b) })}${at ? ` into ${serializeNode({ ...at, state: undefined })}` : ""}`);
     }
