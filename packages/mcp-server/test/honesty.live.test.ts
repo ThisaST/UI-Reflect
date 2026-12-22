@@ -99,9 +99,9 @@ describe("an ok means it happened to that element", () => {
     await expect(act(ir, "Far", "scroll")).rejects.toThrow("no longer on the page");
   }, T);
   it("refuses an element that has come to say something else, but not a counter", async () => {
-    const ir = await l.open(`<button id=b onclick="rec(this.textContent)">Delete Ada</button><button id=c>Cart 1</button><script>setTimeout(() => { b.textContent = "Delete Bob"; c.textContent = "Cart 2" }, 300)</script>`);
+    const ir = await l.open(`<button id=b onclick="rec(this.textContent)">Delete Ada</button><button id=c>Cart (1)</button><script>setTimeout(() => { b.textContent = "Delete Bob"; c.textContent = "Cart (2)" }, 300)</script>`);
     await sleep(700);
-    const [b, c] = [refFor(ir, "Delete Ada"), refFor(ir, "Cart 1")];
+    const [b, c] = [refFor(ir, "Delete Ada"), refFor(ir, "Cart (1)")];
     await expect(l.session.perform({ id: b, action: "click" })).rejects.toThrow("says something else now");
     expect(log()).toBe("");
     expect((await l.session.perform({ id: c, action: "click" })).ok).toBe(true);
@@ -224,9 +224,15 @@ describe("ordinary pages are not refused", () => {
     const ir = await l.open(`<ul><li><a href=# draggable=true id=a>A</a></li><li><a href=# draggable=true id=b>B</a></li></ul><script>b.ondragover = () => b.parentNode.after(a.parentNode); a.ondragend = () => rec("moved")</script>`);
     expect((await act(ir, 'lnk "A"', "drag", { to: refFor(ir, 'lnk "B"') })).note).toContain("did not accept the drop itself");
   }, T);
+  it("does not press a button on a card because the rest is under a header", async () => {
+    const ir = await l.open(`<div style="position:fixed;top:0;left:0;right:0;height:60px;background:#eee">Shop</div><div style="height:300px"></div><div role=link tabindex=0 aria-label=Mug onclick="if (event.target.id !== 'add') rec('opened')" style="width:300px"><div style="height:50px">Mug</div><button id=add style="width:100%;height:50px" onclick="rec('ADDED')">Add to cart</button></div><div style="height:3000px"></div><script>setTimeout(() => scrollTo(0, 600), 50)</script>`);
+    await sleep(300);
+    await act(ir, "Mug");
+    expect(log()).toBe("opened");
+  }, T);
   it("lets counters change, not numbers that name a thing", async () => {
     const page = (a: string, b: string) => `<button id=b>${a}</button><script>setTimeout(() => { b.textContent = "${b}" }, 200)</script>`;
-    for (const [a, b, fine] of [["Inbox", "Inbox (1)", true], ["999 likes", "1,000 likes", true], ["Open 1001", "Open 1002", false], ["Open NW-7", "Open NW-8", false]] as const) {
+    for (const [a, b, fine] of [["Inbox", "Inbox (1)", true], ["999 likes", "1,000 likes", true], ["Continue (60s)", "Continue (59s)", true], ["1 item", "2 items", true], ["Delete row 12", "Delete row 13", false], ["Open 1001", "Open 1002", false], ["Open NW-7", "Open NW-8", false]] as const) {
       const ir = await l.open(page(a, b));
       await sleep(500);
       const r = await act(ir, a).then(() => true, () => false);
@@ -257,6 +263,15 @@ describe("what the agent was told is what counts", () => {
   it("does not join numbers or words of separate elements", async () => {
     const ir = await l.open(`<p><span>3</span><span style="margin-left:20px">12</span></p><p>Left<i hidden>x</i>Right</p>`);
     expect(ir).not.toMatch(/312|LeftRight/);
+    expect((await l.session.steps([{ expect: ["312"] }], 0)).ok).toBe(false);
+  }, T);
+  it("finds text that a framework split", async () => {
+    const ir = await l.open(`<p id=a></p><p id=b></p><p id=c></p><script>a.append("$", "5"); b.append("50", "%"); c.append("3", "h")</script>`);
+    expect(ir).toContain("$5");
+    for (const x of ["$5", "50%", "3h"]) {
+      expect((await l.session.steps([{ expect: [x] }], 0)).ok, x).toBe(true);
+      expect((await l.session.steps([{ gone: [x] }], 0)).ok, x).toBe(false);
+    }
   }, T);
   it("reads a role alone as a role, and any line of a snapshot as an element", async () => {
     const ir = await l.open(`<div role=dialog aria-label=Hi><button>x</button></div><label>Qty <input type=number value=1></label><select aria-label=S><option>L</select><ol><li>one</li></ol><table><tr><td>a</td><td>b</td></tr></table><div tabindex=0 style="overflow:auto;height:20px"><p style="height:90px">tall</p></div>`);

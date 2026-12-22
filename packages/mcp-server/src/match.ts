@@ -202,11 +202,46 @@ export function findOne(tree: UITree, src: string): UINode | "none" {
   return hits[0]!;
 }
 
+/**
+ * Text that a framework or styling splits over neighbours, as one run: "3" and
+ * "h" as "3h". `loose` also joins what may well be two separate things, such as
+ * "3" and "12": good enough to doubt that a text is gone, not to say it is there.
+ */
+function inRuns(tree: UITree, words: string, loose: boolean): boolean {
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  const same = (a: string, b: string) => /\d$/.test(a) ? /^\d/.test(b) : /\p{L}$/u.test(a) && /^\p{L}/u.test(b);
+  for (const n of tree.nodes) {
+    let tight = "";
+    let spaced = "";
+    for (const c of [...(n.ch ?? []), ""]) {
+      const child = byId.get(c);
+      if (child?.role === "txt" && child.name && !child.ch?.length) {
+        tight += (tight && !loose && same(tight, child.name) ? " " : "") + child.name;
+        spaced += ` ${child.name}`;
+      } else {
+        if (tight && (wordsIn(tight, words) || wordsIn(spaced, words))) return true;
+        tight = spaced = "";
+      }
+    }
+  }
+  return false;
+}
+
+/** Does the page satisfy one `gone` entry? */
+export function isGone(tree: UITree, src: string): boolean {
+  if (holds(tree, src)) return false;
+  const { parts, count } = parsePattern(src);
+  const words = parts.length === 1 && count === undefined ? parts[0]!.words : undefined;
+  return words === undefined || !inRuns(tree, words, true);
+}
+
 /** Does the page satisfy one `expect` entry? */
 export function holds(tree: UITree, src: string): boolean {
   // "Milk x2" and "Home > Shop" may simply be what the page says.
   if (!src.includes('"') && / > | [x×]\d+\s*$/.test(src) && tree.nodes.some((n) => wordsIn(n.name ?? "", src))) return true;
   const pattern = parsePattern(src);
   const n = findAll(tree, pattern).length;
-  return pattern.count === undefined ? n > 0 : n === pattern.count;
+  if (pattern.count !== undefined) return n === pattern.count;
+  const words = pattern.parts.length === 1 ? pattern.parts[0]!.words : undefined;
+  return n > 0 || (words !== undefined && inRuns(tree, words, false));
 }

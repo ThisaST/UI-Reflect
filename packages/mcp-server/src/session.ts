@@ -21,7 +21,7 @@ import { CHECK_UI, ISSUE_ELEMENT, unnamedControls, type RawFindings } from "./ch
 import { describeChanges, MAX_LINES } from "./effect.js";
 import { ActionError, BlockedUrlError, UnknownElementError, UnresponsiveError } from "./errors.js";
 import * as js from "./in-page.js";
-import { findAll, findOne, holds, parsePattern } from "./match.js";
+import { findAll, findOne, holds, isGone, parsePattern } from "./match.js";
 import { PageDriver } from "./page-driver.js";
 import { SnapshotStore, type ResetReason } from "./snapshot-store.js";
 
@@ -123,6 +123,22 @@ export interface Effect {
 }
 
 export type ActEnvelope = { ok: true; expanded?: string } & Effect;
+
+/**
+ * A name without the parts that count or tick: "(3)", "60s", "02:15", "50%", and
+ * a number in front, "1 item" like "2 items". A number after a word names a
+ * thing ("Delete row 12") and stays.
+ */
+export function withoutCounters(name: string): string {
+  const time = String.raw`\d+:\d{2}(?::\d{2})?|\d+ ?(?:ms|s|sec|m|min|h|hr|d)\b|\d+(?:[.,]\d+)? ?%`;
+  return name
+    .replace(/[([]\s*\d[\d.,]*\s*[kKmM+]?\s*[)\]]/g, " ")
+    .replace(new RegExp(String.raw`(?<![\p{L}\p{N}\-#.])(?:${time})`, "gu"), " ")
+    .replace(/[([]\s*[)\]]/g, " ")
+    .replace(/^\s*\d{1,3}(?:[.,]\d{3})*(?:[.,]\d)?[kKmM+]?\s+(\p{Ll}+?)s?(?=\s|$)/u, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 /** Some pages reorder while dragging and ignore the drop, so this alone is no failure. */
 const NOT_DROPPED = "the page did not accept the drop itself; what changed came from the dragging, so check that it is what you wanted";
@@ -564,8 +580,7 @@ export class ReflectSession {
 
   /**
    * Pages reuse elements: the button read as "Delete Ada" can say "Delete Bob"
-   * by the time it is pressed. A counter in it may differ: "Inbox" and "Inbox (1)",
-   * "999 likes" and "1,000 likes", but not "Order 1001" and "Order 1002".
+   * by the time it is pressed. Counters and clocks may differ, see {@link withoutCounters}.
    */
   private sameThing(id: string, seen: UITree): void {
     const clean = id.replace(/^#/, "");
@@ -573,13 +588,7 @@ export class ReflectSession {
     const was = find(seen);
     const now = find(this.full!.tree);
     if (!now) throw new ActionError(`${clean} is no longer on the page (it was removed or re-created); take a new snapshot or diff to get its current id`);
-    const face = (n: UINode) =>
-      `${n.role} ${(n.name ?? "")
-        .replace(/([([])(?=\d)/g, " $1")
-        .split(/\s+/)
-        .filter((w) => !/^[([]?\d{1,3}([.,]\d{3})*([.,]\d{1,2})?[kKmM%+]?[)\].,:]*$/.test(w))
-        .join(" ")
-        .trim()}`;
+    const face = (n: UINode) => `${n.role} ${withoutCounters(n.name ?? "")}`;
     if (was && face(was) !== face(now)) throw new ActionError(`${clean} says something else now than when you last read the page; nothing was done. Take a new snapshot or diff and decide again`);
   }
 
@@ -679,6 +688,9 @@ export class ReflectSession {
       for (const p of [s.on, s.to, ...(s.expect ?? []), ...(s.gone ?? [])]) if (p !== undefined) parsePattern(p);
       if (s.do === "open") this.checkUrl(s.text ?? "");
     }
+    // An action that was left out must not pass for a check.
+    const lost = steps.findIndex((s) => (!s.do || s.do === "check") && [s.text, s.to, s.files, s.dialog].some((x) => x !== undefined));
+    if (lost !== -1) throw new ActionError(`step ${lost + 1} has text, to, files or dialog but no action; add do, such as "type"`);
     // `on` without an action can only mean "this should be there".
     steps = steps.map((s) => (s.on !== undefined && (!s.do || s.do === "check") ? { ...s, expect: [s.on, ...(s.expect ?? [])] } : s));
     const idle = steps.findIndex((s) => (!s.do || s.do === "check") && !s.expect?.length && !s.gone?.length && s.url === undefined);
@@ -752,7 +764,7 @@ export class ReflectSession {
 
   private met(check: string): boolean {
     const tree = this.full!.tree;
-    return check.startsWith("gone: ") ? !holds(tree, check.slice(6)) : holds(tree, check);
+    return check.startsWith("gone: ") ? isGone(tree, check.slice(6)) : holds(tree, check);
   }
 
   /** Keep looking until `test` passes or time is up. */

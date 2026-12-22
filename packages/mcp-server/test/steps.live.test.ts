@@ -104,6 +104,7 @@ describe("text as a person reads it", () => {
     expect(r).toMatchObject({ ok: true, changes: expect.stringContaining('- row "Ada"') });
     expect((await l.session.steps([{ do: "check", on: 'btn "Nope"' }], 0)).ok).toBe(false);
     await expect(l.session.steps([{ do: "check" }])).rejects.toThrow("step 1 neither");
+    await expect(l.session.steps([{ on: 'btn "Drop"', text: "x" }])).rejects.toThrow("no action");
   }, T);
   it("joins text a framework split, and does not repeat a field's value", async () => {
     const ir = await l.open(`<p id=p></p><label>Find <input value=ada></label><script>p.append("0"," orders")</script>`);

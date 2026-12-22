@@ -49,6 +49,7 @@ export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
   for (;;) {
     // Other controls that sit where this element is, with a point on each.
     const within = new Map();
+    let outside = null;
     if (!el || !el.isConnected) return { s: "gone" };
     if (needEnabled && isDisabled(el)) why = "disabled";
     else for (const t of [el, ...(el.labels || [])]) {
@@ -88,11 +89,16 @@ export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
             if (mine(h)) return go(x, y, mine);
             const o = h && inside(el, h) && other(el, h);
             if (o) within.set(o, [x, y]);
-            if (h) { why = "covered"; cover = h; }
+            else if (h) outside = h;
+            if (h) { why = "covered"; cover = outside || h; }
           }
         }
         // One control fills this one, as in <li role=tab><a>…</a></li>: pressing it is pressing this.
-        if (within.size === 1) for (const [o, [x, y]] of within) if (inside(o, hitAt(t, x, y))) return go(x, y, (n) => inside(o, n), o);
+        // Judged by size, since the rest of a card may just be out of view or under a header.
+        if (within.size === 1) for (const [o, [x, y]] of within) {
+          const i = o.getBoundingClientRect(), w = Math.min(a.right, i.right) - Math.max(a.left, i.left), h = Math.min(a.bottom, i.bottom) - Math.max(a.top, i.top);
+          if (w * h >= 0.8 * a.width * a.height && inside(o, hitAt(t, x, y))) return go(x, y, (n) => inside(o, n), o);
+        }
       }
     }
     if (performance.now() > limit) break;

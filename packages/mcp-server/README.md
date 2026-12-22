@@ -12,8 +12,8 @@ doc "Orders"
 
 One line per element, `role "name"[: value][flags]`. The `#id` at the end is
 what the tools take. If the element behind an id is replaced, or comes to say
-something else than what you were last shown, the action is refused (a counter
-such as "Inbox (3)" may change).
+something else than what you were last shown, the action is refused (a count
+or clock such as "Inbox (3)" may change).
 
 ## Tools
 
