@@ -8,6 +8,7 @@
 export { buildServer } from "./server.js";
 export {
   ReflectSession,
+  OptionError,
   UnknownElementError,
   type SnapshotArgs,
   type SnapshotEnvelope,

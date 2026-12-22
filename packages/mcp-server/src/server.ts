@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { NavigationAbortedError } from "@ui-reflect/reflect-web/node";
 import { z } from "zod";
-import { ReflectSession, UnknownElementError, type Action } from "./session.js";
+import { ReflectSession, OptionError, UnknownElementError, type Action } from "./session.js";
 
 /** Reported in MCP serverInfo; read from package.json so it tracks releases. */
 const VERSION = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
@@ -79,7 +79,8 @@ export function buildServer(session: ReflectSession): McpServer {
     "act",
     "Perform an action on a node addressed by its snapshot id: click, type (with `text`), scroll, or " +
       "submit (focus the node and press Enter — use this to run a search box or submit a form that " +
-      "reacts to Enter, which a click cannot do). Refuses ids not present in the current snapshot " +
+      "reacts to Enter, which a click cannot do). For a dropdown (`sel`), `type` the option's label on it or " +
+      "click the option's id. Refuses ids not present in the current snapshot " +
       "version — no blind coordinate clicking. Call get_ui_diff afterward to see the effect. A line " +
       "reading `…×N more` stands for N collapsed list items: act on its id (any action) to expand that " +
       "list in the next snapshot or diff.",
@@ -92,7 +93,7 @@ export function buildServer(session: ReflectSession): McpServer {
       try {
         return json(await session.act(args.id, args.action as Action, args.text));
       } catch (err) {
-        if (err instanceof UnknownElementError) return fail(err.message);
+        if (err instanceof UnknownElementError || err instanceof OptionError) return fail(err.message);
         throw err;
       }
     },
