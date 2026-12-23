@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { safeName, size } from "../src/downloads.js";
+import { checkDownloadDir, safeName, size } from "../src/downloads.js";
 import { launchBrowser } from "../src/launch-browser.js";
 import { ManagedBrowser } from "../src/managed-browser.js";
 import { ReflectSession } from "../src/session.js";
@@ -84,6 +84,44 @@ describe("a download", () => {
     expect((await l.session.problems()).events.join()).toMatch(/big\.bin/);
   }, T);
 
+  it("does not hold up the answer when the page keeps starting more", async () => {
+    const start = Date.now();
+    await click(`<button onclick="const go = () => { const a = document.createElement('a'); a.href = '/file?fill=5000&ms=4000&n=' + Math.random(); a.download = 'x'; a.click() }; go(); window.t = setInterval(go, 1500)">Export</button>`);
+    expect(Date.now() - start).toBeLessThan(16_000);
+    await l.open(`<h1>Away</h1>`);
+  }, T);
+
+  it.each([
+    ["too large", "/file?fill=5000&length=900000000&ms=3000", "larger than"],
+    ["broken off", "/file?break&fill=5000&length=9000", "broke off"],
+  ])("by address is an error when it is %s, in a step too", async (_, path, why) => {
+    await l.open(`<h1>Before</h1>`);
+    await expect(l.session.snapshot({ url: l.site.origin + path })).rejects.toThrow(why);
+    const r = await l.session.steps([{ do: "open", text: l.site.origin + path }]);
+    expect(r.ok).toBe(false);
+    expect(r.failed?.why).toContain(why);
+  }, T);
+
+  it("that the page starts by itself is not taken for an address that has none", async () => {
+    await l.open(`<h1>Before</h1><script>setInterval(() => { const a = document.createElement('a'); a.href = '/file?own'; a.click() }, 300)</script>`);
+    await expect(l.session.snapshot({ url: `${l.site.origin}/rec` })).rejects.toThrow("aborted");
+    await l.open(`<h1>Away</h1>`);
+  }, T);
+
+  it("ends with the browser it ran in", async () => {
+    const m = await live();
+    try {
+      const ir = await m.open(`<a href="/file?fill=5000&ms=9000">Export</a>`);
+      setTimeout(() => process.kill(m.browser.pid!, "SIGKILL"), 1500);
+      const start = Date.now();
+      await m.session.perform({ id: refFor(ir, "Export"), action: "click" }).catch(() => {});
+      expect(Date.now() - start).toBeLessThan(8000);
+      expect((await m.session.problems()).events.join()).toContain("the browser closed");
+    } finally {
+      await m.stop();
+    }
+  }, T);
+
   it("works by address, in a snapshot and in a step", async () => {
     await l.open(`<h1>Before</h1>`);
     const s = await l.session.snapshot({ url: `${l.site.origin}/file` });
@@ -127,6 +165,32 @@ describe("where downloads are kept", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, T);
+
+  it("is left without delay while one still runs", async () => {
+    const m = await live();
+    const s = m.session.snapshot({ url: `${m.site.origin}/file?fill=5000&ms=30000` }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 2000));
+    const start = Date.now();
+    await m.browser.stop();
+    expect(Date.now() - start).toBeLessThan(1500);
+    await s;
+    await m.stop();
+  }, T);
+
+  it("must be a folder that can be written to, outside the profile", () => {
+    const dir = mkdtempSync(join(tmpdir(), "uir-dl-test-"));
+    try {
+      expect(() => checkDownloadDir(join(dir, "new", "er"))).not.toThrow();
+      expect(() => checkDownloadDir(join(dir, "p", "d"), join(dir, "p"))).toThrow("inside UIR_PROFILE_DIR");
+      expect(() => checkDownloadDir(join(dir, "p-other"), join(dir, "p"))).not.toThrow();
+      if (process.platform === "win32" || process.getuid?.() === 0) return;
+      mkdirSync(join(dir, "ro"));
+      chmodSync(join(dir, "ro"), 0o500);
+      expect(() => checkDownloadDir(join(dir, "ro"))).toThrow("written to");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("is left to a person's own browser when attached to it", async () => {
     const theirs = await launchBrowser();

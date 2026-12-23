@@ -2,7 +2,7 @@ import { BrowserTabs } from "@ui-reflect/reflect-web/node";
 import { ActionError } from "./errors.js";
 import { Downloads } from "./downloads.js";
 import { launchBrowser, type LaunchedBrowser } from "./launch-browser.js";
-import { keepSessionCookies, ProfileInUseError } from "./profile.js";
+import { ProfileInUseError, type Profile } from "./profile.js";
 import type { BrowserSource } from "./session.js";
 
 export interface ManagedOptions {
@@ -10,6 +10,8 @@ export interface ManagedOptions {
   profileDir?: string;
   /** Keep downloads in this folder. Default: a temporary one, removed on `stop`. */
   downloadDir?: string;
+  /** How often new logins are noted down. Default 2 s. */
+  keepEveryMs?: number;
 }
 
 /**
@@ -23,7 +25,9 @@ export class ManagedBrowser implements BrowserSource {
   private browser: LaunchedBrowser | undefined;
   private starting: Promise<BrowserTabs> | undefined;
   private stopped = false;
-  private keeps = false;
+  /** The profile in use, if logins are kept in one. */
+  private kept: Profile | undefined;
+  private keeper: NodeJS.Timeout | undefined;
   /** Something to tell the agent about the browser just started. */
   note: string | undefined;
   /** Undefined when attached: a person's downloads are theirs. */
@@ -39,12 +43,14 @@ export class ManagedBrowser implements BrowserSource {
 
   /** Our own browser; signed out if another server has the logins open. */
   private async launch(): Promise<LaunchedBrowser> {
+    const again = !!this.kept;
     this.note = undefined;
-    this.keeps = false;
+    this.kept = undefined;
     if (!this.opts.profileDir) return launchBrowser();
     try {
       const b = await launchBrowser({ profileDir: this.opts.profileDir });
-      this.keeps = true;
+      this.kept = b.profile;
+      if (again) this.note = "the saved logins should still be there, except perhaps one made in the last half minute";
       return b;
     } catch (e) {
       if (!(e instanceof ProfileInUseError)) throw e;
@@ -79,8 +85,10 @@ export class ManagedBrowser implements BrowserSource {
         };
         stopping();
         this.tabs = await BrowserTabs.connect({ host: "127.0.0.1", port: this.browser.port, owned: true, timeoutMs: this.timeoutMs });
-        await this.downloads!.watch(this.tabs.browser);
+        const { tabs } = this;
+        await this.downloads!.watch(tabs.browser, () => tabs.connected);
         stopping();
+        if (this.kept) this.keepLogins(tabs, this.kept);
       }
       return this.tabs;
     } catch (e) {
@@ -95,19 +103,42 @@ export class ManagedBrowser implements BrowserSource {
     }
   }
 
+  /** Not only on `stop`: Chrome may crash, or be ended before us when the computer shuts down. */
+  private keepLogins(tabs: BrowserTabs, profile: Profile): void {
+    let busy = false;
+    const timer = setInterval(() => this.sawPage(), this.opts.keepEveryMs ?? 2000);
+    timer.unref();
+    this.keeper = timer;
+    this.sawPage = () => {
+      if (!tabs.connected) return clearInterval(timer);
+      if (busy) return;
+      busy = true;
+      void profile
+        .save(tabs.browser)
+        .catch(() => {})
+        .finally(() => (busy = false));
+    };
+  }
+
+  sawPage = (): void => {};
+
   async stop(): Promise<void> {
     this.stopped = true;
     await this.starting?.catch(() => {});
+    clearInterval(this.keeper);
+    let frozen = false;
     if (this.browser && this.tabs?.connected) {
       const { browser } = this.tabs;
-      if (this.keeps) await Promise.race([keepSessionCookies(browser).catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
+      const inTime = (work: Promise<unknown>, ms: number) => Promise.race([work.then(() => true, () => true), new Promise<false>((r) => setTimeout(() => r(false), ms))]);
+      // All of this has to fit in the 5 s the CLI gives it.
+      frozen = !(await inTime(Promise.all([this.downloads!.cancelAll(), this.kept?.save(browser)]), 1000));
       // Ask the browser to close itself: clean, and the only way that works
       // on Windows, where the process we started is a stub.
-      await Promise.race([browser.send("Browser.close").catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+      if (!frozen) await inTime(browser.send("Browser.close"), 1500);
     } else {
       await this.tabs?.disconnect().catch(() => {});
     }
-    await this.browser?.close();
+    await this.browser?.close(frozen);
     this.downloads?.dispose();
   }
 }

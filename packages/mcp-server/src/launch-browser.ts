@@ -15,7 +15,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { alive, devToolsAddress, openProfile, ProfileInUseError } from "./profile.js";
+import { connectCDP } from "@ui-reflect/reflect-web/node";
+import { alive, devToolsAddress, openProfile, type Profile, ProfileInUseError } from "./profile.js";
 
 /** Prefix for the throwaway browser profile dirs we create. */
 const PROFILE_PREFIX = "uir-profile-";
@@ -88,8 +89,6 @@ export interface LaunchOptions {
   profileDir?: string;
   /** Default: what UIR_HEADLESS says. */
   headless?: boolean;
-  /** Page to start on. */
-  url?: string;
 }
 
 export interface LaunchedBrowser {
@@ -98,8 +97,10 @@ export interface LaunchedBrowser {
   /** Its DevTools address. */
   target: string;
   pid: number | undefined;
-  /** Terminate the managed browser. */
-  close: () => Promise<void>;
+  /** The kept profile, if it has one. */
+  profile?: Profile;
+  /** Terminate the managed browser; `now` when it does not answer anyway. */
+  close: (now?: boolean) => Promise<void>;
 }
 
 /** True unless UIR_HEADLESS is explicitly "0"/"false". */
@@ -120,7 +121,7 @@ async function devToolsPort(userDataDir: string, exited: () => number | null, ke
   while (Date.now() < deadline) {
     try {
       const at = devToolsAddress(userDataDir);
-      if (at && (await fetch(`http://127.0.0.1:${at.port}/json/version`)).ok) return at;
+      if (at && (await fetch(`http://127.0.0.1:${at.port}/json/version`, { signal: AbortSignal.timeout(2000) })).ok) return at;
     } catch {
       // not up yet
     }
@@ -190,7 +191,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
     "--hide-crash-restore-bubble",
     `--user-data-dir=${userDataDir}`,
     ...(process.env.UIR_CHROME_ARGS?.split(/\s+/) ?? []),
-    opts.url ?? "about:blank",
+    "about:blank",
   ].filter(Boolean);
 
   // On Windows the launched process is a stub that exits while the real browser
@@ -219,14 +220,14 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
   });
   child.unref?.();
 
-  const close = async (): Promise<void> => {
+  const close = async (now = false): Promise<void> => {
     // It was asked to close: let it finish writing the logins.
-    if (kept) await Promise.race([gone, sleep(1500)]);
+    if (kept && !now) await Promise.race([gone, sleep(1000)]);
     if (code === null) {
-      child.kill();
+      child.kill(now ? "SIGKILL" : undefined);
       // It writes to its profile until it is gone, so the folder cannot be
       // removed before that.
-      await Promise.race([gone, sleep(2000)]);
+      await Promise.race([gone, sleep(1000)]);
       if (code === null) {
         child.kill("SIGKILL");
         await Promise.race([gone, sleep(1000)]);
@@ -238,7 +239,17 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
   };
 
   try {
-    return { ...(await devToolsPort(userDataDir, () => code, !!kept)), pid: child.pid, close };
+    const at = await devToolsPort(userDataDir, () => code, !!kept);
+    if (kept) {
+      const back = async () => {
+        const conn = await connectCDP({ host: "127.0.0.1", ...at });
+        await kept.restore(conn.transport, at.target);
+        await conn.close();
+      };
+      const late = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Chrome started but does not answer")), 10_000).unref());
+      await Promise.race([back(), late]);
+    }
+    return { ...at, pid: child.pid, profile: kept, close };
   } catch (e) {
     await close();
     throw e;

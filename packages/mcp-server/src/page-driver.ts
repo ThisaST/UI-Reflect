@@ -95,6 +95,8 @@ export class PageDriver {
   readonly frames: FrameTracker;
   /** The page stopped answering or its process died; only a new tab helps. */
   dead = false;
+  /** The tab was closed; nothing more will happen in it. */
+  closed = false;
   private started: Promise<void> | undefined;
   private events: PageEvent[] = [];
   private seq = 0;
@@ -568,7 +570,7 @@ export class PageDriver {
    */
   async settle(since: number): Promise<number> {
     const start = Date.now();
-    const over = () => Date.now() - start > (this.loading ? LOAD_LIMIT_MS : REACT_LIMIT_MS);
+    const over = () => this.closed || Date.now() - start > (this.loading ? LOAD_LIMIT_MS : REACT_LIMIT_MS);
     for (;;) {
       const seq = this.seq;
       await this.evaluate(`(${js.QUIET})(${QUIET_MS}, 600)`).catch((e) => {
@@ -589,7 +591,7 @@ export class PageDriver {
   async firstLoad(): Promise<void> {
     const limit = Date.now() + LOAD_LIMIT_MS;
     const blank = Date.now() + 1000;
-    while (Date.now() < limit) {
+    while (Date.now() < limit && !this.closed) {
       const at = await this.evaluate<[string, string]>("[location.href, document.readyState]").catch(() => undefined);
       if (at && at[1] !== "loading" && (at[0] !== "about:blank" || Date.now() > blank)) return;
       await sleep(40);

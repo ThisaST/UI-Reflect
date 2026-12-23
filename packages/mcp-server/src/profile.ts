@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -20,8 +20,11 @@ const PORT_FILE = "DevToolsActivePort";
 const BEAT_MS = 5_000;
 /** A lock not renewed for this long is dead, even if its pid lives on as something else. */
 const STALE_MS = 30_000;
-/** How long a login lasts that a site meant to end with the browser. */
-const KEEP_SESSION_S = 30 * 24 * 60 * 60;
+/** How long a login lasts, after the profile was last used, that a site meant to end with the browser. */
+const KEEP_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_FILE = "ui-reflect-session.json";
+/** Holds the address of the browser that has been given its logins back. */
+const RESTORED_FILE = "ui-reflect-restored.txt";
 
 /** Another browser or server has the profile open. */
 export class ProfileInUseError extends ActionError {
@@ -47,12 +50,16 @@ export function alive(pid: number): boolean {
 
 export interface Profile {
   dir: string;
+  /** Note down the logins that Chrome will forget. */
+  save(browser: CDPTransport): Promise<void>;
+  /** Give them back to a browser that has just started. */
+  restore(browser: CDPTransport, target: string): Promise<void>;
   release(): void;
 }
 
-const held = new Set<() => void>();
+const held = new Map<string, () => void>();
 process.on("exit", () => {
-  for (const release of held) release();
+  for (const release of held.values()) release();
 });
 
 /** Prepare the folder and take it for this process. */
@@ -68,26 +75,28 @@ export async function openProfile(path: string): Promise<Profile> {
     writeFileSync(join(dir, MARKER), "Browser profile of ui-reflect. It holds saved logins: do not share or commit it. Delete the folder to sign out everywhere.\n");
     writeFileSync(join(dir, ".gitignore"), "*\n");
   }
-  const release = await lock(join(dir, LOCK));
+  const { release, mine } = await lock(join(dir, LOCK));
   try {
-    await closeOrphan(dir);
+    await closeOrphan(dir, mine);
     rmSync(join(dir, PORT_FILE), { force: true });
   } catch (e) {
     release();
     throw e;
   }
-  return { dir, release };
+  return { dir, release, save: (b) => saveSession(dir, b, mine), restore: (b, target) => restoreSession(dir, b, target) };
 }
 
-async function lock(file: string): Promise<() => void> {
+function readText(file: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+async function lock(file: string): Promise<{ release: () => void; mine: () => boolean }> {
   const token = `${process.pid} ${randomUUID()}`;
-  const read = () => {
-    try {
-      return readFileSync(file, "utf8");
-    } catch {
-      return "";
-    }
-  };
+  const read = () => readText(file);
   for (let tries = 0; ; tries++) {
     try {
       writeFileSync(file, token, { flag: "wx", mode: 0o600 });
@@ -102,7 +111,9 @@ async function lock(file: string): Promise<() => void> {
       }
       const pid = Number(read().split(" ")[0]);
       // An empty one is being written at this moment.
-      if (tries > 3 || (age < STALE_MS && (!pid || alive(pid)))) throw new ProfileInUseError();
+      // One with our own pid that we do not hold is from before a container restarted.
+      const live = pid === process.pid ? held.has(file) : !pid || alive(pid);
+      if (tries > 3 || (age < STALE_MS && live)) throw new ProfileInUseError();
       rmSync(file, { force: true });
     }
   }
@@ -121,11 +132,11 @@ async function lock(file: string): Promise<() => void> {
   beat.unref();
   const release = () => {
     clearInterval(beat);
-    held.delete(release);
+    held.delete(file);
     if (read() === token) rmSync(file, { force: true });
   };
-  held.add(release);
-  return release;
+  held.set(file, release);
+  return { release, mine: () => read() === token };
 }
 
 /** Where the browser of this profile listens, from the file Chrome writes. */
@@ -140,17 +151,32 @@ export function devToolsAddress(dir: string): { port: number; target: string } |
 }
 
 /** A server that was killed leaves its browser running, and that keeps the profile. */
-async function closeOrphan(dir: string): Promise<void> {
+async function closeOrphan(dir: string, mine: () => boolean): Promise<void> {
   const at = devToolsAddress(dir);
   if (!at) return;
   // The address has the browser's own random id in it, so nothing else answers.
   const conn = await Promise.race([connectCDP({ host: "127.0.0.1", ...at }).catch(() => undefined), sleep(2000).then(() => undefined)]);
   if (!conn) return;
-  const gone = new Promise<void>((r) => conn.onClose(r));
-  await Promise.race([keepSessionCookies(conn.transport).catch(() => {}), sleep(1000)]);
-  void conn.transport.send("Browser.close").catch(() => {});
-  await Promise.race([gone, sleep(3000)]);
-  await sleep(300); // it lets go of the folder a moment after the connection
+  const t = conn.transport;
+  const inTime = <T>(work: Promise<T>, ms: number) => Promise.race([work.catch(() => undefined), sleep(ms).then(() => undefined)]);
+  const info = await inTime(t.send<{ processInfo: { type: string; id: number }[] }>("SystemInfo.getProcessInfo"), 1000);
+  const pid = info?.processInfo.find((p) => p.type === "browser")?.id;
+  // Killed while it started, it never got the logins; what it has is not worth keeping.
+  if (readText(join(dir, RESTORED_FILE)) === at.target) await inTime(saveSession(dir, t, mine), 1000);
+  await inTime(t.send("Browser.close"), 1000);
+  await conn.close().catch(() => {});
+  if (!pid) throw new ProfileInUseError();
+  // The connection ends at once, the process perhaps not: a running download keeps it.
+  for (let i = 0; alive(pid) && i < 40; i++) await sleep(50);
+  if (!alive(pid)) return;
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // ended just now
+  }
+  // It may go on looking alive until its parent takes note. If it really is,
+  // Chrome refuses to start a second one, and says so.
+  for (let i = 0; alive(pid) && i < 10; i++) await sleep(50);
 }
 
 interface Cookie {
@@ -168,27 +194,62 @@ interface Cookie {
   partitionKey?: unknown;
 }
 
-export async function sessionCookies(browser: CDPTransport): Promise<Cookie[]> {
-  const { cookies } = await browser.send<{ cookies: Cookie[] }>("Storage.getCookies");
-  return cookies.filter((c) => c.session);
-}
+const cookiesOf = async (browser: CDPTransport) => (await browser.send<{ cookies: Cookie[] }>("Storage.getCookies")).cookies;
+const sameCookie = (a: Cookie, b: Cookie) =>
+  a.name === b.name && a.domain === b.domain && a.path === b.path && JSON.stringify(a.partitionKey) === JSON.stringify(b.partitionKey);
 
 /**
  * Chrome forgets cookies without an end date when it closes, and many logins are
- * just that. Give them one, so Chrome keeps them itself, encrypted where it does so.
+ * just that. Note them down. Only ever reads from the browser: writing to a cookie
+ * in use could undo what the site did to it a moment ago, a sign-out included.
  */
-export async function keepSessionCookies(browser: CDPTransport, cookies?: Cookie[]): Promise<void> {
-  const expires = Math.floor(Date.now() / 1000) + KEEP_SESSION_S;
-  await Promise.all(
-    (cookies ?? (await sessionCookies(browser))).map((c) => {
-      const { name, value, path, secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, partitionKey } = c;
-      // With a domain it would be sent to subdomains too, which a host-only cookie is not.
-      const host = c.domain.startsWith(".") ? { domain: c.domain } : {};
-      const url = `http${secure ? "s" : ""}://${c.domain.replace(/^\./, "")}${path}`;
-      // One at a time: a cookie Chrome does not take must not cost the others.
-      return browser
-        .send("Storage.setCookies", { cookies: [{ name, value, url, ...host, path, secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, partitionKey, expires }] })
-        .catch(() => {});
-    }),
-  );
+async function saveSession(dir: string, browser: CDPTransport, mine: () => boolean): Promise<void> {
+  const cookies = (await cookiesOf(browser)).filter((c) => c.session);
+  const file = join(dir, SESSION_FILE);
+  const old = readSession(file);
+  if (old && Date.now() - old.savedAt < 60 * 60 * 1000 && JSON.stringify(old.cookies) === JSON.stringify(cookies)) return;
+  if (!old && !cookies.length) return;
+  // Another server may have taken over while this computer slept.
+  if (!mine()) return;
+  const next = `${file}.new`;
+  rmSync(next, { force: true });
+  writeFileSync(next, JSON.stringify({ savedAt: Date.now(), cookies }), { flag: "wx", mode: 0o600 });
+  renameSync(next, file); // whole or not at all
+}
+
+function readSession(file: string): { savedAt: number; cookies: Cookie[] } | undefined {
+  try {
+    const s = JSON.parse(readText(file)) as { savedAt: number; cookies: Cookie[] };
+    const age = Date.now() - s.savedAt;
+    // A clock may have been put right since, but not by more than a day.
+    if (!(age < KEEP_SESSION_MS && age > -24 * 60 * 60 * 1000)) return undefined;
+    return { savedAt: s.savedAt, cookies: s.cookies.filter((c) => [c?.name, c?.value, c?.domain, c?.path].every((x) => typeof x === "string")) };
+  } catch {
+    return undefined; // none yet, or damaged
+  }
+}
+
+/**
+ * Put them back, before any page is open. The file decides: after a crash Chrome
+ * brings back session cookies by itself, from a copy up to half a minute old, in
+ * which a login may be one that was replaced or signed out since.
+ */
+async function restoreSession(dir: string, browser: CDPTransport, target: string): Promise<void> {
+  const file = join(dir, SESSION_FILE);
+  const saved = readSession(file);
+  if (!saved) rmSync(file, { force: true });
+  const cookies = saved?.cookies ?? [];
+  const stale = (await cookiesOf(browser)).filter((c) => c.session && !cookies.some((s) => sameCookie(s, c)));
+  const set = (c: Cookie, expires?: number) => {
+    const { name, value, path, secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, partitionKey } = c;
+    // With a domain it would be sent to subdomains too, which a host-only cookie is not.
+    const host = c.domain.startsWith(".") ? { domain: c.domain } : {};
+    const url = `http${secure ? "s" : ""}://${c.domain.replace(/^\./, "")}/`;
+    // One at a time: a cookie Chrome does not take must not cost the others.
+    return browser
+      .send("Storage.setCookies", { cookies: [{ name, value, url, ...host, path, secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, partitionKey, expires }] })
+      .catch(() => {});
+  };
+  await Promise.all([...stale.map((c) => set(c, 1)), ...cookies.map((c) => set(c))]);
+  writeFileSync(join(dir, RESTORED_FILE), target);
 }

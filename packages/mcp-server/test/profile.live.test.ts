@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -27,7 +28,7 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
 const using = async <T>(profileDir: string | undefined, work: (s: ReflectSession, b: ManagedBrowser) => Promise<T>): Promise<T> => {
-  const b = new ManagedBrowser(undefined, undefined, { profileDir });
+  const b = new ManagedBrowser(undefined, undefined, { profileDir, keepEveryMs: 300 });
   try {
     return await work(new ReflectSession(b), b);
   } finally {
@@ -103,12 +104,123 @@ describe("saved logins", () => {
   it("come back when the browser dies and is started again", async () => {
     await using(dir, async (s, b) => {
       await see(s, "/login");
-      await (await b.acquire()).browser.send("Browser.close").catch(() => {});
-      await sleep(500);
+      await sleep(1000);
+      // Not by us, so there is no chance to save anything at the end.
+      process.kill(b.pid!, "SIGTERM");
+      await sleep(1000);
       const r = await see(s, "/me");
-      expect(r.note).not.toContain("signed out");
-      expect(r.ir).toContain("theme=dark");
+      expect(r.note).toContain("logins should still be there");
+      expect(r.ir).toContain(SIGNED_IN);
     });
+  }, T);
+
+  it("are kept when the browser is closed first, a moment after signing in", async () => {
+    const b = new ManagedBrowser(undefined, undefined, { profileDir: dir, keepEveryMs: 60_000 });
+    await see(new ReflectSession(b), "/login");
+    await sleep(500);
+    process.kill(b.pid!, "SIGTERM");
+    await b.stop();
+    await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain(SIGNED_IN));
+  }, T);
+
+  it("end 30 days after the profile was last used, and are private", async () => {
+    const file = join(dir, "ui-reflect-session.json");
+    await using(dir, (s) => see(s, "/login"));
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    const from = (days: number) => writeFileSync(file, JSON.stringify({ ...saved, savedAt: Date.now() - days * 86_400_000 }));
+    from(29);
+    await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain(SIGNED_IN));
+    expect(Date.now() - JSON.parse(readFileSync(file, "utf8")).savedAt).toBeLessThan(60_000);
+    from(31);
+    await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain("Cookies: theme=dark"));
+    writeFileSync(file, "{ broken");
+    await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain("Cookies: theme=dark"));
+  }, T);
+
+  it.skipIf(process.platform === "win32")("are not wiped by a server that is killed while it starts", async () => {
+    await using(dir, (s) => see(s, "/login"));
+    for (const ms of [150, 250, 300, 350, 400, 500]) {
+      const p = spawn(process.execPath, [CLI], { env: { ...process.env, UIR_PROFILE_DIR: dir } });
+      const gone = new Promise((r) => p.once("exit", r));
+      await sleep(ms);
+      p.kill("SIGKILL");
+      await gone;
+      await using(dir, async (s) => expect((await see(s, "/me")).ir, `killed after ${ms} ms`).toContain(SIGNED_IN));
+    }
+  }, T);
+
+  it("come from our file, not from what Chrome brings back after a crash", async () => {
+    const cookie = (name: string, value: string, more = {}) => ({ name, value, domain: "a.test", path: "/", secure: false, httpOnly: true, session: true, ...more });
+    const chrome = [cookie("replaced", "old"), cookie("signedout", "old"), cookie("dated", "2", { session: false }), cookie("both", "old", { session: false })];
+    const set: { name: string; value: string; expires?: number }[] = [];
+    const fake = {
+      on: () => () => {},
+      send: async (m: string, p?: unknown) => (m === "Storage.getCookies" ? { cookies: chrome } : void set.push(...(p as { cookies: typeof set }).cookies)),
+    } as never;
+    const p = await openProfile(dir);
+    const file = join(dir, "ui-reflect-session.json");
+    writeFileSync(file, JSON.stringify({ savedAt: Date.now(), cookies: [cookie("replaced", "new"), cookie("both", "new"), null, {}] }));
+    await p.restore(fake, "ws://x");
+    const did = () => Object.fromEntries(set.splice(0).map((c) => [c.name, c.expires === 1 ? "removed" : c.value]));
+    expect(did()).toEqual({ replaced: "new", both: "new", signedout: "removed" });
+    // Damaged, or from a clock that was far off: nobody is signed in, and it is not left lying about.
+    for (const text of ["{", "null", '{"cookies":[]}', JSON.stringify({ savedAt: Date.now() + 9e9, cookies: [cookie("replaced", "new")] })]) {
+      writeFileSync(file, text);
+      await p.restore(fake, "ws://x");
+      expect(did()).toEqual({ replaced: "removed", signedout: "removed" });
+      expect(existsSync(file)).toBe(false);
+    }
+    p.release();
+  });
+
+  it("never undo what the site does to a cookie", async () => {
+    let n = 0;
+    let old = 0;
+    const app = createServer((req, res) => {
+      const now = /s=(\d+)/.exec(req.headers.cookie ?? "")?.[1];
+      if (req.url === "/next" && Number(now ?? 0) !== n) old++;
+      if (req.url === "/next") return void res.writeHead(200, { "set-cookie": `s=${++n}` }).end();
+      if (req.url === "/out") return void res.writeHead(200, { "set-cookie": "s=; Max-Age=0" }).end();
+      res.writeHead(200, { "content-type": "text/html" }).end(`<p>Session ${now ?? "none"}</p><script>window.go = async () => { const end = Date.now() + 4000; while (Date.now() < end) await fetch("/next") }; go()</script>`);
+    });
+    await new Promise<void>((r) => app.listen(0, r));
+    const url = `http://localhost:${(app.address() as { port: number }).port}/`;
+    try {
+      const b = new ManagedBrowser(undefined, undefined, { profileDir: dir, keepEveryMs: 5 });
+      const s = new ReflectSession(b);
+      await s.snapshot({ url });
+      await sleep(4500);
+      expect(n).toBeGreaterThan(500);
+      expect(old).toBe(0);
+      await s.snapshot({ url: `${url}out` });
+      await b.stop();
+      await using(dir, async (s2) => expect((await s2.snapshot({ url: `${url}see` })).ir).toContain("Session none"));
+    } finally {
+      app.closeAllConnections();
+      app.close();
+    }
+  }, T);
+
+  it.skipIf(process.platform === "win32")("are taken over from a killed server even while its browser downloads", async () => {
+    const other = spawn(process.execPath, ["--input-type=module", "-e", `
+      const { ManagedBrowser, ReflectSession } = await import(${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)});
+      const s = new ReflectSession(new ManagedBrowser(undefined, undefined, { profileDir: ${JSON.stringify(dir)}, keepEveryMs: 300 }));
+      await s.snapshot({ url: "${site.origin}/login" });
+      setTimeout(() => console.log("busy"), 2000);
+      await s.snapshot({ url: "${site.origin}/file?fill=5000&ms=50000" });`]);
+    let out = "";
+    other.stdout.on("data", (d) => (out += d));
+    await expect.poll(() => out, { timeout: 20_000 }).toContain("busy");
+    other.kill("SIGKILL");
+    await new Promise((r) => other.once("exit", r));
+    const start = Date.now();
+    await using(dir, async (s) => {
+      const r = await see(s, "/me");
+      expect(r.note).toBeUndefined();
+      expect(r.ir).toContain(SIGNED_IN);
+    });
+    expect(Date.now() - start).toBeLessThan(15_000);
   }, T);
 
   it("keep a host-only cookie to its host", async () => {
@@ -132,7 +244,10 @@ describe("the profile folder", () => {
     p.release();
     writeFileSync(join(dir, "ui-reflect.lock"), "999999999 x");
     (await openProfile(dir)).release();
+    // A container that restarted has the same pids again.
     writeFileSync(join(dir, "ui-reflect.lock"), `${process.pid} x`);
+    (await openProfile(dir)).release();
+    writeFileSync(join(dir, "ui-reflect.lock"), `${process.ppid} x`);
     await expect(openProfile(dir)).rejects.toThrow("in use");
     const old = new Date(Date.now() - 120_000);
     utimesSync(join(dir, "ui-reflect.lock"), old, old);

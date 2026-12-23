@@ -97,11 +97,18 @@ lists only the difference from that view and `note` names its version.
 
 ## Kept profiles
 
-- Chrome drops cookies without an end date when it closes. On `stop` they get one,
-  30 days on, so Chrome stores them itself; no copy is written anywhere else.
+- Chrome drops cookies without an end date when it closes. After every result,
+  every 2 s and on `stop` they are noted in `ui-reflect-session.json` (mode 0600,
+  not encrypted), and put back when the browser starts, before any page opens.
+- The file wins over what Chrome has: after a crash Chrome brings session cookies
+  back from an older copy. A browser that was killed before it got them back
+  (`ui-reflect-restored.txt`) never writes the file.
+- Saving only reads. An earlier version gave the live cookies an end date instead,
+  and could bring back one that the site had replaced or deleted a moment before.
 - One browser per folder. `ui-reflect.lock` holds the server's pid and is renewed
   every 5 s, so neither a crash nor a reused pid blocks the folder. The browser of
-  a server that was killed is closed first, by the address in `DevToolsActivePort`.
+  a server that was killed is closed first, by the address in `DevToolsActivePort`,
+  and killed if a running download keeps it open.
 - If the folder is taken, the server starts signed out and says so in `note`.
 
 ## Shutdown

@@ -128,16 +128,16 @@ UIR_PROFILE_DIR=~/.ui-reflect/work node packages/mcp-server/dist/cli.js login ht
 
 Then give the MCP server the same `UIR_PROFILE_DIR`. Cookies, local storage and
 the like are kept. Cookies that a site means to end with the browser are kept for
-30 days after it was last used. Delete the folder to sign out everywhere.
+30 days after the folder was last used. Delete the folder to sign out everywhere.
 
 - **An agent can do whatever the saved account can**, and a page it reads may try
   to talk it into something. Use a test account, or one with few rights, and one
-  folder per project. The folder holds live logins: it is readable by you only and
-  has a `.gitignore`, but do not share it.
+  folder per project. The folder holds live logins, some of them not encrypted: it
+  is readable by you only and has a `.gitignore`, but do not share or back it up.
 - One server at a time can use a folder. A second one starts signed out and says
   so. Close the MCP client before running `login`.
-- If the server is killed rather than closed, the logins that should end with the
-  browser may be lost.
+- Chrome writes other cookies to disk within half a minute, so a login or sign-out
+  just before a crash may be lost.
 - Some sites, Google among them, may refuse to sign in here. Your everyday Chrome
   profile cannot be used; to use a browser you are signed in to, attach to it with
   `UIR_CHROME_PORT`.
@@ -146,7 +146,8 @@ the like are kept. Cookies that a site means to end with the browser are kept fo
 
 A file the page downloads is saved, and `events` says where:
 `downloaded 1.2 kB to /tmp/uir-downloads-…/report.csv`. An action waits up to 10 s
-for its file; one that takes longer is reported again when it is done. The
+for its files; one that takes longer is reported again when it is done. Opening a
+url that is a file works too, and is an error if the file did not arrive. The
 temporary folder is removed when the server stops; set `UIR_DOWNLOAD_DIR` to keep
 files. When attached to a running browser, files go where that browser puts them.
 
