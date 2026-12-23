@@ -105,16 +105,20 @@ export class ManagedBrowser implements BrowserSource {
   /** Not only on `stop`: Chrome may crash, or be ended before us when the computer shuts down. */
   private keepLogins(tabs: BrowserTabs): void {
     let busy = false;
-    const timer = setInterval(async () => {
+    const timer = setInterval(() => this.sawPage(), this.opts.keepEveryMs ?? 2000);
+    timer.unref();
+    this.keeper = timer;
+    this.sawPage = () => {
       if (!tabs.connected) return clearInterval(timer);
       if (busy) return;
       busy = true;
-      await keepSessionCookies(tabs.browser).catch(() => {});
-      busy = false;
-    }, this.opts.keepEveryMs ?? 2000);
-    timer.unref();
-    this.keeper = timer;
+      void keepSessionCookies(tabs.browser)
+        .catch(() => {})
+        .finally(() => (busy = false));
+    };
   }
+
+  sawPage = (): void => {};
 
   async stop(): Promise<void> {
     this.stopped = true;

@@ -113,6 +113,15 @@ describe("saved logins", () => {
     });
   }, T);
 
+  it("are kept when the browser is closed first, a moment after signing in", async () => {
+    const b = new ManagedBrowser(undefined, undefined, { profileDir: dir, keepEveryMs: 60_000 });
+    await see(new ReflectSession(b), "/login");
+    await sleep(500);
+    process.kill(b.pid!, "SIGTERM");
+    await b.stop();
+    await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain(SIGNED_IN));
+  }, T);
+
   it("last 30 days from their last use, unless the site set an end", async () => {
     const DAY = 86_400;
     const ends = (b: ManagedBrowser) =>

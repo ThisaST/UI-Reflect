@@ -179,6 +179,8 @@ export interface BrowserSource {
   acquire(): Promise<BrowserTabs>;
   /** What to tell the agent about the browser that was just started. */
   readonly note?: string;
+  /** Called when a page has been read, and so may have signed in. */
+  sawPage?(): void;
   /** Files downloaded, when this keeps them. */
   readonly downloads?: Downloads;
 }
@@ -385,6 +387,7 @@ export class ReflectSession {
     const v = this.store.record(r.tree, r.backendIds);
     this.resolver.update(r.backendIds, v);
     this.told = this.full!.tree;
+    if ("acquire" in this.source) this.source.sawPage?.();
     return this.store.current!.tree;
   }
 

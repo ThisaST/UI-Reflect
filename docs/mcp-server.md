@@ -81,8 +81,8 @@ by the page. A new tab becomes the current one; when it closes, its opener does.
 
 ## Kept profiles
 
-- Chrome drops cookies without an end date when it closes. Every 2 s, and on
-  `stop`, new ones get one 30 days on, so Chrome stores them itself; no copy is
+- Chrome drops cookies without an end date when it closes. After every
+  result, every 2 s and on `stop`, new ones get one 30 days on, so Chrome stores them itself; no copy is
   written anywhere else. Our end dates have a fixed number of microseconds, so
   they are known again and renewed daily, and a date set by a site never is.
 - One browser per folder. `ui-reflect.lock` holds the server's pid and is renewed
