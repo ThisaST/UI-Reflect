@@ -21,7 +21,7 @@
     "a2ui"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "sideEffects": false,
   "publishConfig": {
@@ -54,7 +54,7 @@
     "js-tiktoken": "^1.0.15"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0",
+    "@types/node": "^24.0.0",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
   }

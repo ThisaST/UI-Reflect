@@ -20,7 +20,7 @@
     "web-automation"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "sideEffects": false,
   "publishConfig": {
@@ -58,7 +58,7 @@
     "chrome-remote-interface": "^0.33.3"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0",
+    "@types/node": "^24.0.0",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
   }
