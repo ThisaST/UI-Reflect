@@ -23,6 +23,8 @@ const STALE_MS = 30_000;
 /** How long a login lasts, after the profile was last used, that a site meant to end with the browser. */
 const KEEP_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const SESSION_FILE = "ui-reflect-session.json";
+/** Holds the address of the browser that has been given its logins back. */
+const RESTORED_FILE = "ui-reflect-restored.txt";
 
 /** Another browser or server has the profile open. */
 export class ProfileInUseError extends ActionError {
@@ -51,7 +53,7 @@ export interface Profile {
   /** Note down the logins that Chrome will forget. */
   save(browser: CDPTransport): Promise<void>;
   /** Give them back to a browser that has just started. */
-  restore(browser: CDPTransport): Promise<void>;
+  restore(browser: CDPTransport, target: string): Promise<void>;
   release(): void;
 }
 
@@ -81,18 +83,20 @@ export async function openProfile(path: string): Promise<Profile> {
     release();
     throw e;
   }
-  return { dir, release, save: (b) => saveSession(dir, b, mine), restore: (b) => restoreSession(dir, b) };
+  return { dir, release, save: (b) => saveSession(dir, b, mine), restore: (b, target) => restoreSession(dir, b, target) };
+}
+
+function readText(file: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
 }
 
 async function lock(file: string): Promise<{ release: () => void; mine: () => boolean }> {
   const token = `${process.pid} ${randomUUID()}`;
-  const read = () => {
-    try {
-      return readFileSync(file, "utf8");
-    } catch {
-      return "";
-    }
-  };
+  const read = () => readText(file);
   for (let tries = 0; ; tries++) {
     try {
       writeFileSync(file, token, { flag: "wx", mode: 0o600 });
@@ -157,7 +161,8 @@ async function closeOrphan(dir: string, mine: () => boolean): Promise<void> {
   const inTime = <T>(work: Promise<T>, ms: number) => Promise.race([work.catch(() => undefined), sleep(ms).then(() => undefined)]);
   const info = await inTime(t.send<{ processInfo: { type: string; id: number }[] }>("SystemInfo.getProcessInfo"), 1000);
   const pid = info?.processInfo.find((p) => p.type === "browser")?.id;
-  await inTime(saveSession(dir, t, mine), 1000);
+  // Killed while it started, it never got the logins; what it has is not worth keeping.
+  if (readText(join(dir, RESTORED_FILE)) === at.target) await inTime(saveSession(dir, t, mine), 1000);
   await inTime(t.send("Browser.close"), 1000);
   await conn.close().catch(() => {});
   if (!pid) throw new ProfileInUseError();
@@ -207,37 +212,44 @@ async function saveSession(dir: string, browser: CDPTransport, mine: () => boole
   // Another server may have taken over while this computer slept.
   if (!mine()) return;
   const next = `${file}.new`;
-  writeFileSync(next, JSON.stringify({ savedAt: Date.now(), cookies }), { mode: 0o600 });
+  rmSync(next, { force: true });
+  writeFileSync(next, JSON.stringify({ savedAt: Date.now(), cookies }), { flag: "wx", mode: 0o600 });
   renameSync(next, file); // whole or not at all
 }
 
 function readSession(file: string): { savedAt: number; cookies: Cookie[] } | undefined {
   try {
-    const s = JSON.parse(readFileSync(file, "utf8")) as { savedAt: number; cookies: Cookie[] };
-    return Array.isArray(s.cookies) ? s : undefined;
+    const s = JSON.parse(readText(file)) as { savedAt: number; cookies: Cookie[] };
+    const age = Date.now() - s.savedAt;
+    // A clock may have been put right since, but not by more than a day.
+    if (!(age < KEEP_SESSION_MS && age > -24 * 60 * 60 * 1000)) return undefined;
+    return { savedAt: s.savedAt, cookies: s.cookies.filter((c) => [c?.name, c?.value, c?.domain, c?.path].every((x) => typeof x === "string")) };
   } catch {
-    return undefined;
+    return undefined; // none yet, or damaged
   }
 }
 
-/** Put them back, before any page is open. */
-async function restoreSession(dir: string, browser: CDPTransport): Promise<void> {
-  const saved = readSession(join(dir, SESSION_FILE));
-  if (!saved || Date.now() - saved.savedAt > KEEP_SESSION_MS) return;
-  // What Chrome kept by itself is newer.
-  const there = await cookiesOf(browser);
-  await Promise.all(
-    saved.cookies
-      .filter((c) => !there.some((t) => sameCookie(t, c)))
-      .map((c) => {
-        const { name, value, path, secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, partitionKey } = c;
-        // With a domain it would be sent to subdomains too, which a host-only cookie is not.
-        const host = c.domain.startsWith(".") ? { domain: c.domain } : {};
-        const url = `http${secure ? "s" : ""}://${c.domain.replace(/^\./, "")}/`;
-        // One at a time: a cookie Chrome does not take must not cost the others.
-        return browser
-          .send("Storage.setCookies", { cookies: [{ name, value, url, ...host, path, secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, partitionKey }] })
-          .catch(() => {});
-      }),
-  );
+/**
+ * Put them back, before any page is open. The file decides: after a crash Chrome
+ * brings back session cookies by itself, from a copy up to half a minute old, in
+ * which a login may be one that was replaced or signed out since.
+ */
+async function restoreSession(dir: string, browser: CDPTransport, target: string): Promise<void> {
+  const file = join(dir, SESSION_FILE);
+  const saved = readSession(file);
+  if (!saved) rmSync(file, { force: true });
+  const cookies = saved?.cookies ?? [];
+  const stale = (await cookiesOf(browser)).filter((c) => c.session && !cookies.some((s) => sameCookie(s, c)));
+  const set = (c: Cookie, expires?: number) => {
+    const { name, value, path, secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, partitionKey } = c;
+    // With a domain it would be sent to subdomains too, which a host-only cookie is not.
+    const host = c.domain.startsWith(".") ? { domain: c.domain } : {};
+    const url = `http${secure ? "s" : ""}://${c.domain.replace(/^\./, "")}/`;
+    // One at a time: a cookie Chrome does not take must not cost the others.
+    return browser
+      .send("Storage.setCookies", { cookies: [{ name, value, url, ...host, path, secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, partitionKey, expires }] })
+      .catch(() => {});
+  };
+  await Promise.all([...stale.map((c) => set(c, 1)), ...cookies.map((c) => set(c))]);
+  writeFileSync(join(dir, RESTORED_FILE), target);
 }

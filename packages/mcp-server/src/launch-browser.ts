@@ -121,7 +121,7 @@ async function devToolsPort(userDataDir: string, exited: () => number | null, ke
   while (Date.now() < deadline) {
     try {
       const at = devToolsAddress(userDataDir);
-      if (at && (await fetch(`http://127.0.0.1:${at.port}/json/version`)).ok) return at;
+      if (at && (await fetch(`http://127.0.0.1:${at.port}/json/version`, { signal: AbortSignal.timeout(2000) })).ok) return at;
     } catch {
       // not up yet
     }
@@ -227,9 +227,13 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
   try {
     const at = await devToolsPort(userDataDir, () => code, !!kept);
     if (kept) {
-      const conn = await connectCDP({ host: "127.0.0.1", ...at });
-      await kept.restore(conn.transport);
-      await conn.close();
+      const back = async () => {
+        const conn = await connectCDP({ host: "127.0.0.1", ...at });
+        await kept.restore(conn.transport, at.target);
+        await conn.close();
+      };
+      const late = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Chrome started but does not answer")), 10_000).unref());
+      await Promise.race([back(), late]);
     }
     return { ...at, pid: child.pid, profile: kept, close };
   } catch (e) {

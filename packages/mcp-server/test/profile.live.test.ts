@@ -138,6 +138,42 @@ describe("saved logins", () => {
     await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain("Cookies: theme=dark"));
   }, T);
 
+  it.skipIf(process.platform === "win32")("are not wiped by a server that is killed while it starts", async () => {
+    await using(dir, (s) => see(s, "/login"));
+    for (const ms of [150, 250, 300, 350, 400, 500]) {
+      const p = spawn(process.execPath, [CLI], { env: { ...process.env, UIR_PROFILE_DIR: dir } });
+      const gone = new Promise((r) => p.once("exit", r));
+      await sleep(ms);
+      p.kill("SIGKILL");
+      await gone;
+      await using(dir, async (s) => expect((await see(s, "/me")).ir, `killed after ${ms} ms`).toContain(SIGNED_IN));
+    }
+  }, T);
+
+  it("come from our file, not from what Chrome brings back after a crash", async () => {
+    const cookie = (name: string, value: string, more = {}) => ({ name, value, domain: "a.test", path: "/", secure: false, httpOnly: true, session: true, ...more });
+    const chrome = [cookie("replaced", "old"), cookie("signedout", "old"), cookie("dated", "2", { session: false }), cookie("both", "old", { session: false })];
+    const set: { name: string; value: string; expires?: number }[] = [];
+    const fake = {
+      on: () => () => {},
+      send: async (m: string, p?: unknown) => (m === "Storage.getCookies" ? { cookies: chrome } : void set.push(...(p as { cookies: typeof set }).cookies)),
+    } as never;
+    const p = await openProfile(dir);
+    const file = join(dir, "ui-reflect-session.json");
+    writeFileSync(file, JSON.stringify({ savedAt: Date.now(), cookies: [cookie("replaced", "new"), cookie("both", "new"), null, {}] }));
+    await p.restore(fake, "ws://x");
+    const did = () => Object.fromEntries(set.splice(0).map((c) => [c.name, c.expires === 1 ? "removed" : c.value]));
+    expect(did()).toEqual({ replaced: "new", both: "new", signedout: "removed" });
+    // Damaged, or from a clock that was far off: nobody is signed in, and it is not left lying about.
+    for (const text of ["{", "null", '{"cookies":[]}', JSON.stringify({ savedAt: Date.now() + 9e9, cookies: [cookie("replaced", "new")] })]) {
+      writeFileSync(file, text);
+      await p.restore(fake, "ws://x");
+      expect(did()).toEqual({ replaced: "removed", signedout: "removed" });
+      expect(existsSync(file)).toBe(false);
+    }
+    p.release();
+  });
+
   it("never undo what the site does to a cookie", async () => {
     let n = 0;
     let old = 0;

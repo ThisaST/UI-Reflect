@@ -136,8 +136,8 @@ the like are kept. Cookies that a site means to end with the browser are kept fo
   is readable by you only and has a `.gitignore`, but do not share or back it up.
 - One server at a time can use a folder. A second one starts signed out and says
   so. Close the MCP client before running `login`.
-- Chrome writes a new login to disk within half a minute. One made just before a
-  crash may be lost.
+- Chrome writes other cookies to disk within half a minute, so a login or sign-out
+  just before a crash may be lost.
 - Some sites, Google among them, may refuse to sign in here. Your everyday Chrome
   profile cannot be used; to use a browser you are signed in to, attach to it with
   `UIR_CHROME_PORT`.
