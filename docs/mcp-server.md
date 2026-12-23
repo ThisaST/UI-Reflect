@@ -81,11 +81,14 @@ by the page. A new tab becomes the current one; when it closes, its opener does.
 
 ## Kept profiles
 
-- Chrome drops cookies without an end date when it closes. On `stop` they get one,
-  30 days on, so Chrome stores them itself; no copy is written anywhere else.
+- Chrome drops cookies without an end date when it closes. Every 2 s, and on
+  `stop`, new ones get one 30 days on, so Chrome stores them itself; no copy is
+  written anywhere else. Our end dates have a fixed number of microseconds, so
+  they are known again and renewed daily, and a date set by a site never is.
 - One browser per folder. `ui-reflect.lock` holds the server's pid and is renewed
   every 5 s, so neither a crash nor a reused pid blocks the folder. The browser of
-  a server that was killed is closed first, by the address in `DevToolsActivePort`.
+  a server that was killed is closed first, by the address in `DevToolsActivePort`,
+  and killed if a running download keeps it open.
 - If the folder is taken, the server starts signed out and says so in `note`.
 
 ## Shutdown

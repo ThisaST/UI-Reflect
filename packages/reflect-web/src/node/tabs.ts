@@ -152,6 +152,9 @@ export class BrowserTabs {
     const family = new Set([root]);
     const offs: Array<() => void> = [];
     this.cleanup.set(targetId, offs);
+    // Chrome does not answer what a tab was asked just before it closed.
+    const closed = new Promise<never>((_, reject) => offs.push(() => reject(new Error("the tab closed"))));
+    closed.catch(() => {});
     offs.push(
       this.raw.on("Target.attachedToTarget", (p, parent) => {
         if (parent && family.has(parent)) family.add((p as { sessionId: string }).sessionId);
@@ -159,7 +162,7 @@ export class BrowserTabs {
     );
     return {
       // Not through `browser`: a page that hangs is no reason to give up on the rest.
-      send: (method, params, sessionId) => this.raw.send(method, params, sessionId ?? root),
+      send: <T>(method: string, params?: Record<string, unknown>, sessionId?: string) => Promise.race([this.raw.send<T>(method, params, sessionId ?? root), closed]),
       on: (method, handler) => {
         const off = this.raw.on(method, (params, sid) => {
           if (sid && family.has(sid)) handler(params, sid === root ? undefined : sid);

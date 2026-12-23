@@ -136,8 +136,8 @@ the like are kept. Cookies that a site means to end with the browser are kept fo
   has a `.gitignore`, but do not share it.
 - One server at a time can use a folder. A second one starts signed out and says
   so. Close the MCP client before running `login`.
-- If the server is killed rather than closed, the logins that should end with the
-  browser may be lost.
+- New logins are saved every few seconds, and Chrome writes them to disk within
+  half a minute. One made just before a crash may be lost.
 - Some sites, Google among them, may refuse to sign in here. Your everyday Chrome
   profile cannot be used; to use a browser you are signed in to, attach to it with
   `UIR_CHROME_PORT`.
@@ -146,7 +146,8 @@ the like are kept. Cookies that a site means to end with the browser are kept fo
 
 A file the page downloads is saved, and `events` says where:
 `downloaded 1.2 kB to /tmp/uir-downloads-…/report.csv`. An action waits up to 10 s
-for its file; one that takes longer is reported again when it is done. The
+for its files; one that takes longer is reported again when it is done. Opening a
+url that is a file works too, and is an error if the file did not arrive. The
 temporary folder is removed when the server stops; set `UIR_DOWNLOAD_DIR` to keep
 files. When attached to a running browser, files go where that browser puts them.
 

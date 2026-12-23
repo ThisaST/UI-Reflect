@@ -276,6 +276,10 @@ export class ReflectSession {
         // Listen at once: a dialog in the new tab can freeze the one that opened it.
         void this.driverFor(t.transport).start().catch(() => {});
       });
+      tabs.onClosed((t) => {
+        const d = this.drivers.get(t.transport);
+        if (d) d.closed = true;
+      });
       this.use(tabs.list()[0] ?? (await tabs.open()));
     }
     if (this.driver?.dead) {
@@ -364,8 +368,12 @@ export class ReflectSession {
     const r = await look(args.url).catch(async (e) => {
       // The address of a file: Chrome saves it and stays where it was.
       if (!(e instanceof NavigationAbortedError) || !(await this.downloads?.started(saved, 1000))) throw e;
+      const file = this.downloads!.from(saved, args.url!, e.isDownload);
+      if (!file) throw e;
       await this.downloads!.finished(saved, DOWNLOAD_WAIT_MS);
-      this.notes.push("that url is a file and was downloaded; the page is still the one from before");
+      const still = "the page is still the one from before";
+      if (file.why) throw new ActionError(`that url is a file, and its download ${file.state === "stopped" ? "was stopped" : "failed"}: ${file.why}; ${still}`);
+      this.notes.push(`that url is a file and ${file.state === "saved" ? "was downloaded" : "is still downloading"}; ${still}`);
       return look();
     });
     this.full = r.full!;

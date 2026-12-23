@@ -39,6 +39,7 @@ async function signIn(url: string | undefined): Promise<void> {
     process.stdin.once("data", () => r());
     process.once("SIGINT", () => r());
     process.once("SIGTERM", () => r());
+    process.once("SIGHUP", () => r());
   });
   const onOpen = () => console.error("Sign in in the browser window. When you are signed in, press Enter here or close the window.");
   await login(url ?? "", { profileDir, done, onOpen });
@@ -56,7 +57,7 @@ async function main(): Promise<void> {
   const port = Number(portText);
   if (portText && !(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error("UIR_CHROME_PORT is not a port number");
   const profileDir = process.env.UIR_PROFILE_DIR || undefined;
-  if (process.env.UIR_DOWNLOAD_DIR) checkDownloadDir(process.env.UIR_DOWNLOAD_DIR);
+  if (process.env.UIR_DOWNLOAD_DIR) checkDownloadDir(process.env.UIR_DOWNLOAD_DIR, profileDir);
   if (portText && profileDir) throw new Error("UIR_PROFILE_DIR is for the browser this server starts; it cannot be used with UIR_CHROME_PORT");
   const browser = new ManagedBrowser(portText ? { host: process.env.UIR_CHROME_HOST ?? "localhost", port } : undefined, undefined, {
     profileDir,

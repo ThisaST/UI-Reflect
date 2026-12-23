@@ -8,25 +8,28 @@
 
 import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { extname, isAbsolute, join, relative } from "node:path";
 import type { CDPTransport } from "@ui-reflect/reflect-web";
 import { ActionError } from "./errors.js";
 import { DOWNLOADS_PREFIX } from "./launch-browser.js";
 import { expandHome } from "./profile.js";
 
 /** A page must not be able to fill the disk. */
-const MAX_BYTES = 500 * 1024 * 1024;
-const MAX_TOTAL = 5 * 1024 * 1024 * 1024;
+const MAX_BYTES = 500e6;
+const MAX_TOTAL = 5e9;
 const MAX_RUNNING = 20;
 const MAX_PER_SESSION = 500;
 
 export interface Download {
   name: string;
+  url: string;
   state: "running" | "saved" | "failed" | "stopped";
   received: number;
   total: number;
   /** Where the finished file is. */
   path?: string;
+  /** Why it failed or was stopped, in our own words. */
+  why?: string;
   startedAt: number;
   /** The state the agent last heard of. */
   told?: Download["state"];
@@ -65,25 +68,30 @@ export class Downloads {
   private byGuid = new Map<string, Download>();
   private temp: string | undefined;
   private waiting = new Set<() => void>();
+  private browser: { cancel: (guid: string) => Promise<unknown>; connected: () => boolean } | undefined;
 
   constructor(private readonly dir?: string) {}
 
   /** Start keeping what this browser downloads. Again for every new browser. */
-  async watch(browser: CDPTransport): Promise<void> {
-    // What ran in the browser before this one will not finish.
-    for (const d of this.byGuid.values()) if (d.state === "running") d.state = "failed";
+  async watch(browser: CDPTransport, connected: () => boolean = () => true): Promise<void> {
+    this.lost(); // what ran in the browser before this one
     this.byGuid = new Map();
     const byGuid = this.byGuid;
-    const cancel = (guid: string) => void browser.send("Browser.cancelDownload", { guid }).catch(() => {});
+    const cancel = (guid: string) => browser.send("Browser.cancelDownload", { guid }).catch(() => {});
+    this.browser = { cancel, connected };
+    const stop = (guid: string, d: Download, why: string) => {
+      d.state = "stopped";
+      d.why = why;
+      void cancel(guid);
+      this.discard(guid);
+    };
 
     browser.on("Browser.downloadWillBegin", (p) => {
-      const { guid, suggestedFilename } = p as { guid: string; suggestedFilename: string };
+      const { guid, url, suggestedFilename } = p as { guid: string; url: string; suggestedFilename: string };
       const running = [...byGuid.values()].filter((d) => d.state === "running").length;
-      const d: Download = { name: safeName(suggestedFilename), state: "running", received: 0, total: 0, startedAt: Date.now() };
-      if (running >= MAX_RUNNING || this.all.length >= MAX_PER_SESSION) {
-        d.state = "stopped";
-        cancel(guid);
-      }
+      const d: Download = { name: safeName(suggestedFilename), url, state: "running", received: 0, total: 0, startedAt: Date.now() };
+      if (running >= MAX_RUNNING) stop(guid, d, `${MAX_RUNNING} others are still running`);
+      else if (this.all.length >= MAX_PER_SESSION) stop(guid, d, `this server has downloaded ${MAX_PER_SESSION} files, the most it takes; restart it for more`);
       byGuid.set(guid, d);
       this.all.push(d);
       this.changed();
@@ -92,23 +100,42 @@ export class Downloads {
       const { guid, receivedBytes, totalBytes, state } = p as { guid: string; receivedBytes: number; totalBytes: number; state: string };
       const d = byGuid.get(guid);
       if (!d) return;
-      const file = join(this.staging(), guid);
       if (d.state !== "running") {
         // One we stopped may have been quicker than that.
-        if (state === "completed" && d.state === "stopped") rmSync(file, { force: true });
+        if (state !== "inProgress" && d.state === "stopped") this.discard(guid);
         return;
       }
       d.received = receivedBytes;
       d.total = totalBytes;
-      if (Math.max(receivedBytes, totalBytes) > MAX_BYTES || this.all.reduce((sum, x) => sum + (x.state === "stopped" ? 0 : x.received), 0) > MAX_TOTAL) {
-        d.state = "stopped";
-        cancel(guid);
-        rmSync(file, { force: true });
-      } else if (state === "canceled") d.state = "failed";
-      else if (state === "completed") this.keep(d, file);
+      if (Math.max(receivedBytes, totalBytes) > MAX_BYTES) stop(guid, d, `larger than ${size(MAX_BYTES)}, the most this server takes`);
+      else if (this.all.reduce((sum, x) => sum + (x.state === "stopped" ? 0 : x.received), 0) > MAX_TOTAL) stop(guid, d, `this server has downloaded ${size(MAX_TOTAL)}, the most it takes; restart it for more`);
+      else if (state === "canceled") {
+        d.state = "failed";
+        d.why = "it broke off";
+        this.discard(guid);
+      } else if (state === "completed") this.keep(d, join(this.staging(), guid));
       if (d.state !== "running") this.changed();
     });
     await browser.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: this.staging(), eventsEnabled: true });
+  }
+
+  private discard(guid: string): void {
+    if (this.temp) for (const end of ["", ".crdownload"]) rmSync(join(this.temp, guid + end), { force: true });
+  }
+
+  /** The browser is gone, and what was running with it. */
+  private lost(): void {
+    for (const [guid, d] of this.byGuid) {
+      if (d.state !== "running") continue;
+      d.state = "failed";
+      d.why = "the browser closed";
+      this.discard(guid);
+    }
+  }
+
+  /** Chrome does not close while a download runs. */
+  async cancelAll(): Promise<void> {
+    await Promise.all([...this.byGuid].filter(([, d]) => d.state === "running").map(([guid]) => this.browser!.cancel(guid)));
   }
 
   private staging(): string {
@@ -146,6 +173,7 @@ export class Downloads {
       console.error("ui-reflect: could not keep a download:", e);
       rmSync(file, { force: true });
       d.state = "failed";
+      d.why = "it could not be written to the download folder";
     }
   }
 
@@ -166,15 +194,21 @@ export class Downloads {
   }
 
   private wait(test: () => boolean, ms: number): Promise<boolean> {
-    if (test()) return Promise.resolve(true);
+    if (ms <= 0 || test()) return Promise.resolve(test());
     return new Promise((resolve) => {
       const end = (ok: boolean) => {
         clearTimeout(timer);
+        clearInterval(gone);
         this.waiting.delete(look);
         resolve(ok);
       };
       const look = () => test() && end(true);
       const timer = setTimeout(() => end(false), ms);
+      const gone = setInterval(() => {
+        if (this.browser?.connected()) return;
+        this.lost();
+        end(test());
+      }, 200);
       this.waiting.add(look);
     });
   }
@@ -184,13 +218,19 @@ export class Downloads {
     return this.wait(() => this.all.length > mark, ms);
   }
 
-  /** Wait until those started after `mark` are done, but for none longer than `ms` from its start. */
+  /**
+   * Wait until those started after `mark` are done, but no longer than `ms` from
+   * the start of the first: a page may go on starting more for ever.
+   */
   async finished(mark: number, ms: number): Promise<void> {
-    for (;;) {
-      const next = this.all.slice(mark).find((d) => d.state === "running" && Date.now() - d.startedAt < ms);
-      if (!next) return;
-      await this.wait(() => next.state !== "running", next.startedAt + ms - Date.now());
-    }
+    const first = this.all[mark];
+    if (first) await this.wait(() => this.all.slice(mark).every((d) => d.state !== "running"), first.startedAt + ms - Date.now());
+  }
+
+  /** The download that opening `url` led to. `sure` when Chrome said it was one, so that a redirect counts. */
+  from(mark: number, url: string, sure: boolean): Download | undefined {
+    const later = this.all.slice(mark);
+    return later.find((d) => d.url === new URL(url).href) ?? (sure ? later[0] : undefined);
   }
 
   /** One line for an agent. Page data: the name is the page's. */
@@ -201,9 +241,9 @@ export class Downloads {
       case "running":
         return `still downloading ${d.name} (${size(d.received)}${d.total ? ` of ${size(d.total)}` : ""}); a later result tells when it is done`;
       case "stopped":
-        return `download of ${d.name} stopped: too large or too many`;
+        return `download of ${d.name} stopped: ${d.why}`;
       case "failed":
-        return `download of ${d.name} failed`;
+        return `download of ${d.name} failed: ${d.why}`;
     }
   }
 
@@ -215,10 +255,16 @@ export class Downloads {
 }
 
 /** Fail early, with a reason, when files could not be kept there. */
-export function checkDownloadDir(dir: string): void {
+export function checkDownloadDir(dir: string, profileDir?: string): void {
+  const path = expandHome(dir);
+  if (profileDir) {
+    const inside = relative(expandHome(profileDir), path);
+    if (!inside.startsWith("..") && !isAbsolute(inside)) throw new ActionError("UIR_DOWNLOAD_DIR must not be inside UIR_PROFILE_DIR, which holds your logins");
+  }
   try {
-    mkdirSync(expandHome(dir), { recursive: true, mode: 0o700 });
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+    rmSync(mkdtempSync(join(path, ".ui-reflect-")), { recursive: true });
   } catch {
-    throw new ActionError("UIR_DOWNLOAD_DIR cannot be created");
+    throw new ActionError("UIR_DOWNLOAD_DIR cannot be created or written to");
   }
 }

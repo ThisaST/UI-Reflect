@@ -20,8 +20,14 @@ const PORT_FILE = "DevToolsActivePort";
 const BEAT_MS = 5_000;
 /** A lock not renewed for this long is dead, even if its pid lives on as something else. */
 const STALE_MS = 30_000;
-/** How long a login lasts that a site meant to end with the browser. */
-const KEEP_SESSION_S = 30 * 24 * 60 * 60;
+const DAY_S = 24 * 60 * 60;
+/** How long a login lasts, after it was last used, that a site meant to end with the browser. */
+const KEEP_SESSION_DAYS = 30;
+/**
+ * The end dates we set have this many microseconds, so that we know them again
+ * and renew them, but never stretch one that a site has set.
+ */
+const OURS_US = 515_151;
 
 /** Another browser or server has the profile open. */
 export class ProfileInUseError extends ActionError {
@@ -50,9 +56,9 @@ export interface Profile {
   release(): void;
 }
 
-const held = new Set<() => void>();
+const held = new Map<string, () => void>();
 process.on("exit", () => {
-  for (const release of held) release();
+  for (const release of held.values()) release();
 });
 
 /** Prepare the folder and take it for this process. */
@@ -102,7 +108,9 @@ async function lock(file: string): Promise<() => void> {
       }
       const pid = Number(read().split(" ")[0]);
       // An empty one is being written at this moment.
-      if (tries > 3 || (age < STALE_MS && (!pid || alive(pid)))) throw new ProfileInUseError();
+      // One with our own pid that we do not hold is from before a container restarted.
+      const live = pid === process.pid ? held.has(file) : !pid || alive(pid);
+      if (tries > 3 || (age < STALE_MS && live)) throw new ProfileInUseError();
       rmSync(file, { force: true });
     }
   }
@@ -121,10 +129,10 @@ async function lock(file: string): Promise<() => void> {
   beat.unref();
   const release = () => {
     clearInterval(beat);
-    held.delete(release);
+    held.delete(file);
     if (read() === token) rmSync(file, { force: true });
   };
-  held.add(release);
+  held.set(file, release);
   return release;
 }
 
@@ -146,11 +154,20 @@ async function closeOrphan(dir: string): Promise<void> {
   // The address has the browser's own random id in it, so nothing else answers.
   const conn = await Promise.race([connectCDP({ host: "127.0.0.1", ...at }).catch(() => undefined), sleep(2000).then(() => undefined)]);
   if (!conn) return;
-  const gone = new Promise<void>((r) => conn.onClose(r));
-  await Promise.race([keepSessionCookies(conn.transport).catch(() => {}), sleep(1000)]);
-  void conn.transport.send("Browser.close").catch(() => {});
-  await Promise.race([gone, sleep(3000)]);
-  await sleep(300); // it lets go of the folder a moment after the connection
+  const t = conn.transport;
+  const inTime = <T>(work: Promise<T>, ms: number) => Promise.race([work.catch(() => undefined), sleep(ms).then(() => undefined)]);
+  const info = await inTime(t.send<{ processInfo: { type: string; id: number }[] }>("SystemInfo.getProcessInfo"), 1000);
+  const pid = info?.processInfo.find((p) => p.type === "browser")?.id;
+  await inTime(keepSessionCookies(t), 1000);
+  await inTime(t.send("Browser.close"), 1000);
+  await conn.close().catch(() => {});
+  if (!pid) throw new ProfileInUseError();
+  // The connection ends at once, the process perhaps not: a running download keeps it.
+  for (let i = 0; alive(pid) && i < 100; i++) {
+    if (i === 40) process.kill(pid, "SIGKILL");
+    await sleep(50);
+  }
+  if (alive(pid)) throw new ProfileInUseError();
 }
 
 interface Cookie {
@@ -162,15 +179,18 @@ interface Cookie {
   httpOnly: boolean;
   sameSite?: string;
   session: boolean;
+  expires: number;
   priority?: string;
   sourceScheme?: string;
   sourcePort?: number;
   partitionKey?: unknown;
 }
 
+/** Cookies that end with the browser, and those that we made last and are due again. */
 export async function sessionCookies(browser: CDPTransport): Promise<Cookie[]> {
   const { cookies } = await browser.send<{ cookies: Cookie[] }>("Storage.getCookies");
-  return cookies.filter((c) => c.session);
+  const old = Date.now() / 1000 + (KEEP_SESSION_DAYS - 1) * DAY_S;
+  return cookies.filter((c) => c.session || (Math.round((c.expires % 1) * 1e6) === OURS_US && c.expires < old));
 }
 
 /**
@@ -178,13 +198,13 @@ export async function sessionCookies(browser: CDPTransport): Promise<Cookie[]> {
  * just that. Give them one, so Chrome keeps them itself, encrypted where it does so.
  */
 export async function keepSessionCookies(browser: CDPTransport, cookies?: Cookie[]): Promise<void> {
-  const expires = Math.floor(Date.now() / 1000) + KEEP_SESSION_S;
+  const expires = Math.floor(Date.now() / 1000) + KEEP_SESSION_DAYS * DAY_S + OURS_US / 1e6;
   await Promise.all(
     (cookies ?? (await sessionCookies(browser))).map((c) => {
       const { name, value, path, secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, partitionKey } = c;
       // With a domain it would be sent to subdomains too, which a host-only cookie is not.
       const host = c.domain.startsWith(".") ? { domain: c.domain } : {};
-      const url = `http${secure ? "s" : ""}://${c.domain.replace(/^\./, "")}${path}`;
+      const url = `http${secure ? "s" : ""}://${c.domain.replace(/^\./, "")}/`;
       // One at a time: a cookie Chrome does not take must not cost the others.
       return browser
         .send("Storage.setCookies", { cookies: [{ name, value, url, ...host, path, secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, partitionKey, expires }] })

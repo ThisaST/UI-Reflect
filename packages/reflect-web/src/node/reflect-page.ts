@@ -43,7 +43,8 @@ export interface ReflectPageResult extends ReflectResult {
  * do navigate, to Chrome's own error page, so a snapshot shows them.
  */
 export class NavigationAbortedError extends Error {
-  constructor() {
+  /** `isDownload`: Chrome said that the url is a file. */
+  constructor(readonly isDownload = false) {
     // Trusted context: no URL and no page content in the message.
     super(
       "the page load was aborted (net::ERR_ABORTED), usually because the URL returns no content or starts a download. " +
@@ -143,11 +144,11 @@ export async function reflectPage(
       offs.push(t.on("Page.domContentEventFired", (_p, sid) => void (sid || setTimeout(resolve, STRAGGLER_MS).unref?.())));
     });
     try {
-      const { errorText, loaderId } = await t.send<{ errorText?: string; loaderId?: string }>(
+      const { errorText, loaderId, isDownload } = await t.send<{ errorText?: string; loaderId?: string; isDownload?: boolean }>(
         "Page.navigate",
         { url: opts.url },
       );
-      if (errorText === "net::ERR_ABORTED") throw new NavigationAbortedError();
+      if (errorText === "net::ERR_ABORTED") throw new NavigationAbortedError(isDownload);
       // No loaderId means the URL only jumped within the open document (`#section`).
       // That fires no load event, so wait only if the document is still loading.
       if (loaderId || !(await isLoaded(t))) await Promise.race([navigated, delay(LOAD_LIMIT_MS)]);

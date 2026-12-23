@@ -225,6 +225,14 @@ describe("ordinary pages are not refused", () => {
     const ir = await l.open(`<ul><li><a href=# draggable=true id=a>A</a></li><li><a href=# draggable=true id=b>B</a></li></ul><script>b.ondragover = () => b.parentNode.after(a.parentNode); a.ondragend = () => rec("moved")</script>`);
     expect((await act(ir, 'lnk "A"', "drag", { to: refFor(ir, 'lnk "B"') })).note).toContain("did not accept the drop itself");
   }, T);
+  it("carries on when the tab it opened closes at once", async () => {
+    const start = Date.now();
+    const ir = await l.open(`<button onclick="const w = window.open('/slow?ms=20'); setTimeout(() => w.close(), 150)">Pop</button>`);
+    const r = await act(ir, "Pop");
+    expect(r.ok).toBe(true);
+    expect(Date.now() - start).toBeLessThan(8000);
+    expect((await l.session.snapshot()).ir).toContain("Pop");
+  }, T);
   it("does not press a button on a card because the rest is under a header", async () => {
     const ir = await l.open(`<div style="position:fixed;top:0;left:0;right:0;height:60px;background:#eee">Shop</div><div style="height:300px"></div><div role=link tabindex=0 aria-label=Mug onclick="if (event.target.id !== 'add') rec('opened')" style="width:300px"><div style="height:50px">Mug</div><button id=add style="width:100%;height:50px" onclick="rec('ADDED')">Add to cart</button></div><div style="height:3000px"></div><script>setTimeout(() => scrollTo(0, 600), 50)</script>`);
     await sleep(300);

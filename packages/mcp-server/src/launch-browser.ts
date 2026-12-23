@@ -98,8 +98,8 @@ export interface LaunchedBrowser {
   /** Its DevTools address. */
   target: string;
   pid: number | undefined;
-  /** Terminate the managed browser. */
-  close: () => Promise<void>;
+  /** Terminate the managed browser; `now` when it does not answer anyway. */
+  close: (now?: boolean) => Promise<void>;
 }
 
 /** True unless UIR_HEADLESS is explicitly "0"/"false". */
@@ -200,14 +200,14 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
   });
   child.unref?.();
 
-  const close = async (): Promise<void> => {
+  const close = async (now = false): Promise<void> => {
     // It was asked to close: let it finish writing the logins.
-    if (kept) await Promise.race([gone, sleep(1500)]);
+    if (kept && !now) await Promise.race([gone, sleep(1000)]);
     if (code === null) {
-      child.kill();
+      child.kill(now ? "SIGKILL" : undefined);
       // It writes to its profile until it is gone, so the folder cannot be
       // removed before that.
-      await Promise.race([gone, sleep(2000)]);
+      await Promise.race([gone, sleep(1000)]);
       if (code === null) {
         child.kill("SIGKILL");
         await Promise.race([gone, sleep(1000)]);
