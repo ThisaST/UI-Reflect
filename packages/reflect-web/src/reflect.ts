@@ -34,12 +34,13 @@ import {
   prop,
   roleOf,
   valueOf,
+  visibleText,
   type AXNode,
   type AXTreeResult,
   type PxBox,
   type Viewport,
 } from "./transport.js";
-import { affordancesFor } from "./affordances.js";
+import { affordancesFor, isEditor } from "./affordances.js";
 import { isOffViewport, isZeroArea, normalizeBox } from "./normalize.js";
 import { StableIds } from "./stable-ids.js";
 
@@ -66,6 +67,8 @@ export interface ReflectOptions {
    * `e1` for this capture only.
    */
   ids?: StableIds;
+  /** backendDOMNodeIds that react to a press although their role does not say so. */
+  clickable?: Set<number>;
   /** Also return the tree with every long list and text written out. */
   full?: boolean;
 }
@@ -132,7 +135,7 @@ function joinTexts(children: Array<AXNode | undefined>, byId: Map<string, AXNode
   const out: AXNode[] = [];
   const plain = (n: AXNode) =>
     roleOf(n) === "StaticText" && !isSkippable(n) && (n.childIds ?? []).every((c) => !byId.has(c) || DROP_ROLES.has(roleOf(byId.get(c)!)));
-  const raw = (n: AXNode) => String(n.name?.value ?? "");
+  const raw = (n: AXNode) => visibleText(String(n.name?.value ?? ""));
   for (const n of children) {
     if (!n) continue;
     const last = out.at(-1);
@@ -293,7 +296,8 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
 }
 
 function buildSemanticNode(id: string, axNode: AXNode, opts: ReflectOptions): UINode {
-  const node: UINode = { id, role: toRoleCode(roleOf(axNode)) };
+  // An editor without a role of its own is still a field to type in.
+  const node: UINode = { id, role: roleOf(axNode) === "generic" && isEditor(axNode) ? "inp" : toRoleCode(roleOf(axNode)) };
   const name = nameOf(axNode);
   if (name) node.name = name;
 
@@ -303,7 +307,8 @@ function buildSemanticNode(id: string, axNode: AXNode, opts: ReflectOptions): UI
   const scrollable =
     axNode.backendDOMNodeId !== undefined &&
     opts.scrollContainers?.has(axNode.backendDOMNodeId);
-  const aff = affordancesFor(axNode, { scrollable });
+  const clickable = axNode.backendDOMNodeId !== undefined && opts.clickable?.has(axNode.backendDOMNodeId);
+  const aff = affordancesFor(axNode, { scrollable, clickable });
   if (aff.length > 0) node.aff = aff;
 
   return node;

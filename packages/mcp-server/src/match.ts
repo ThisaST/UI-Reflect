@@ -5,7 +5,8 @@
  *   btn "Save"               role and full name (case ignored if nothing fits exactly)
  *   button "Save"            the ARIA name of a role works too
  *   dialog                   a role alone; put a text in quotes if it is also a role
- *   btn "Save*"              * stands for anything
+ *   btn "Save*"              * stands for anything, also in plain words
+ *   * "Save"                 any role
  *   btn "Save" [disabled]    with a state: disabled enabled x unchecked + collapsed selected
  *   inp "Email": a@b.co      with a value
  *   row "Ada*" > btn "Edit"  inside something else; an element without a name of
@@ -79,11 +80,12 @@ function parsePart(src: string): Part {
   const id = /^#([a-z]+\d+)$/.exec(s);
   if (id) return { id: id[1], flags: [] };
   // role ["name"] [: value] [flags] [#id]
-  const m = /^([A-Za-z]+)?\s*(?:"((?:[^"\\]|\\.)*)")?\s*(?::\s*(?:"((?:[^"\\]|\\.)*)"|([^[]*?)))?\s*((?:\[[^\]]*\]\s*)*)(?:#([a-z]+\d+))?$/.exec(s);
+  const m = /^([A-Za-z]+|\*(?=\s*["[:]))?\s*(?:"((?:[^"\\]|\\.)*)")?\s*(?::\s*(?:"((?:[^"\\]|\\.)*)"|([^[]*?)))?\s*((?:\[[^\]]*\]\s*)*)(?:#([a-z]+\d+))?$/.exec(s);
   const structured = m && (m[2] !== undefined || m[5] || m[3] !== undefined || (m[1] && bareRole(m[1])));
   if (!structured) return { words: s, flags: [] };
-  const role = m[1] && roleCode(m[1]);
-  if (m[1] && !role) throw new ActionError(`unknown role before the quotes; use one as the snapshot writes it (btn, lnk, inp, sel, row, …), or the quoted name alone`);
+  const any = m[1] === "*";
+  const role = any ? undefined : m[1] && roleCode(m[1]);
+  if (m[1] && !any && !role) throw new ActionError(`unknown role before the quotes; use one as the snapshot writes it (btn, lnk, inp, sel, row, …), or the quoted name alone`);
   const flags = [...(m[5] ?? "").matchAll(/\[([^\]]*)\]/g)].map((f) => f[1]!.trim()).filter((f) => !/^([ctsfh]+|off)$/.test(f)); // what it can do, not how it is
   for (const f of flags) if (!(f in FLAGS)) throw new ActionError(`unknown state in brackets; use one of: ${Object.keys(FLAGS).join(", ")}`);
   const value = m[3] !== undefined ? unescape(m[3]) : m[4]?.trim() || undefined;
@@ -128,8 +130,21 @@ const glob = (pattern: string, flags = "") =>
 
 function wordsIn(text: string, words: string): boolean {
   const hay = norm(text);
-  const want = norm(words);
-  const letter = /[\p{L}\p{N}]/u;
+  if (literallyIn(hay, norm(words))) return true;
+  // "Loading*", or a line copied from a snapshot that cut it short with "…".
+  // Taken literally only, `gone: Loading*` would be true of every page.
+  const pieces = norm(words).split(/[*…]+/).map((p) => p.trim());
+  if (pieces.length < 2 || !pieces.some((p) => LETTER.test(p))) return false;
+  const esc = (p: string) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const edge = (p: string, side: "<!" | "!") => (LETTER.test((side === "!" ? p.at(-1) : p[0]) ?? "") ? `(?${side}[\\p{L}\\p{N}])` : "");
+  // Never across \0, which keeps texts apart that only stand side by side.
+  return new RegExp(edge(pieces[0]!, "<!") + pieces.map(esc).join("[^\\0]*") + edge(pieces.at(-1)!, "!"), "u").test(hay);
+}
+
+const LETTER = /[\p{L}\p{N}]/u;
+
+function literallyIn(hay: string, want: string): boolean {
+  const letter = LETTER;
   for (let i = hay.indexOf(want); i !== -1; i = hay.indexOf(want, i + 1)) {
     if (splitsNumber(hay, i, i + want.length)) continue;
     const before = hay[i - 1];
@@ -145,7 +160,8 @@ type How = "literal" | "exact" | "ignoreCase";
 function fits(n: UINode, p: Part, how: How, within: (n: UINode) => UINode[]): boolean {
   if (p.id !== undefined && n.id !== p.id) return false;
   if (p.words !== undefined) return wordsIn(n.name ?? "", p.words) || wordsIn(n.state?.val ?? "", p.words);
-  if (p.role !== undefined && n.role !== p.role) return false;
+  // A field that suggests as you type turns from `inp` into `sel` when it is used.
+  if (p.role !== undefined && n.role !== p.role && !(p.role === "inp" && how === "ignoreCase" && n.aff?.includes("t"))) return false;
   const f = how === "ignoreCase" ? "i" : "";
   if (p.name !== undefined) {
     const re = how === "literal" ? { test: (s: string) => s === norm(p.name!) } : glob(p.name, f);
@@ -193,6 +209,18 @@ export function findOne(tree: UITree, src: string): UINode | "none" {
   const usable = hits.filter((n) => n.aff?.length);
   if (usable.length > 0) hits = usable;
   if (hits.length === 0) return "none";
+  // <li role=menuitem><a>Save</a></li>: one thing to press, in two layers.
+  const inner = (n: UINode): Set<string> => {
+    const out = new Set<string>();
+    for (const todo = [...(n.ch ?? [])]; todo.length; ) {
+      const id = todo.pop()!;
+      out.add(id);
+      todo.push(...(byId.get(id)?.ch ?? []));
+    }
+    return out;
+  };
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  if (hits.length > 1 && hits.every((n, i) => i === 0 || (n.name === hits[0]!.name && inner(hits[i - 1]!).has(n.id)))) return hits[0]!;
   if (hits.length > 1) {
     throw new ActionError(
       `${hits.length} elements fit: ${hits.slice(0, 8).map((n) => `#${n.id}`).join(", ")}${hits.length > 8 ? ", …" : ""}. ` +

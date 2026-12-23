@@ -80,7 +80,7 @@ export function buildServer(session: ReflectSession): McpServer {
   server.tool(
     "run_steps",
     "Do and check several things in one call; use it whenever you know the next steps. Stops at the first failure and says why. " +
-      "Elements are `#id` or a snapshot line: `btn \"Save\"`, `inp \"Email\"`, with * as wildcard, and `row \"Ada*\" > btn \"Edit\"` for one inside another. " +
+      "Elements are `#id` or a snapshot line: `btn \"Save\"`, `inp \"Email\"`, with * as wildcard (also for the role), or the words of a text that has no id, and `row \"Ada*\" > btn \"Edit\"` for one inside another. " +
       "`expect` and `gone` wait until true: a line as above, optionally with a state (`btn \"Save\" [disabled]`, also enabled, checked, unchecked, selected, expanded), " +
       "a value (`inp \"Qty\": 3`), a count (`row \"*\" x25`), or plain words that must appear. " +
       "`already` in the result lists checks that were true before their step, so prove nothing. " +

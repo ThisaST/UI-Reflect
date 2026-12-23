@@ -52,13 +52,30 @@ export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
     const words = e.textContent.trim();
     return c.length === 1 && words && c[0].textContent.trim() === words ? [c[0]] : [];
   };
+  // A field that is there for the keyboard only (react-select), or lies under its
+  // own placeholder or wrapper (Element Plus, Vuetify): a person presses the box
+  // drawn around it, which holds no other control.
+  const FIELD = "input,textarea,select,[role=combobox],[role=listbox],[contenteditable]";
+  const around = () => {
+    const out = [];
+    if (!el.matches(FIELD)) return out;
+    for (let n = up(el), i = 0; n && n.nodeType === 1 && n !== document.body && i < 5; n = up(n), i++) {
+      if ([...n.querySelectorAll(TAKES_CLICKS + "," + FIELD)].some((c) => !inside(el, c) && !inside(c, el) && c.type !== "hidden")) break;
+      const r = n.getBoundingClientRect();
+      if (r.width >= 8 && r.height >= 8) out.push(n);
+    }
+    return out;
+  };
   for (;;) {
     // Other controls that sit where this element is, with a point on each.
     const within = new Map();
     let outside = null;
     if (!el || !el.isConnected) return { s: "gone" };
     if (needEnabled && isDisabled(el)) why = "disabled";
-    else for (const t of [...sole(el), el, ...(el.labels || [])]) {
+    else for (const t of [...sole(el), el, ...(el.labels || []), ...around()]) {
+      const boxOf = t !== el && inside(t, el) && !(el.labels && [...el.labels].includes(t)) ? t : null;
+      // A box much larger than its field may hold a mask or a panel over it.
+      if (boxOf && why === "covered" && boxOf.getBoundingClientRect().height > Math.max(80, 3 * el.getBoundingClientRect().height)) break;
       const labels = [...(el.labels || [])];
       // Under the pointer: this element, or its label, and not another control within them.
       const go = (x, y, own, inner) => {
@@ -71,9 +88,9 @@ export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
           if (!__uir.landed) __uir.cover = at;
         };
         if (inner) __uir.cover = inner;
-        return { s: "ok", x, y, w: innerWidth, h: innerHeight, drag: !!el.closest('[draggable="true"],a[href],img'), filled: !!inner };
+        return { s: "ok", x, y, w: innerWidth, h: innerHeight, drag: !!el.closest('[draggable="true"],a[href],img'), filled: !!inner, boxed: !!boxOf };
       };
-      const mine = (h) => { if (!h) return false; if (inside(el, h)) return !(strict && other(el, h)); const l = labels.find((x) => inside(x, h)); return !!l && !other(l, h); };
+      const mine = (h) => { if (!h) return false; if (boxOf) return inside(boxOf, h); if (inside(el, h)) return !(strict && other(el, h)); const l = labels.find((x) => inside(x, h)); return !!l && !other(l, h); };
       for (const block of ["nearest", "center", "end", "start"]) {
         t.scrollIntoView({ block, inline: block, behavior: "instant" });
         let a = t.getBoundingClientRect();
@@ -97,7 +114,8 @@ export const LOCATE = `async function(needEnabled, patience, strict){${HELPERS}
             if (o && sole(el)[0] === o) return go(x, y, (n) => inside(o, n), o);
             if (o) within.set(o, [x, y]);
             else if (h) outside = h;
-            if (h) { why = "covered"; cover = outside || h; }
+            // In the middle of the screen no header or footer is in the way, so what is there is to blame.
+            if (h) { why = "covered"; if (!cover || block === "center") cover = outside || h; }
           }
         }
         // One control fills this one, as in <li role=tab><a>…</a></li>: pressing it is pressing this.
@@ -131,6 +149,9 @@ export const DROPPED = `function(){ return globalThis.__uirDropped; }`;
 
 /** Did the press that followed \`LOCATE\` reach its element? null = the page never got one. */
 export const LANDED = `function(){ return globalThis.__uir ? __uir.landed : null; }`;
+
+/** After a press on the box around a field: did the field notice? */
+export const FIELD_TOOK_PRESS = `function(){${HELPERS} const el = elementOf(this), a = el && el.getRootNode().activeElement; return !el || !el.isConnected || (!!a && inside(el, a)) || el.getAttribute("aria-expanded") === "true"; }`;
 
 /** The element in the way, or one of its ancestors. */
 export const COVER = `function(depth){ let n = globalThis.__uir && __uir.cover; for (; n && depth > 0; depth--) { n = n.parentNode || n.host; } return n && n.nodeType === 1 ? n : null; }`;

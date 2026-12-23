@@ -252,3 +252,22 @@ describe("prune — empty child lists", () => {
     expect(JSON.stringify(input.nodes.find((n) => n.id === "b"))).toBe(before);
   });
 });
+
+describe("prune — pressable wrapper around one text", () => {
+  const t = (role: string, more: Partial<UINode> = {}, text: Partial<UINode> = {}) =>
+    prune(tree([
+      { id: "root", role: "doc", ch: ["w"] },
+      { id: "w", role, aff: ["c"], ch: ["t"], ...more },
+      { id: "t", role: "txt", name: "Delete", ...text },
+    ]));
+  it("takes the text as its name", () => {
+    const out = t("generic");
+    expect(out.nodes).toHaveLength(2);
+    expect(out.nodes[1]).toEqual({ id: "w", role: "generic", name: "Delete", aff: ["c"] });
+  });
+  it("leaves a named one, a real role, and a text that can be pressed itself", () => {
+    expect(t("generic", { name: "Row" }).nodes).toHaveLength(3);
+    expect(t("cel").nodes).toHaveLength(3);
+    expect(t("generic", {}, { aff: ["c"] }).nodes).toHaveLength(3);
+  });
+});

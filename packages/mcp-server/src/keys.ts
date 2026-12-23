@@ -47,7 +47,9 @@ export function parseKeys(keys: string, mac = process.platform === "darwin"): { 
   if (name) {
     const [vk, code, t] = NAMED[name]!;
     text = t;
-    event = { key: name, code: code ?? name, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+    // No nativeVirtualKeyCode: with one, Chrome passes a key the page leaves
+    // unused on to its own menus, and on macOS a plain Escape opens "About Chrome".
+    event = { key: name, code: code ?? name, windowsVirtualKeyCode: vk };
   } else if ([...last].length === 1) {
     const ch = modifiers & 8 ? last.toUpperCase() : last;
     const upper = ch.toUpperCase();

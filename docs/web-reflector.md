@@ -33,6 +33,22 @@ CDP connect → Accessibility.enable() → Accessibility.getFullAXTree
 6. **aria-hidden but stateful:** keep hidden form inputs that hold values.
 7. **SPAs/react re-renders:** snapshot is point-in-time. Re-snapshot after actions; use the diff path. Never cache backendNodeIds across navigations.
 
+## Things to press without a role
+
+The accessibility tree shows `<div onclick>`, an `<a>` without `href`, a clickable
+row or a `draggable` card as plain text. `node/clickables.ts` finds them with one
+`DOMSnapshot.captureSnapshot` per process and gives them `c`, and so an `#id`:
+
+- `draggable="true"`; a click listener plus a hand cursor (`pointer`, `grab`, `move`);
+- the outermost element with a hand cursor, if it shows something and holds no real control;
+- a click listener alone, on at most 200 characters without a control in them;
+- a label whose own field is not drawn.
+
+Parts of a real control never count. Not found: double-click and context-menu
+handlers without a hand cursor, and drop targets. `run_steps` reaches those by
+their text. An editor (`contenteditable`) without a role is an `inp`. Characters
+of icon fonts (private use) are removed from names.
+
 ## Element resolution (agent acts on a node)
 
 Keep a session-scoped map `id → backendDOMNodeId`. Expose `resolve(id)` returning a fresh `DOM.resolveNode` RemoteObject so callers can click/type via CDP (`Input.dispatchMouseEvent` at bbox center as fallback). Invalidate the whole map on navigation or after any diff with `rm` entries touching ancestors.

@@ -55,12 +55,21 @@ interface Located {
   drag?: boolean;
   /** Another control fills the element; the point is on that one. */
   filled?: boolean;
+  /** The point is on the box around a field that cannot be pressed itself. */
+  boxed?: boolean;
 }
 
 interface Target {
   objectId: string;
   frame: FrameRef;
   label: string;
+}
+
+/** An address without the long tail of parameters that trackers add. */
+export function shortUrl(url: string): string {
+  if (url.startsWith("data:")) return `${url.slice(0, 40)}…`;
+  const at = url.indexOf("?");
+  return at === -1 || url.length - at <= 80 ? url : `${url.slice(0, at + 25)}…`;
 }
 
 /** Fail instead of waiting forever for a page that has stopped answering. */
@@ -137,12 +146,12 @@ export class PageDriver {
 
     const WAIT_FOR = new Set(["XHR", "Fetch", "Document", "Script", "Stylesheet"]);
     on<{ requestId: string; type?: string; request: { url: string; method: string } }>("Network.requestWillBeSent", (p) => {
-      this.urls.set(p.requestId, `${p.request.method} ${p.request.url}`);
+      this.urls.set(p.requestId, `${p.request.method} ${shortUrl(p.request.url)}`);
       if (this.urls.size > 500) this.urls.delete(this.urls.keys().next().value!);
       if (WAIT_FOR.has(p.type ?? "")) this.requests.set(p.requestId, ++this.seq);
     });
     on<{ requestId: string; type: string; response: { status: number; url: string; mimeType?: string } }>("Network.responseReceived", (p) => {
-      if (p.response.status >= 400) this.note("error", `${this.urls.get(p.requestId) ?? p.response.url} → ${p.response.status}`);
+      if (p.response.status >= 400) this.note("error", `${this.urls.get(p.requestId) ?? shortUrl(p.response.url)} → ${p.response.status}`);
       // A stream stays open by design; do not wait for its end.
       if (p.response.mimeType === "text/event-stream") this.requests.delete(p.requestId);
     });
@@ -295,7 +304,7 @@ export class PageDriver {
   }
 
   /** `name` turns the element in the way into words the agent can use. */
-  private async locate(target: Target, needEnabled: boolean, name: (ids: number[]) => string, strict = false): Promise<{ x: number; y: number; drag: boolean; filledBy?: string } | undefined> {
+  private async locate(target: Target, needEnabled: boolean, name: (ids: number[]) => string, strict = false): Promise<{ x: number; y: number; drag: boolean; filledBy?: string; boxed?: boolean } | undefined> {
     const { value: at } = await this.call<Located | undefined>(target, js.LOCATE, [needEnabled, PATIENCE_MS, strict]);
     if (!at) throw new ActionError(`${target.label}: could not be located on the page`);
     if (at.s === "gone") throw new ActionError(`${target.label} is no longer on the page (it was removed or re-created); take a new snapshot or diff to get its current id`);
@@ -315,7 +324,7 @@ export class PageDriver {
       const { value: shown } = await this.call<boolean>(owner, js.SHOWN_AT, [point.x, point.y]);
       if (shown === false) throw new ActionError(`${target.label} is covered by ${name(await this.coverOf(owner))}; nothing was done. Close or move what is in front first`);
     }
-    return { ...point, drag: !!at.drag, filledBy };
+    return { ...point, drag: !!at.drag, filledBy, boxed: at.boxed };
   }
 
   // ---- hands ----------------------------------------------------------------
@@ -347,6 +356,9 @@ export class PageDriver {
       await this.mouseEvent("mouseReleased", at, { button, buttons: 0, clickCount: n });
     }
     await this.checkLanded(target, name);
+    if (at.boxed && !(await this.call<boolean>(target, js.FIELD_TOOK_PRESS).catch(() => ({ value: true }))).value) {
+      return `${label} lies under something else in its own box; that was pressed, but the field did not react, so check that it did what you wanted`;
+    }
     return at.filledBy && `this pressed ${at.filledBy}, which is what ${label} consists of`;
   }
 
