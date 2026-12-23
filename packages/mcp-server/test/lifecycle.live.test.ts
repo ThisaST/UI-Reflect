@@ -1,12 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { launchBrowser } from "../src/launch-browser.js";
+import { launchBrowser, removeFolder } from "../src/launch-browser.js";
 import { ManagedBrowser } from "../src/managed-browser.js";
 import { ReflectSession } from "../src/session.js";
 import { startFixtureServer, type FixtureServer } from "./fixtures/interaction-server.js";
@@ -66,6 +66,41 @@ describe("shutdown", () => {
     // A browser that came back would make a new profile within a moment.
     await sleep(1000);
     expect(s.profiles()).toEqual([]);
+  }, T);
+});
+
+describe("removing a profile", () => {
+  const folder = () => {
+    const dir = mkdtempSync(join(tmpdir(), "uir-life-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "Default"));
+    return dir;
+  };
+  /** Writes into the folder for `ms`, as Chrome's helpers do after Chrome has gone. */
+  const writer = async (dir: string, ms: number) => {
+    const code = `const fs = require("fs"), end = Date.now() + ${ms}; let n = 0; console.log("up");
+      while (Date.now() < end) for (const d of ["/", "/Default/"]) try { fs.writeFileSync(process.argv[1] + d + n++, "x"); } catch {}`;
+    const p = spawn(process.execPath, ["-e", code, dir]);
+    const ended = new Promise<void>((r) => p.once("exit", () => r()));
+    await new Promise<void>((r) => p.stdout.once("data", () => r()));
+    return ended;
+  };
+
+  it("succeeds while a helper process is still writing to it", async () => {
+    const dir = folder();
+    const ended = writer(dir, 400);
+    await removeFolder(dir, 5000);
+    await ended;
+    expect(existsSync(dir)).toBe(false);
+  }, T);
+
+  it("gives up in time when the writing does not stop", async () => {
+    const dir = folder();
+    const ended = writer(dir, 2500);
+    const start = Date.now();
+    await removeFolder(dir, 300);
+    expect(Date.now() - start).toBeLessThan(2000);
+    await ended;
   }, T);
 });
 

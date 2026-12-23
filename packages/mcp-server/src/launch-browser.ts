@@ -141,6 +141,25 @@ async function devToolsPort(userDataDir: string, exited: () => number | null, ke
   throw new Error(`Chrome did not open its debugging port within ${timeoutMs / 1000} s`);
 }
 
+/**
+ * Remove a folder that a process may still be writing to for a moment: Chrome's
+ * helper processes outlive the one we started. The retries of `rmSync` are no use
+ * for that, since they do not look again for files written after its first pass.
+ * Gives up quietly: the next server sweeps what is left.
+ */
+export async function removeFolder(dir: string, timeoutMs = 1500): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // written to meanwhile, or locked
+    }
+    if (!existsSync(dir) || Date.now() >= deadline) return;
+    await sleep(50);
+  }
+}
+
 /** Browsers to take down with us if the process ends in any other way than `close`. */
 const running = new Set<ChildProcess>();
 process.on("exit", () => {
@@ -215,12 +234,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
     }
     if (kept) return kept.release();
     // Always remove the throwaway profile dir so it can't accumulate in tmp.
-    try {
-      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {
-      // the browser may still hold a lock momentarily; a leftover temp dir is
-      // harmless and the next server sweeps it — don't fail shutdown over it.
-    }
+    await removeFolder(userDataDir);
   };
 
   try {
