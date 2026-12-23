@@ -2,7 +2,7 @@ import { BrowserTabs } from "@ui-reflect/reflect-web/node";
 import { ActionError } from "./errors.js";
 import { Downloads } from "./downloads.js";
 import { launchBrowser, type LaunchedBrowser } from "./launch-browser.js";
-import { keepSessionCookies, ProfileInUseError } from "./profile.js";
+import { ProfileInUseError, type Profile } from "./profile.js";
 import type { BrowserSource } from "./session.js";
 
 export interface ManagedOptions {
@@ -10,7 +10,7 @@ export interface ManagedOptions {
   profileDir?: string;
   /** Keep downloads in this folder. Default: a temporary one, removed on `stop`. */
   downloadDir?: string;
-  /** How often new logins are made to last. Default 2 s. */
+  /** How often new logins are noted down. Default 2 s. */
   keepEveryMs?: number;
 }
 
@@ -25,7 +25,8 @@ export class ManagedBrowser implements BrowserSource {
   private browser: LaunchedBrowser | undefined;
   private starting: Promise<BrowserTabs> | undefined;
   private stopped = false;
-  private keeps = false;
+  /** The profile in use, if logins are kept in one. */
+  private kept: Profile | undefined;
   private keeper: NodeJS.Timeout | undefined;
   /** Something to tell the agent about the browser just started. */
   note: string | undefined;
@@ -42,14 +43,14 @@ export class ManagedBrowser implements BrowserSource {
 
   /** Our own browser; signed out if another server has the logins open. */
   private async launch(): Promise<LaunchedBrowser> {
-    const again = this.keeps && !!this.tabs;
+    const again = !!this.kept;
     this.note = undefined;
-    this.keeps = false;
+    this.kept = undefined;
     if (!this.opts.profileDir) return launchBrowser();
     try {
       const b = await launchBrowser({ profileDir: this.opts.profileDir });
-      this.keeps = true;
-      if (again) this.note = "the saved logins are still there, except perhaps one made in the last half minute";
+      this.kept = b.profile;
+      if (again) this.note = "the saved logins should still be there, except perhaps one made in the last half minute";
       return b;
     } catch (e) {
       if (!(e instanceof ProfileInUseError)) throw e;
@@ -87,7 +88,7 @@ export class ManagedBrowser implements BrowserSource {
         const { tabs } = this;
         await this.downloads!.watch(tabs.browser, () => tabs.connected);
         stopping();
-        if (this.keeps) this.keepLogins(tabs);
+        if (this.kept) this.keepLogins(tabs, this.kept);
       }
       return this.tabs;
     } catch (e) {
@@ -103,7 +104,7 @@ export class ManagedBrowser implements BrowserSource {
   }
 
   /** Not only on `stop`: Chrome may crash, or be ended before us when the computer shuts down. */
-  private keepLogins(tabs: BrowserTabs): void {
+  private keepLogins(tabs: BrowserTabs, profile: Profile): void {
     let busy = false;
     const timer = setInterval(() => this.sawPage(), this.opts.keepEveryMs ?? 2000);
     timer.unref();
@@ -112,7 +113,8 @@ export class ManagedBrowser implements BrowserSource {
       if (!tabs.connected) return clearInterval(timer);
       if (busy) return;
       busy = true;
-      void keepSessionCookies(tabs.browser)
+      void profile
+        .save(tabs.browser)
         .catch(() => {})
         .finally(() => (busy = false));
     };
@@ -129,7 +131,7 @@ export class ManagedBrowser implements BrowserSource {
       const { browser } = this.tabs;
       const inTime = (work: Promise<unknown>, ms: number) => Promise.race([work.then(() => true, () => true), new Promise<false>((r) => setTimeout(() => r(false), ms))]);
       // All of this has to fit in the 5 s the CLI gives it.
-      frozen = !(await inTime(Promise.all([this.downloads!.cancelAll(), this.keeps ? keepSessionCookies(browser) : undefined]), 1000));
+      frozen = !(await inTime(Promise.all([this.downloads!.cancelAll(), this.kept?.save(browser)]), 1000));
       // Ask the browser to close itself: clean, and the only way that works
       // on Windows, where the process we started is a stub.
       if (!frozen) await inTime(browser.send("Browser.close"), 1500);

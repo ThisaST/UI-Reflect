@@ -15,7 +15,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { alive, devToolsAddress, openProfile, ProfileInUseError } from "./profile.js";
+import { connectCDP } from "@ui-reflect/reflect-web/node";
+import { alive, devToolsAddress, openProfile, type Profile, ProfileInUseError } from "./profile.js";
 
 /** Prefix for the throwaway browser profile dirs we create. */
 const PROFILE_PREFIX = "uir-profile-";
@@ -88,8 +89,6 @@ export interface LaunchOptions {
   profileDir?: string;
   /** Default: what UIR_HEADLESS says. */
   headless?: boolean;
-  /** Page to start on. */
-  url?: string;
 }
 
 export interface LaunchedBrowser {
@@ -98,6 +97,8 @@ export interface LaunchedBrowser {
   /** Its DevTools address. */
   target: string;
   pid: number | undefined;
+  /** The kept profile, if it has one. */
+  profile?: Profile;
   /** Terminate the managed browser; `now` when it does not answer anyway. */
   close: (now?: boolean) => Promise<void>;
 }
@@ -171,7 +172,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
     "--hide-crash-restore-bubble",
     `--user-data-dir=${userDataDir}`,
     ...(process.env.UIR_CHROME_ARGS?.split(/\s+/) ?? []),
-    opts.url ?? "about:blank",
+    "about:blank",
   ].filter(Boolean);
 
   // On Windows the launched process is a stub that exits while the real browser
@@ -224,7 +225,13 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
   };
 
   try {
-    return { ...(await devToolsPort(userDataDir, () => code, !!kept)), pid: child.pid, close };
+    const at = await devToolsPort(userDataDir, () => code, !!kept);
+    if (kept) {
+      const conn = await connectCDP({ host: "127.0.0.1", ...at });
+      await kept.restore(conn.transport);
+      await conn.close();
+    }
+    return { ...at, pid: child.pid, profile: kept, close };
   } catch (e) {
     await close();
     throw e;

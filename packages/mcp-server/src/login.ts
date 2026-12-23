@@ -7,7 +7,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { connectCDP } from "@ui-reflect/reflect-web/node";
 import { ActionError } from "./errors.js";
 import { launchBrowser } from "./launch-browser.js";
-import { keepSessionCookies, sessionCookies } from "./profile.js";
 
 export interface LoginOptions {
   profileDir: string;
@@ -27,40 +26,30 @@ export async function login(url: string, opts: LoginOptions): Promise<void> {
     // reported below
   }
   if (!u || !/^https?:$/.test(u.protocol)) throw new ActionError("login needs the http or https address of the page to sign in on");
-  const { profileDir } = opts;
-  const browser = await launchBrowser({ profileDir, headless: opts.headless ?? false, url: u.href });
-  let last: Awaited<ReturnType<typeof sessionCookies>> = [];
-  let kept = false;
+  const browser = await launchBrowser({ profileDir: opts.profileDir, headless: opts.headless ?? false });
+  const profile = browser.profile!;
   try {
-    const { transport, onClose } = await connectCDP({ host: "127.0.0.1", port: browser.port, target: browser.target });
+    const { transport: t, onClose } = await connectCDP({ host: "127.0.0.1", port: browser.port, target: browser.target });
     let open = true;
     onClose(() => (open = false));
+    const pages = async () => (await answer(t.send<{ targetInfos: { type: string; targetId: string }[] }>("Target.getTargets")))?.targetInfos.filter((x) => x.type === "page");
+    // Only now, with the logins of last time in place.
+    const blank = await pages();
+    await t.send("Target.createTarget", { url: u.href });
+    for (const p of blank ?? []) await answer(t.send("Target.closeTarget", { targetId: p.targetId }));
     opts.onOpen?.();
     let done = false;
     void opts.done.then(() => (done = true));
+    // Again and again: if they close the browser, it is too late to ask.
     while (open && !done) {
       await Promise.race([opts.done, sleep(500)]);
-      last = (await answer(sessionCookies(transport))) ?? last;
+      await answer(profile.save(t));
       // On a Mac, Chrome keeps running after its last window is closed.
-      const all = await answer(transport.send<{ targetInfos: { type: string }[] }>("Target.getTargets"));
-      if (all && !all.targetInfos.some((t) => t.type === "page")) break;
+      if ((await pages())?.length === 0) break;
     }
-    if (open) {
-      kept = (await answer(keepSessionCookies(transport).then(() => true))) ?? false;
-      await answer(transport.send("Browser.close"));
-    }
+    if (open) await answer(t.send("Browser.close"));
   } finally {
     await browser.close();
-  }
-  if (kept || !last.length) return;
-  // The browser was closed first, and Chrome dropped the session cookies with it.
-  const again = await launchBrowser({ profileDir, headless: true });
-  try {
-    const { transport } = await connectCDP({ host: "127.0.0.1", port: again.port, target: again.target });
-    await answer(keepSessionCookies(transport, last));
-    await answer(transport.send("Browser.close"));
-  } finally {
-    await again.close();
   }
 }
 

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -108,7 +109,7 @@ describe("saved logins", () => {
       process.kill(b.pid!, "SIGTERM");
       await sleep(1000);
       const r = await see(s, "/me");
-      expect(r.note).toContain("logins are still there");
+      expect(r.note).toContain("logins should still be there");
       expect(r.ir).toContain(SIGNED_IN);
     });
   }, T);
@@ -122,33 +123,47 @@ describe("saved logins", () => {
     await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain(SIGNED_IN));
   }, T);
 
-  it("last 30 days from their last use, unless the site set an end", async () => {
-    const DAY = 86_400;
-    const ends = (b: ManagedBrowser) =>
-      b.acquire().then(async (t) => {
-        const { cookies } = await t.browser.send<{ cookies: { name: string; expires: number }[] }>("Storage.getCookies");
-        return Object.fromEntries(cookies.map((c) => [c.name, (c.expires - Date.now() / 1000) / DAY]));
-      });
-    let theme = 0;
-    await using(dir, async (s, b) => {
-      await see(s, "/login");
-      await sleep(1000);
-      const e = await ends(b);
-      expect(e.sess).toBeGreaterThan(29.9);
-      theme = e.theme!;
-      expect(theme).toBeLessThan(1);
-      // As if that was three weeks ago.
-      const { cookies } = await (await b.acquire()).browser.send<{ cookies: { name: string; expires: number }[] }>("Storage.getCookies");
-      const { name, value, path, expires } = cookies.find((c) => c.name === "sess") as unknown as Record<string, string> & { expires: number };
-      await (await b.acquire()).browser.send("Storage.setCookies", { cookies: [{ name, value, path, url: site.origin, httpOnly: true, sameSite: "Lax", expires: expires - 21 * DAY }] });
-      await expect.poll(async () => (await ends(b)).sess).toBeGreaterThan(29.9);
+  it("end 30 days after the profile was last used, and are private", async () => {
+    const file = join(dir, "ui-reflect-session.json");
+    await using(dir, (s) => see(s, "/login"));
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    const from = (days: number) => writeFileSync(file, JSON.stringify({ ...saved, savedAt: Date.now() - days * 86_400_000 }));
+    from(29);
+    await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain(SIGNED_IN));
+    expect(Date.now() - JSON.parse(readFileSync(file, "utf8")).savedAt).toBeLessThan(60_000);
+    from(31);
+    await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain("Cookies: theme=dark"));
+    writeFileSync(file, "{ broken");
+    await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain("Cookies: theme=dark"));
+  }, T);
+
+  it("never undo what the site does to a cookie", async () => {
+    let n = 0;
+    let old = 0;
+    const app = createServer((req, res) => {
+      const now = /s=(\d+)/.exec(req.headers.cookie ?? "")?.[1];
+      if (req.url === "/next" && Number(now ?? 0) !== n) old++;
+      if (req.url === "/next") return void res.writeHead(200, { "set-cookie": `s=${++n}` }).end();
+      if (req.url === "/out") return void res.writeHead(200, { "set-cookie": "s=; Max-Age=0" }).end();
+      res.writeHead(200, { "content-type": "text/html" }).end(`<p>Session ${now ?? "none"}</p><script>window.go = async () => { const end = Date.now() + 4000; while (Date.now() < end) await fetch("/next") }; go()</script>`);
     });
-    await using(dir, async (_s, b) => {
-      await sleep(600);
-      const e = await ends(b);
-      expect(e.sess).toBeGreaterThan(29.9);
-      expect(e.theme).toBeLessThanOrEqual(theme);
-    });
+    await new Promise<void>((r) => app.listen(0, r));
+    const url = `http://localhost:${(app.address() as { port: number }).port}/`;
+    try {
+      const b = new ManagedBrowser(undefined, undefined, { profileDir: dir, keepEveryMs: 5 });
+      const s = new ReflectSession(b);
+      await s.snapshot({ url });
+      await sleep(4500);
+      expect(n).toBeGreaterThan(500);
+      expect(old).toBe(0);
+      await s.snapshot({ url: `${url}out` });
+      await b.stop();
+      await using(dir, async (s2) => expect((await s2.snapshot({ url: `${url}see` })).ir).toContain("Session none"));
+    } finally {
+      app.closeAllConnections();
+      app.close();
+    }
   }, T);
 
   it.skipIf(process.platform === "win32")("are taken over from a killed server even while its browser downloads", async () => {

@@ -128,12 +128,12 @@ UIR_PROFILE_DIR=~/.ui-reflect/work node packages/mcp-server/dist/cli.js login ht
 
 Then give the MCP server the same `UIR_PROFILE_DIR`. Cookies, local storage and
 the like are kept. Cookies that a site means to end with the browser are kept for
-30 days after it was last used. Delete the folder to sign out everywhere.
+30 days after the folder was last used. Delete the folder to sign out everywhere.
 
 - **An agent can do whatever the saved account can**, and a page it reads may try
   to talk it into something. Use a test account, or one with few rights, and one
-  folder per project. The folder holds live logins: it is readable by you only and
-  has a `.gitignore`, but do not share it.
+  folder per project. The folder holds live logins, some of them not encrypted: it
+  is readable by you only and has a `.gitignore`, but do not share or back it up.
 - One server at a time can use a folder. A second one starts signed out and says
   so. Close the MCP client before running `login`.
 - Chrome writes a new login to disk within half a minute. One made just before a
