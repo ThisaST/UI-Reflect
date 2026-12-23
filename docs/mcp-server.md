@@ -72,6 +72,21 @@ by the page. A new tab becomes the current one; when it closes, its opener does.
 7. Uploads: real path inside `UIR_UPLOAD_DIR` (default cwd), no hidden files, and
    off entirely when that folder is `/`, the home folder or anything above it.
    No folders: Chrome would add their hidden files.
+8. Downloads (`downloads.ts`): Chrome writes to a random name in our own folder; a
+   finished file is moved to a cleaned name that did not exist. 500 MB a file,
+   5 GB and 500 files a session. Never set on a browser we attached to: it would
+   redirect that person's own downloads.
+9. Saved logins (`profile.ts`) are opt-in, in a folder we made (marker file) with
+   mode 0700. Passwords are typed by a person in `login`, never by an agent.
+
+## Kept profiles
+
+- Chrome drops cookies without an end date when it closes. On `stop` they get one,
+  30 days on, so Chrome stores them itself; no copy is written anywhere else.
+- One browser per folder. `ui-reflect.lock` holds the server's pid and is renewed
+  every 5 s, so neither a crash nor a reused pid blocks the folder. The browser of
+  a server that was killed is closed first, by the address in `DevToolsActivePort`.
+- If the folder is taken, the server starts signed out and says so in `note`.
 
 ## Shutdown
 

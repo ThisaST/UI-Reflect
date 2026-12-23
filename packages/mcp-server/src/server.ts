@@ -62,7 +62,7 @@ export function buildServer(session: ReflectSession): McpServer {
     "act",
     "Do one thing with real mouse or keyboard input, wait for the page to react, and return what happened: `changes` " +
       "(+ new, ~ changed, - removed lines) or the whole `page` after a navigation, plus `events` (dialogs, console errors, " +
-      "failed requests). No separate snapshot is needed afterwards. If it could not be done (disabled, covered, gone) it is an error that says why. " +
+      "failed requests, downloaded files with their path). No separate snapshot is needed afterwards. If it could not be done (disabled, covered, gone) it is an error that says why. " +
       "type replaces the field's content; on a dropdown (`sel`) give the option's label, on dates YYYY-MM-DD. " +
       "key presses `text` such as Enter, Escape, Shift+Tab, Control+a. submit focuses the id and presses Enter. " +
       "scroll takes up/down/top/bottom, or none to bring the id into view.",
@@ -133,7 +133,7 @@ export function buildServer(session: ReflectSession): McpServer {
   server.tool(
     "browser",
     "back, forward, reload; tabs (list), select_tab and close_tab with `n`; resize with width, height or dark; " +
-      "problems (console errors and failed requests so far); screenshot (of `id`, or the window) for what text cannot show.",
+      "problems (console errors, failed requests and downloads so far); screenshot (of `id`, or the window) for what text cannot show.",
     {
       op: z.enum(["back", "forward", "reload", "tabs", "select_tab", "close_tab", "resize", "problems", "screenshot"]),
       n: z.number().int().positive().optional(),

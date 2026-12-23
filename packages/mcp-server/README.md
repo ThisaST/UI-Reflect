@@ -40,7 +40,7 @@ All seven definitions together cost an agent about 1,500 tokens.
 navigation, or a change too big to list, `page` has the whole page instead.
 `earlier` has what the page had already changed by itself before the action.
 `events` lists dialogs, console errors, uncaught exceptions, failed requests and
-downloads. `stillLoading` counts requests that had not finished.
+downloaded files with the path they were saved to. `stillLoading` counts requests that had not finished.
 
 An action that could not happen is an **error that says why**, never a quiet
 `ok`: the element is disabled, gone, covered (by which `#id`), not a text field,
@@ -90,7 +90,10 @@ contrast where the background is an image or gradient.
 5. `file:`, `chrome:` and `javascript:` urls are refused.
 6. Uploads only come from one folder, never through a link out of it, and never
    hidden files such as `.env`, and never whole folders.
-7. The managed browser uses a throwaway profile: none of your logins or cookies.
+7. The managed browser uses a throwaway profile: none of your logins or cookies,
+   unless you set `UIR_PROFILE_DIR` (see [Saved logins](#saved-logins)).
+8. A page cannot choose where a download goes, replace a file, or keep one over
+   500 MB. The content is still the page's: treat it as untrusted.
 
 ## Run it
 
@@ -109,12 +112,48 @@ It starts its own headless Chrome, and starts it again if it dies.
 | `UIR_HEADLESS=0` | Show the browser |
 | `UIR_ALLOW_FILE=1` | Allow `file:` urls |
 | `UIR_UPLOAD_DIR` | Folder uploads may come from (default: the working directory) |
+| `UIR_PROFILE_DIR` | Keep logins in this folder. Not with `UIR_CHROME_PORT` |
+| `UIR_DOWNLOAD_DIR` | Keep downloads in this folder (default: a temporary one) |
+
+## Saved logins
+
+By default the browser starts signed out every time. To stay signed in, sign in
+once by hand, in a visible browser, so that no agent handles the password:
+
+```bash
+UIR_PROFILE_DIR=~/.ui-reflect/work node packages/mcp-server/dist/cli.js login https://app.example.com
+```
+
+(Once published: `npx -y @ui-reflect/mcp-server login <url>`.)
+
+Then give the MCP server the same `UIR_PROFILE_DIR`. Cookies, local storage and
+the like are kept. Cookies that a site means to end with the browser are kept for
+30 days after it was last used. Delete the folder to sign out everywhere.
+
+- **An agent can do whatever the saved account can**, and a page it reads may try
+  to talk it into something. Use a test account, or one with few rights, and one
+  folder per project. The folder holds live logins: it is readable by you only and
+  has a `.gitignore`, but do not share it.
+- One server at a time can use a folder. A second one starts signed out and says
+  so. Close the MCP client before running `login`.
+- If the server is killed rather than closed, the logins that should end with the
+  browser may be lost.
+- Some sites, Google among them, may refuse to sign in here. Your everyday Chrome
+  profile cannot be used; to use a browser you are signed in to, attach to it with
+  `UIR_CHROME_PORT`.
+
+## Downloads
+
+A file the page downloads is saved, and `events` says where:
+`downloaded 1.2 kB to /tmp/uir-downloads-…/report.csv`. An action waits up to 10 s
+for its file; one that takes longer is reported again when it is done. The
+temporary folder is removed when the server stops; set `UIR_DOWNLOAD_DIR` to keep
+files. When attached to a running browser, files go where that browser puts them.
 
 ## Limits
 
 - Canvas and WebGL content has no text form; use `browser` with op `screenshot`.
-- Downloads are reported, not saved.
-- No request mocking, saved logins or video. Playwright MCP and agent-browser have those.
+- No request mocking or video. Playwright MCP and agent-browser have those.
 - `type` enters the text in one go, then presses its last key. A page that
   handles each key by itself (a terminal, a game) needs `key`.
 - At most 40 frames are read; the result says if some were left out.

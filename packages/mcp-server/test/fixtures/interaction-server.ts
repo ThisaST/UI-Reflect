@@ -36,6 +36,19 @@ export async function startFixtureServer(extra: Record<string, string> = {}): Pr
     }
     if (u.pathname === "/slow") return void setTimeout(() => res.end("ok"), Number(u.searchParams.get("ms") ?? 500));
     if (u.pathname === "/never") return; // a response that never comes
+    if (u.pathname === "/file") {
+      // A download: its name, how slowly it comes, and whether it breaks off.
+      const q = u.searchParams;
+      // Chrome calls it a download only once it has seen enough of it.
+      const fill = Number(q.get("fill") ?? 0);
+      const name = q.get("name") ?? "report.csv";
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": q.get("length") ?? 8 + fill, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}` });
+      res.write("x".repeat(fill) + "a,b\n");
+      if (q.has("break")) return void setTimeout(() => res.destroy(), 200);
+      return void setTimeout(() => res.end("1,2\n"), Number(q.get("ms") ?? 0));
+    }
+    if (u.pathname === "/login") return void res.writeHead(302, { "set-cookie": ["sess=ada; HttpOnly; SameSite=Lax", "theme=dark; Max-Age=9999"], location: "/me" }).end();
+    if (u.pathname === "/me") return void html(page(id, `<p>Cookies: ${(req.headers.cookie ?? "none").split("; ").sort().join(" ")}</p><p id=ls></p><script>ls.textContent = "Stored: " + localStorage.who; localStorage.who = "ada"</script>`));
     if (u.pathname === "/fail") return void res.writeHead(500).end("no");
     if (u.pathname === "/inner") return void html(page(id, `<button onclick="rec('hit')">Go</button>`));
     if (u.pathname === "/done") {
