@@ -12,21 +12,16 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connectCDP } from "@ui-reflect/reflect-web/node";
+import { alive, devToolsAddress, openProfile, type Profile, ProfileInUseError } from "./profile.js";
 
 /** Prefix for the throwaway browser profile dirs we create. */
 const PROFILE_PREFIX = "uir-profile-";
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM"; // someone else's, but running
-  }
-}
+/** And for the folders downloads go to when none is set. */
+export const DOWNLOADS_PREFIX = "uir-downloads-";
 
 /**
  * Best-effort removal of stale managed-browser profile dirs left behind by prior
@@ -46,10 +41,11 @@ export function sweepStaleProfiles(maxAgeMs = 10 * 60 * 1000): void {
   }
   const now = Date.now();
   for (const name of entries) {
-    if (!name.startsWith(PROFILE_PREFIX)) continue;
+    const prefix = [PROFILE_PREFIX, DOWNLOADS_PREFIX].find((p) => name.startsWith(p));
+    if (!prefix) continue;
     const dir = join(root, name);
     try {
-      const pid = /^\d+(?=-)/.exec(name.slice(PROFILE_PREFIX.length))?.[0];
+      const pid = /^\d+(?=-)/.exec(name.slice(prefix.length))?.[0];
       if (pid && alive(Number(pid))) continue;
       if (now - statSync(dir).mtimeMs < (pid ? maxAgeMs : Math.max(maxAgeMs, 24 * 60 * 60 * 1000))) continue;
       rmSync(dir, { recursive: true, force: true });
@@ -88,12 +84,23 @@ function resolveBinary(): string {
   );
 }
 
+export interface LaunchOptions {
+  /** Keep the profile, with its logins, in this folder. Default: a throwaway one. */
+  profileDir?: string;
+  /** Default: what UIR_HEADLESS says. */
+  headless?: boolean;
+}
+
 export interface LaunchedBrowser {
   /** The chosen remote-debugging port. */
   port: number;
+  /** Its DevTools address. */
+  target: string;
   pid: number | undefined;
-  /** Terminate the managed browser. */
-  close: () => Promise<void>;
+  /** The kept profile, if it has one. */
+  profile?: Profile;
+  /** Terminate the managed browser; `now` when it does not answer anyway. */
+  close: (now?: boolean) => Promise<void>;
 }
 
 /** True unless UIR_HEADLESS is explicitly "0"/"false". */
@@ -109,18 +116,20 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  * Letting Chrome choose means two servers starting together can never be handed
  * the same port, and so never drive each other's browser.
  */
-async function devToolsPort(userDataDir: string, exited: () => number | null, timeoutMs = 20000): Promise<number> {
+async function devToolsPort(userDataDir: string, exited: () => number | null, kept: boolean, timeoutMs = 20000): Promise<{ port: number; target: string }> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const port = Number(readFileSync(join(userDataDir, "DevToolsActivePort"), "utf8").split("\n")[0]);
-      if (port > 0 && (await fetch(`http://127.0.0.1:${port}/json/version`)).ok) return port;
+      const at = devToolsAddress(userDataDir);
+      if (at && (await fetch(`http://127.0.0.1:${at.port}/json/version`, { signal: AbortSignal.timeout(2000) })).ok) return at;
     } catch {
       // not up yet
     }
     // On Windows the started process is a stub that exits 0 at once; anything
     // else means Chrome refused to run.
     const code = exited();
+    // Chrome allows one browser per profile: a second one refuses, or hands over to the first and ends.
+    if (kept && (code === 21 || (code === 0 && process.platform !== "win32"))) throw new ProfileInUseError();
     if (code) {
       const root = process.getuid?.() === 0;
       throw new Error(
@@ -140,12 +149,13 @@ process.on("exit", () => {
 });
 
 /** Launch a managed browser and resolve once its DevTools endpoint answers. */
-export async function launchBrowser(): Promise<LaunchedBrowser> {
+export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedBrowser> {
   const bin = resolveBinary();
-  const userDataDir = mkdtempSync(join(tmpdir(), `${PROFILE_PREFIX}${process.pid}-`));
+  const kept = opts.profileDir ? await openProfile(opts.profileDir) : undefined;
+  const userDataDir = kept?.dir ?? mkdtempSync(join(tmpdir(), `${PROFILE_PREFIX}${process.pid}-`));
 
   const args = [
-    headless() ? "--headless=new" : "",
+    (opts.headless ?? headless()) ? "--headless=new" : "",
     "--disable-gpu",
     // Headless Chrome's own default is under 800 px wide, where many sites
     // switch to their tablet layout and hide the navigation.
@@ -159,6 +169,7 @@ export async function launchBrowser(): Promise<LaunchedBrowser> {
     // Containers often have a tiny /dev/shm, which crashes tabs.
     process.platform === "linux" ? "--disable-dev-shm-usage" : "",
     "--remote-debugging-port=0",
+    "--hide-crash-restore-bubble",
     `--user-data-dir=${userDataDir}`,
     ...(process.env.UIR_CHROME_ARGS?.split(/\s+/) ?? []),
     "about:blank",
@@ -168,7 +179,12 @@ export async function launchBrowser(): Promise<LaunchedBrowser> {
   // keeps running, so `child.kill()` is unreliable — the PRIMARY shutdown path
   // is CDP `Browser.close` (see managed-browser.ts). `child.kill()` here is only
   // a best-effort backstop for the non-CDP error paths.
-  const child: ChildProcess = spawn(bin, args, { stdio: "ignore" });
+  const child: ChildProcess = spawn(bin, args, {
+    stdio: "ignore",
+    // Ctrl+C in a terminal goes to the whole group. Chrome would end at once,
+    // before the logins are saved.
+    detached: !!kept && process.platform !== "win32",
+  });
   running.add(child);
   let code: number | null = null;
   const gone = new Promise<void>((r) => {
@@ -185,17 +201,20 @@ export async function launchBrowser(): Promise<LaunchedBrowser> {
   });
   child.unref?.();
 
-  const close = async (): Promise<void> => {
+  const close = async (now = false): Promise<void> => {
+    // It was asked to close: let it finish writing the logins.
+    if (kept && !now) await Promise.race([gone, sleep(1000)]);
     if (code === null) {
-      child.kill();
+      child.kill(now ? "SIGKILL" : undefined);
       // It writes to its profile until it is gone, so the folder cannot be
       // removed before that.
-      await Promise.race([gone, sleep(2000)]);
+      await Promise.race([gone, sleep(1000)]);
       if (code === null) {
         child.kill("SIGKILL");
         await Promise.race([gone, sleep(1000)]);
       }
     }
+    if (kept) return kept.release();
     // Always remove the throwaway profile dir so it can't accumulate in tmp.
     try {
       rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -206,7 +225,17 @@ export async function launchBrowser(): Promise<LaunchedBrowser> {
   };
 
   try {
-    return { port: await devToolsPort(userDataDir, () => code), pid: child.pid, close };
+    const at = await devToolsPort(userDataDir, () => code, !!kept);
+    if (kept) {
+      const back = async () => {
+        const conn = await connectCDP({ host: "127.0.0.1", ...at });
+        await kept.restore(conn.transport, at.target);
+        await conn.close();
+      };
+      const late = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Chrome started but does not answer")), 10_000).unref());
+      await Promise.race([back(), late]);
+    }
+    return { ...at, pid: child.pid, profile: kept, close };
   } catch (e) {
     await close();
     throw e;

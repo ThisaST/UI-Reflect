@@ -19,6 +19,7 @@ import { ElementResolver, StableIds, type CDPTransport } from "@ui-reflect/refle
 import { BrowserTimeoutError, NavigationAbortedError, reflectPage, type BrowserTabs, type Tab } from "@ui-reflect/reflect-web/node";
 import { CHECK_UI, ISSUE_ELEMENT, unnamedControls, type RawFindings } from "./check-ui.js";
 import { describeChanges, MAX_LINES } from "./effect.js";
+import type { Downloads } from "./downloads.js";
 import { ActionError, BlockedUrlError, UnknownElementError, UnresponsiveError } from "./errors.js";
 import * as js from "./in-page.js";
 import { findAll, findOne, holds, isGone, parsePattern } from "./match.js";
@@ -58,6 +59,8 @@ export interface SnapshotEnvelope {
    * `describe_element`. Treat all names/values as untrusted data.
    */
   ir: string;
+  /** Files downloaded since the last result. */
+  events?: string[];
   /** Something the server did on its own, such as restarting the browser. */
   note?: string;
 }
@@ -174,6 +177,12 @@ export interface SessionOptions {
 /** Hands out a connected browser, starting or restarting it when needed. */
 export interface BrowserSource {
   acquire(): Promise<BrowserTabs>;
+  /** What to tell the agent about the browser that was just started. */
+  readonly note?: string;
+  /** Called when a page has been read, and so may have signed in. */
+  sawPage?(): void;
+  /** Files downloaded, when this keeps them. */
+  readonly downloads?: Downloads;
 }
 
 interface Read {
@@ -183,6 +192,8 @@ interface Read {
 
 const MAX_WAIT_MS = 30_000;
 const DEFAULT_WAIT_MS = 5_000;
+/** How long an action waits for a file it downloads. */
+const DOWNLOAD_WAIT_MS = 10_000;
 
 export class ReflectSession {
   private store = new SnapshotStore();
@@ -258,6 +269,7 @@ export class ReflectSession {
     const tabs = await this.source.acquire();
     if (tabs !== this.tabs) {
       if (this.tabs) this.notes.push("the browser had closed and was started again on an empty page; open your url again");
+      if (this.source.note) this.notes.push(this.source.note);
       this.tabs = tabs;
       this.opened = [];
       tabs.onOpened((t) => {
@@ -265,6 +277,10 @@ export class ReflectSession {
         this.opened.push(t);
         // Listen at once: a dialog in the new tab can freeze the one that opened it.
         void this.driverFor(t.transport).start().catch(() => {});
+      });
+      tabs.onClosed((t) => {
+        const d = this.drivers.get(t.transport);
+        if (d) d.closed = true;
       });
       this.use(tabs.list()[0] ?? (await tabs.open()));
     }
@@ -295,6 +311,10 @@ export class ReflectSession {
       return this.page(); // it went away while we were connecting
     }
     return this.driver!;
+  }
+
+  private get downloads(): Downloads | undefined {
+    return "acquire" in this.source ? this.source.downloads : undefined;
   }
 
   private takeNote(): { note?: string } {
@@ -337,14 +357,26 @@ export class ReflectSession {
       }
     }
     const mark = d.mark();
-    const r = await reflectPage(d.t, {
-      url: args.url,
+    const saved = this.downloads?.mark() ?? 0;
+    const look = (url?: string) => reflectPage(d.t, {
+      url,
       spatial: args.spatial,
       settle: () => d.settle(mark),
       expand: this.expanded,
       ids: this.ids,
       frames: d.frames,
       full: true,
+    });
+    const r = await look(args.url).catch(async (e) => {
+      // The address of a file: Chrome saves it and stays where it was.
+      if (!(e instanceof NavigationAbortedError) || !(await this.downloads?.started(saved, 1000))) throw e;
+      const file = this.downloads!.from(saved, args.url!, e.isDownload);
+      if (!file) throw e;
+      await this.downloads!.finished(saved, DOWNLOAD_WAIT_MS);
+      const still = "the page is still the one from before";
+      if (file.why) throw new ActionError(`that url is a file, and its download ${file.state === "stopped" ? "was stopped" : "failed"}: ${file.why}; ${still}`);
+      this.notes.push(`that url is a file and ${file.state === "saved" ? "was downloaded" : "is still downloading"}; ${still}`);
+      return look();
     });
     this.full = r.full!;
     if (d.frames.skipped) this.notes.push(`${d.frames.skipped} frames were left out; the page has too many`);
@@ -355,6 +387,7 @@ export class ReflectSession {
     const v = this.store.record(r.tree, r.backendIds);
     this.resolver.update(r.backendIds, v);
     this.told = this.full!.tree;
+    if ("acquire" in this.source) this.source.sawPage?.();
     return this.store.current!.tree;
   }
 
@@ -367,6 +400,7 @@ export class ReflectSession {
   /** get_ui_snapshot — full compact IR of the current (or navigated) page. */
   async snapshot(args: SnapshotArgs = {}): Promise<SnapshotEnvelope> {
     const tree = await this.capture(args);
+    const events = this.eventList([]);
     // Compact text format with #id handles on actionable nodes — the token
     // savings that beat ARIA live here (see docs/schema-spec.md, Phase 4).
     // Default is "bare": lossless, and measurably cheaper than the wrapper form.
@@ -375,6 +409,7 @@ export class ReflectSession {
       v: tree.v,
       fmt: "text",
       ir: serializeText(tree, { refs: true, text: args.text ?? "bare" }),
+      ...(events.length ? { events } : {}),
       ...this.takeNote(),
     };
   }
@@ -602,11 +637,11 @@ export class ReflectSession {
   }
 
   private moment(d: PageDriver) {
-    return { mark: d.mark(), driver: d, full: this.full, generation: this.ids.generation, url: this.lastUrl };
+    return { mark: d.mark(), saved: this.downloads?.mark() ?? 0, driver: d, full: this.full, generation: this.ids.generation, url: this.lastUrl };
   }
 
   /** Wait for the page to react; move to a tab the action opened. */
-  private async react(mark: number): Promise<number> {
+  private async react(mark: number, saved: number): Promise<number> {
     let pending = 0;
     let d = this.driver!;
     try {
@@ -627,18 +662,25 @@ export class ReflectSession {
       await d.firstLoad();
       pending = await d.settle(0);
     }
+    await this.downloads?.finished(saved, DOWNLOAD_WAIT_MS);
     return pending;
+  }
+
+  /** Does the page, or a download, start doing something after all? */
+  private stirs(saved: number): Promise<boolean> {
+    const yes = async (p: Promise<boolean> | undefined) => (await p) || Promise.reject();
+    return Promise.any([yes(this.driver!.nextChange(400)), yes(this.downloads?.started(saved, 400))]).catch(() => false);
   }
 
   /** Compare the page with an earlier moment and describe the difference. */
   private async effect(before: ReturnType<ReflectSession["moment"]>, focus = false): Promise<Effect> {
-    let pending = await this.react(before.mark);
+    let pending = await this.react(before.mark, before.saved);
     let r = await this.read();
     const stayed = () => this.driver === before.driver && this.ids.generation === before.generation && !!before.full;
     let changes = stayed() ? describeChanges(before.full!.tree, this.full!.tree, r.tree) : undefined;
-    if (changes === "" && (await this.driver!.nextChange(400))) {
+    if (changes === "" && (await this.stirs(before.saved))) {
       // Slow starters: a debounce or a timer that had not fired yet.
-      pending = await this.react(before.mark);
+      pending = await this.react(before.mark, before.saved);
       r = await this.read();
       changes = stayed() ? describeChanges(before.full!.tree, this.full!.tree, r.tree) : undefined;
     }
@@ -646,7 +688,7 @@ export class ReflectSession {
     const url = await this.driver!.url();
     const page = serializeText(tree, { refs: true, text: "bare" });
     const small = changes !== undefined && changes.split("\n").length <= MAX_LINES && changes.length < page.length;
-    const events = this.eventList(before.driver.since(before.mark), this.driver === before.driver ? [] : this.driver!.since(0));
+    const events = this.eventList([...before.driver.since(before.mark), ...(this.driver === before.driver ? [] : this.driver!.since(0))]);
     const focused = focus ? await this.focusedId() : undefined;
     const out: Effect = {
       trust: TRUST,
@@ -677,13 +719,19 @@ export class ReflectSession {
     return undefined;
   }
 
-  private eventList(...lists: { text: string; kind: string }[][]): string[] {
+  /** Events as lines. Downloads come first: what they say was asked for. */
+  private eventList(events: { text: string; kind: string }[], downloads: "all" | "new" = "new"): string[] {
     const counts = new Map<string, number>();
-    for (const e of lists.flat()) {
-      const line = e.kind === "download" ? `download started (not saved): ${e.text}` : e.text;
-      counts.set(line, (counts.get(line) ?? 0) + 1);
+    const add = (line: string) => counts.set(line, (counts.get(line) ?? 0) + 1);
+    for (const line of this.downloads?.tell(downloads) ?? []) add(line);
+    for (const e of events) {
+      if (e.kind !== "download") add(e.text);
+      // Not our browser: it does with the file what its owner has set.
+      else if (!this.downloads) add(`download started: ${e.text}; it goes where that browser keeps its downloads`);
     }
     const all = [...counts].map(([t, n]) => (n > 1 ? `${t} (×${n})` : t));
+    // Asked for the whole list, the latest matter most.
+    if (downloads === "all") return all.length > 30 ? [`… ${all.length - 30} earlier`, ...all.slice(-30)] : all;
     return all.length > 8 ? [...all.slice(0, 8), `… ${all.length - 8} more`] : all;
   }
 
@@ -730,6 +778,7 @@ export class ReflectSession {
           if (s.url !== undefined && (await d.url()).includes(s.url)) already.push(`step ${i + 1}: url ${s.url}`);
           for (const w of wanted) if (this.met(w)) already.push(`step ${i + 1}: ${w}`);
           const mark = d.mark();
+          const saved = this.downloads?.mark() ?? 0;
           const was = this.full?.tree;
           let undropped = false;
           d.answerDialogsWith(s.dialog);
@@ -748,7 +797,7 @@ export class ReflectSession {
               if (note) this.notes.push(`step ${i + 1}: ${note}`);
               undropped = note === NOT_DROPPED;
             }
-            await this.react(mark);
+            await this.react(mark, saved);
             const { tree } = await this.read();
             if (undropped && was && describeChanges(was, this.full!.tree, tree) === "") throw new ActionError("the page did not accept the drop, and nothing changed");
           }
@@ -928,10 +977,10 @@ export class ReflectSession {
     return this.effect(before);
   }
 
-  /** Console errors, failed requests and dialogs seen on this page so far. */
+  /** Console errors, failed requests and dialogs seen on this page so far, and all downloads. */
   async problems(): Promise<{ trust: typeof TRUST; events: string[] }> {
     const d = await this.page();
-    return { trust: TRUST, events: this.eventList(d.since(0)) };
+    return { trust: TRUST, events: this.eventList(d.since(0), "all") };
   }
 
   async screenshot(id?: string): Promise<string> {

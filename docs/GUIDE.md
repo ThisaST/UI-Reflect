@@ -454,6 +454,8 @@ Read by the MCP server / managed browser:
 | `UIR_CHROME_ARGS` | Extra Chrome flags, such as `--no-sandbox` in a container that runs as root | none |
 | `UIR_ALLOW_FILE` | Set to `1` to allow `file:` urls | off |
 | `UIR_UPLOAD_DIR` | Folder uploads may come from | working directory |
+| `UIR_PROFILE_DIR` | Keep logins in this folder; sign in with `ui-reflect-mcp login <url>` ([how](../packages/mcp-server/README.md#saved-logins)) | signed out every time |
+| `UIR_DOWNLOAD_DIR` | Keep downloaded files in this folder | temporary, removed on exit |
 | `UIR_HEADLESS` | Set to `0`/`false` to launch a **visible** browser (watch the agent drive it) | headless |
 
 ### 4.9 Boundaries & limitations
@@ -469,7 +471,7 @@ Read by the MCP server / managed browser:
   `onOpaqueRegion` hook where a vision parser could plug in later (not built).
 - **Virtualized lists** show only rendered rows, annotated `(virtualized, N of M)`
   — never claimed complete.
-- Downloads are reported but not saved. There is no request mocking or saved login.
+- There is no request mocking.
 
 ---
 

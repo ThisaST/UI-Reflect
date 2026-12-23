@@ -96,7 +96,8 @@ Inspector). It **launches its own headless browser** — no manual browser step.
    }
    ```
    (Set `UIR_HEADLESS=0` to watch the browser; `UIR_CHROME_PORT` to attach to your
-   own running browser instead of launching one.)
+   own running browser instead of launching one; `UIR_PROFILE_DIR` to
+   [stay signed in](packages/mcp-server/README.md#saved-logins).)
 3. Ask an agent things like:
    - *"Open example.com, find the pricing link, tell me the cheapest plan."*
    - *"Fill the signup form with test data and submit it; confirm it worked."*
