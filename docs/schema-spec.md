@@ -59,6 +59,7 @@ Only emit `aff` when the node is actionable — pure text/images omit it.
 
 1. Omit any field at its default: `src:"ax"`, `state` when all defaults, `aff` on non-actionable nodes, `ch` when empty.
 2. Drop nodes with role `generic`/`none`, or nameless `grp`/`txt`, that have no name, no affordances, no state, and exactly ≤1 child — reparent the child (wrapper collapse). Apply recursively. (Nameless `txt` = empty paragraph/inline wrappers that real pages emit, e.g. example.com.)
+   A pressable `generic`/`grp`/`txt` without a name whose only child is a text takes that text as its name.
 3. Drop invisible nodes (zero-area bbox or `aria-hidden`) EXCEPT when they hold form state.
 4. Deduplicate repeated siblings: for lists >10 visually-identical items, emit the first 3 fully plus `{id, role:"itm", name:"…×47 more"}` sentinel. The full list stays fetchable via `describe_element`.
 5. `name` truncation at 80 chars; `val` at 40. Full text via `describe_element`.

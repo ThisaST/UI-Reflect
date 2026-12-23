@@ -358,3 +358,10 @@ describe("serializeText — collapse sentinels always carry a handle", () => {
     expect(out).not.toMatch(/^\s*row #/m);
   });
 });
+
+describe("serializeText — text that can be pressed", () => {
+  const t: UITree = { v: 1, root: "root", nodes: [{ id: "root", role: "doc", ch: ["a", "b"] }, { id: "a", role: "txt", name: "Delete", aff: ["c"] }, { id: "b", role: "txt", name: "x".repeat(300) }] };
+  it("keeps its handle in every mode", () => {
+    for (const text of ["full", "bare", "outline"] as const) expect(serializeText(t, { refs: true, text })).toContain('txt "Delete" [c] #a');
+  });
+});

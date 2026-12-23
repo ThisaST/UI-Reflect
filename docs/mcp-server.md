@@ -37,6 +37,18 @@ versions, effects) → `PageDriver` (one tab: input, waiting, events) → CDP.
    is all the target consists of (`<li role=tab><a>`), it is pressed and the result
    says so.
 
+Learnt on live sites, each with a test in `test/real-sites.live.test.ts`:
+
+- **Keys carry no `nativeVirtualKeyCode`.** With one, Chrome passes a key the page
+  leaves unused to its own menus; on macOS a plain Escape opened "About Chrome".
+  A tab showing the browser's own pages is closed, never followed.
+- **A field under its own placeholder** (Vuetify, Element Plus) or too small to see
+  (react-select) is pressed through the box around it, if that box holds no other
+  control and is not much larger. If the field does not react, a note says so.
+- **`*` is a wildcard in plain words too.** Read literally, `gone: ["Loading*"]`
+  was true of every page.
+- **`inp` also fits a combobox that takes text**, since fields turn into one in use.
+
 ## Effects
 
 After an action the driver waits for: the page load if one began, requests
@@ -47,6 +59,10 @@ at most 3 s, or 10 s for a load. If nothing changed it gives the page another
 Changes are computed on the unfolded tree, so a change inside a `…×N more` part
 is reported, and a move to another list counts as one. More than 60 lines, or more text than the page itself, is replaced
 by the page. A new tab becomes the current one; when it closes, its opener does.
+
+A dialog hides the page behind it, so closing one brings all of it back. When the
+page is again close to one of the last six views the agent was shown, `changes`
+lists only the difference from that view and `note` names its version.
 
 ## Ids and versions
 

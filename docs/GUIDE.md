@@ -284,7 +284,7 @@ prompt-injection defense). Concretely:
 
 ### 4.1 Prerequisites & build
 
-- **Node ≥ 22**, **pnpm**, and a Chromium-based browser
+- **Node ≥ 24**, **pnpm**, and a Chromium-based browser
   (Chrome or Edge) installed.
 
 ```bash

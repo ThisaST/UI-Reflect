@@ -6,6 +6,7 @@
  * (spatial only) gather geometry + viewport → reflectAXTree.
  */
 
+import { findClickables } from "./clickables.js";
 import type { FrameTracker } from "./frames.js";
 import { reflectAXTree, type ReflectResult } from "../reflect.js";
 import type { StableIds } from "../stable-ids.js";
@@ -30,6 +31,8 @@ export interface ReflectPageOptions {
   frames?: FrameTracker;
   /** Also return the tree with every long list written out. */
   full?: boolean;
+  /** Give elements that only a script makes clickable a handle. Needs `frames`. */
+  clickables?: boolean;
 }
 
 export interface ReflectPageResult extends ReflectResult {
@@ -162,6 +165,7 @@ export async function reflectPage(
   let rawAX: AXTreeResult;
   let geometry: Map<number, PxBox> | undefined;
   let viewport: Viewport | undefined;
+  let clickable: Set<number> | undefined;
   // If the page navigates while it is being read, what we hold is the OLD
   // document; numbering it under the new one's ids would mix the two. Re-read.
   for (let attempt = 0; ; attempt++) {
@@ -169,6 +173,7 @@ export async function reflectPage(
     rawAX = opts.frames
       ? await opts.frames.readTree()
       : await t.send<AXTreeResult>("Accessibility.getFullAXTree");
+    if (opts.clickables && opts.frames) clickable = await findClickables(t, opts.frames);
     if (opts.spatial) {
       viewport = await getViewport(t);
       geometry = await gatherGeometry(t, rawAX, opts.frames);
@@ -184,6 +189,7 @@ export async function reflectPage(
     expand: opts.expand,
     ids: opts.ids,
     full: opts.full,
+    clickable,
   });
 
   return { ...result, rawAX };

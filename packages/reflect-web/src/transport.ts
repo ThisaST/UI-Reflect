@@ -97,10 +97,19 @@ export function roleOf(node: AXNode): string {
   return typeof r === "string" && r.length > 0 ? r : "generic";
 }
 
+/**
+ * Text without the characters of icon fonts. They stand for a picture in one
+ * font and for nothing anywhere else, so `btn "\uf007"` reads as an empty name.
+ */
+export function visibleText(s: string): string {
+  const t = s.replace(/\p{Co}/gu, "");
+  return /^\p{Default_Ignorable_Code_Point}*$/u.test(t) ? "" : t;
+}
+
 /** The accessible name, trimmed. */
 export function nameOf(node: AXNode): string {
   const n = node.name?.value;
-  return typeof n === "string" ? n.trim() : "";
+  return typeof n === "string" ? visibleText(n).trim() : "";
 }
 
 /** The current value (for inputs), as a string. */

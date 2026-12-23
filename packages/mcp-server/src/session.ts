@@ -18,7 +18,7 @@ import { sentinelParent, serializeNode, serializeText, type TextMode, type UINod
 import { ElementResolver, StableIds, type CDPTransport } from "@ui-reflect/reflect-web";
 import { BrowserTimeoutError, NavigationAbortedError, reflectPage, type BrowserTabs, type Tab } from "@ui-reflect/reflect-web/node";
 import { CHECK_UI, ISSUE_ELEMENT, unnamedControls, type RawFindings } from "./check-ui.js";
-import { describeChanges, MAX_LINES } from "./effect.js";
+import { describeChanges, worthListing } from "./effect.js";
 import type { Downloads } from "./downloads.js";
 import { ActionError, BlockedUrlError, UnknownElementError, UnresponsiveError } from "./errors.js";
 import * as js from "./in-page.js";
@@ -190,6 +190,10 @@ interface Read {
   backendIds: Map<string, number>;
 }
 
+/** Earlier views of a page to compare with when a dialog closes. */
+const KEEP_TOLD = 6;
+/** Less text than this is simply sent. */
+const WORTH_COMPARING = 500;
 const MAX_WAIT_MS = 30_000;
 const DEFAULT_WAIT_MS = 5_000;
 /** How long an action waits for a file it downloads. */
@@ -209,6 +213,8 @@ export class ReflectSession {
   private full: Read | undefined;
   /** The page as the agent was last shown it. Reads it never saw do not count. */
   private told: UITree | undefined;
+  /** What it was shown before that on this page, oldest first. */
+  private toldBefore: UITree[] = [];
   private lastUrl = "";
 
   private readonly drivers = new WeakMap<CDPTransport, PageDriver>();
@@ -229,6 +235,7 @@ export class ReflectSession {
   /** Everything known about the old page is void. */
   private reset(): void {
     this.told = undefined;
+    this.toldBefore = [];
     this.store.markNavigated();
     this.resolver.invalidateAll();
     this.ids.navigated();
@@ -366,6 +373,7 @@ export class ReflectSession {
       ids: this.ids,
       frames: d.frames,
       full: true,
+      clickables: true,
     });
     const r = await look(args.url).catch(async (e) => {
       // The address of a file: Chrome saves it and stays where it was.
@@ -386,7 +394,8 @@ export class ReflectSession {
   private record(r: Read): UITree {
     const v = this.store.record(r.tree, r.backendIds);
     this.resolver.update(r.backendIds, v);
-    this.told = this.full!.tree;
+    if (this.told) this.toldBefore = [...this.toldBefore, this.told].slice(-KEEP_TOLD);
+    this.told = { ...this.full!.tree, v };
     if ("acquire" in this.source) this.source.sawPage?.();
     return this.store.current!.tree;
   }
@@ -651,8 +660,12 @@ export class ReflectSession {
       if (!this.tabs || (this.tabs.has(this.tab!) && this.tabs.connected)) throw e;
     }
     await this.tabs?.settled();
-    const fresh = this.opened.filter((t) => this.tabs!.has(t)).at(-1);
+    let fresh = this.opened.filter((t) => this.tabs!.has(t)).at(-1);
     this.opened = [];
+    if (fresh?.ours && (await this.isBrowserUi(fresh))) {
+      await this.tabs!.close(fresh);
+      fresh = undefined;
+    }
     if (fresh) {
       this.use(fresh);
       this.notes.push("this opened a new tab, which is now the current one");
@@ -664,6 +677,12 @@ export class ReflectSession {
     }
     await this.downloads?.finished(saved, DOWNLOAD_WAIT_MS);
     return pending;
+  }
+
+  /** Settings and the like: no page opens these, and an agent has no business there. */
+  private async isBrowserUi(tab: Tab): Promise<boolean> {
+    const info = (await this.tabs!.describe()).find((t) => t.targetId === tab.targetId);
+    return /^(chrome|edge|devtools):\/\//.test(info?.url ?? "");
   }
 
   /** Does the page, or a download, start doing something after all? */
@@ -684,10 +703,26 @@ export class ReflectSession {
       r = await this.read();
       changes = stayed() ? describeChanges(before.full!.tree, this.full!.tree, r.tree) : undefined;
     }
+    const known = stayed() ? [...this.toldBefore, ...(this.told ? [this.told] : [])] : [];
     const tree = this.record(r);
     const url = await this.driver!.url();
     const page = serializeText(tree, { refs: true, text: "bare" });
-    const small = changes !== undefined && changes.split("\n").length <= MAX_LINES && changes.length < page.length;
+    const fits = (c: string | undefined) => c !== undefined && worthListing(c, page);
+    let small = fits(changes);
+    const cost = small ? changes!.length : page.length;
+    const cutShort = small && /^\+ *…×/m.test(changes!);
+    if (changes !== undefined && (cutShort || cost > WORTH_COMPARING)) {
+      // A dialog hides the page behind it, so closing one brings everything
+      // back. The agent has read all that: say what differs from then.
+      for (const old of known.reverse()) {
+        const since = describeChanges(old, this.full!.tree, tree);
+        if (!fits(since) || since.length > (cutShort ? cost : cost / 4) || /^\+ *…×/m.test(since)) continue;
+        changes = since;
+        small = true;
+        this.notes.push(`the page is back as you read it in v ${old.v}, with the same ids; changes lists only what differs from that`);
+        break;
+      }
+    }
     const events = this.eventList([...before.driver.since(before.mark), ...(this.driver === before.driver ? [] : this.driver!.since(0))]);
     const focused = focus ? await this.focusedId() : undefined;
     const out: Effect = {
@@ -869,12 +904,15 @@ export class ReflectSession {
       const text = `${n.name ?? ""} ${n.state?.val ?? ""}`.toLowerCase();
       return words.filter((w) => text.includes(w)).length * 2 + (last.role && n.role === last.role ? 1 : 0);
     };
-    return tree.nodes
+    const best = tree.nodes
       .map((n) => ({ n, s: score(n) }))
-      .filter((x) => x.s > 0)
+      .filter((x) => x.s > 0 && x.n.id !== tree.root)
       .sort((a, b) => b.s - a.s)
-      .slice(0, 4)
-      .map((x) => serializeNode(x.n));
+      .map((x) => x.n);
+    const top = best.slice(0, 4);
+    // The right kind of element without a name is often the one that was meant.
+    if (last.role && !top.some((n) => n.role === last.role)) top.push(...best.filter((n) => n.role === last.role && !n.name).slice(0, 2));
+    return top.map((n) => serializeNode(n));
   }
 
   // ---- layout check -----------------------------------------------------------------

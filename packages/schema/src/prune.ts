@@ -101,6 +101,24 @@ function collapseWrappers(tree: UITree): UITree {
   return { ...tree, nodes: tree.nodes.filter((n) => !gone.has(n.id)) };
 }
 
+/**
+ * A pressable wrapper around one text is that text: `generic "Delete" [c]`
+ * instead of a nameless line with "Delete" under it.
+ */
+function hoistOnlyText(tree: UITree): UITree {
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  const gone = new Set<string>();
+  for (const n of tree.nodes) {
+    if (n.name || !isActionable(n) || !(WRAPPER_ROLES.has(n.role) || NAMELESS_WRAPPER_ROLES.has(n.role)) || n.ch?.length !== 1) continue;
+    const c = byId.get(n.ch[0]!);
+    if (c?.role !== "txt" || !c.name || c.ch?.length || isActionable(c) || hasState(c)) continue;
+    n.name = c.name;
+    delete n.ch;
+    gone.add(c.id);
+  }
+  return gone.size === 0 ? tree : { ...tree, nodes: tree.nodes.filter((n) => !gone.has(n.id)) };
+}
+
 /** Two siblings are "identical" for dedup if role, name and affordances match. */
 function sameShape(a: UINode, b: UINode): boolean {
   if (a.role !== b.role) return false;
@@ -336,6 +354,7 @@ export function prune(tree: UITree, opts: PruneOptions = {}): UITree {
   // The passes rewrite child lists in place, so work on copies.
   let t = dropLabelEchoes({ ...tree, nodes: tree.nodes.map((n) => ({ ...n })) });
   t = collapseWrappers(t);
+  t = hoistOnlyText(t);
   t = dropInvisible(t);
   if (!opts.whole) t = clampText(dedupSiblings(t, opts.expand));
   t = dropEmptyChildLists(t);

@@ -123,7 +123,7 @@ function renderLine(n: UINode, depth: number, refs: boolean, mode: TextMode = "f
    * 12 live pages, because text is the majority of a typical snapshot. The
    * root is never bared: it anchors the tree.
    */
-  if (mode !== "full" && depth > 0 && isTextNode(n)) {
+  if (mode !== "full" && depth > 0 && isTextNode(n) && !isActionable(n)) {
     const prose = n.name ? truncate(oneLine(n.name), NAME_MAX) : "";
     if (prose.length > 0 && !LOOKS_LIKE_A_LINE.test(prose)) return indent + prose;
   }
@@ -285,7 +285,7 @@ export function serializeText(tree: UITree, opts: SerializeTextOptions = {}): st
     let chars = 0;
     for (const cid of n.ch ?? []) {
       const c = byId.get(cid);
-      if (!c || !isTextNode(c)) continue;
+      if (!c || !isTextNode(c) || isActionable(c)) continue;
       kids.push(c);
       chars += (c.name ?? "").trim().length;
     }

@@ -106,6 +106,11 @@ export class FrameTracker {
     return frame.index * STRIDE + backendNodeId;
   }
 
+  /** The frames of the last read. */
+  get current(): readonly FrameRef[] {
+    return this.frames;
+  }
+
   get mainFrame(): FrameRef {
     return this.main;
   }

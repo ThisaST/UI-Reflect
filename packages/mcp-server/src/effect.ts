@@ -12,8 +12,16 @@
 
 import { sentinelParent, serializeNode, type UINode, type UITree } from "@ui-reflect/schema";
 
-/** Past this many lines a full page is the better read. */
+/** Past this many lines a full page is the better read, unless it is far longer. */
 export const MAX_LINES = 60;
+/** Past this many it always is. */
+const HARD_LIMIT = 200;
+
+/** Is the list of changes complete, and a better read than the page itself? */
+export function worthListing(changes: string, page: string): boolean {
+  const lines = changes.split("\n").length;
+  return lines <= MAX_LINES ? changes.length < page.length : lines <= HARD_LIMIT && changes.length <= page.length / 4;
+}
 /** Texts alike for this long look alike on a line (80 characters are shown). */
 const SAME_START = 70;
 /** Similar new or removed siblings written out before they are counted instead. */
@@ -112,7 +120,7 @@ export function describeChanges(prev: UITree, next: UITree, shown: UITree): stri
     const ids = see(from, tree, other);
     ids.slice(0, MAX_SIBLINGS).forEach((id) => {
       const n = tree.byId.get(id);
-      if (!n || lines.length > MAX_LINES) return;
+      if (!n || lines.length > HARD_LIMIT) return;
       // Long text the page wrote anew: say where it differs from what it replaced.
       const twin = refs && other && (n.name?.length ?? 0) > SAME_START ? gone.find((g) => g.role === n.role && g.name!.slice(0, SAME_START) === n.name!.slice(0, SAME_START)) : undefined;
       lines.push(mark + "  ".repeat(depth) + (twin ? changed(twin, n) : serializeNode(refs || n.name ? n : { ...n, name: words(n, tree) }, { refs })));
