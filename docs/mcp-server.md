@@ -26,8 +26,10 @@ versions, effects) → `PageDriver` (one tab: input, waiting, events) → CDP.
 4. **Never a false ok.** Every reason an action cannot happen is an
    `ActionError`. Text goes in only after the field is seen to have focus.
 5. **Never hang.** Dialogs are answered as they open. Every CDP command has a
-   timeout. A page that stops answering loses its tab, unless a person opened
-   it; a browser that stops answering is replaced.
+   timeout. A page that missed an answer is asked again: if it was only busy it is
+   kept, otherwise its address is opened once more in a new tab and the note says
+   so. A frame that does not answer is left out without giving up the page. A
+   browser that stops answering is replaced.
 6. **Never on an old reading.** The page is read again before each action and at
    the start of `run_steps`. An id whose role or text is no longer what the agent
    was last shown is refused. A count may differ ("Inbox (3)", "2 items",

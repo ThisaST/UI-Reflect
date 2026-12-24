@@ -80,7 +80,7 @@ export function buildServer(session: ReflectSession): McpServer {
   server.tool(
     "run_steps",
     "Do and check several things in one call; use it whenever you know the next steps. Stops at the first failure and says why. " +
-      "Elements are `#id` or a snapshot line: `btn \"Save\"`, `inp \"Email\"`, with * as wildcard (also for the role), or the words of a text that has no id, and `row \"Ada*\" > btn \"Edit\"` for one inside another. " +
+      "Elements are `#id` or a snapshot line: `btn \"Save\"`, `inp \"Email\"`, with * as wildcard (also for the role), or the words of a text that has no id, and `row \"*Ada*Admin*\" > btn \"Edit\"` for one inside another. " +
       "`expect` and `gone` wait until true: a line as above, optionally with a state (`btn \"Save\" [disabled]`, also enabled, checked, unchecked, selected, expanded), " +
       "a value (`inp \"Qty\": 3`), a count (`row \"*\" x25`), or plain words that must appear. " +
       "`already` in the result lists checks that were true before their step, so prove nothing. " +
@@ -109,8 +109,8 @@ export function buildServer(session: ReflectSession): McpServer {
 
   server.tool(
     "check_ui",
-    "Find visual bugs without a screenshot: sideways scrolling, cut-off, overflowing or overlapping text, covered or overlapping controls, " +
-      "low contrast, broken images, small targets, unnamed controls. Give `widths` such as [375, 768, 1280] to test responsive layouts.",
+    "Find visual bugs without a screenshot: sideways scrolling, cut-off, overflowing or overlapping text, covered, overlapping, misaligned, invisible or unreachable controls, " +
+      "low contrast, broken or squashed images, small targets, unnamed controls. Give `widths` such as [375, 768, 1280] to test responsive layouts.",
     { widths: z.array(z.number().int().min(200).max(4000)).max(6).optional() },
     (args) => run(async () => json(await session.check(args.widths))),
   );

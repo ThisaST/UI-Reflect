@@ -2,6 +2,7 @@ import { LOCATE } from "../src/in-page.js";
 import { describe, it, expect } from "vitest";
 import { type UIDiff } from "@ui-reflect/schema";
 import { ReflectSession, UnknownElementError } from "../src/session.js";
+import { withTimeouts } from "../src/page-driver.js";
 import { SnapshotStore } from "../src/snapshot-store.js";
 import { buildServer } from "../src/server.js";
 import { categoryTree, FakeTransport, refFor, shopTreeA, shopTreeB } from "./fake-transport.js";
@@ -11,6 +12,20 @@ function newSession(): { session: ReflectSession; t: FakeTransport } {
   t.axTree = shopTreeA();
   return { session: new ReflectSession(t), t };
 }
+
+describe("commands to a frame", () => {
+  it("fail at once when the frame is removed, and do not count against the page", async () => {
+    const heard: ((p: unknown) => void)[] = [];
+    const late: string[] = [];
+    const t = withTimeouts({ on: (_m, h) => (heard.push(h), () => {}), send: () => new Promise(() => {}) }, 300, (m, sid) => void late.push(`${m} ${sid}`));
+    const inFrame = t.send("A", {}, "s1");
+    const inOther = t.send("B", {}, "s2");
+    heard.forEach((h) => h({ sessionId: "s1" }));
+    await expect(inFrame).rejects.toThrow("the frame was removed");
+    await expect(inOther).rejects.toThrow("a frame in the page has not answered");
+    expect(late).toEqual(["B s2"]);
+  });
+});
 
 describe("get_ui_snapshot", () => {
   it("wraps a compact text IR in the untrusted envelope with #id handles", async () => {

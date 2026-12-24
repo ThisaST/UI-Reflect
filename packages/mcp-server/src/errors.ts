@@ -33,12 +33,14 @@ export class OptionError extends ActionError {
 
 /** The page or the browser stopped answering. */
 export class UnresponsiveError extends ActionError {
-  constructor(method: string, ms: number) {
+  constructor(method: string, ms: number, inFrame = false) {
     super(
       method === "Page.navigate"
         ? `the server did not answer within ${ms / 1000} s; the open page is unchanged`
-        : `the page has not answered for ${ms / 1000} s (${method}); its own script is probably stuck in a loop. ` +
-        "What you did just before may still have taken effect. Open a url with get_ui_snapshot to continue in a fresh tab",
+        : inFrame
+          ? `a frame in the page has not answered for ${ms / 1000} s (${method}) and is left out from now on; the page itself can still be used. What you did just before may still have taken effect`
+          : `the page has not answered for ${ms / 1000} s (${method}); it is very busy, or its own script is stuck in a loop. ` +
+            "What you did just before may still have taken effect. Look again: a page that stays stuck is opened anew",
     );
     this.name = "UnresponsiveError";
   }

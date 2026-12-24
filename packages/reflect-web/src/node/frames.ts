@@ -43,6 +43,8 @@ export class FrameTracker {
   private sessions = new Map<string, { parentSession?: string }>();
   /** Frames left out of the last read because the page has too many. */
   skipped = 0;
+  /** Sessions whose frames stopped answering, and are left out. */
+  readonly mute = new Set<string>();
   private started: Promise<void> | undefined;
   /** Sessions still being set up; a read waits for them. */
   private pending = new Set<Promise<void>>();
@@ -53,6 +55,11 @@ export class FrameTracker {
   /** Run for every frame session that attaches, now or later. */
   onSession(fn: (sessionId: string) => Promise<unknown>): void {
     this.listeners.push(fn);
+  }
+
+  /** Leave out the frames of a session that does not answer. */
+  drop(sessionId: string): void {
+    if (this.sessions.delete(sessionId)) this.mute.add(sessionId);
   }
 
   start(): Promise<void> {
@@ -68,7 +75,9 @@ export class FrameTracker {
       this.pending.add(work);
     });
     this.t.on("Target.detachedFromTarget", (p) => {
-      this.sessions.delete((p as { sessionId: string }).sessionId);
+      const { sessionId } = p as { sessionId: string };
+      this.sessions.delete(sessionId);
+      this.mute.delete(sessionId);
     });
     await this.autoAttach();
   }

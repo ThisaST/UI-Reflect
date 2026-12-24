@@ -73,28 +73,45 @@ export function shortUrl(url: string): string {
 }
 
 /** Fail instead of waiting forever for a page that has stopped answering. */
-export function withTimeouts(t: CDPTransport, ms = COMMAND_TIMEOUT_MS, onTimeout?: (method: string) => void): CDPTransport {
+export function withTimeouts(t: CDPTransport, ms = COMMAND_TIMEOUT_MS, onTimeout?: (method: string, sessionId?: string) => void): CDPTransport {
+  // Chrome never answers what it was asked about a frame that then went away.
+  const waiting = new Map<string, Set<(e: Error) => void>>();
+  t.on("Target.detachedFromTarget", (p) => {
+    const { sessionId } = p as { sessionId: string };
+    for (const fail of waiting.get(sessionId) ?? []) fail(new Error("the frame was removed"));
+    waiting.delete(sessionId);
+  });
   return {
     on: (m, h) => t.on(m, h),
     send: <T>(method: string, params?: Record<string, unknown>, sessionId?: string) =>
       new Promise<T>((resolve, reject) => {
+        const done = () => {
+          clearTimeout(timer);
+          if (sessionId !== undefined) waiting.get(sessionId)?.delete(fail);
+        };
+        const fail = (e: Error) => (done(), reject(e));
         const timer = setTimeout(() => {
-          onTimeout?.(method);
-          reject(new UnresponsiveError(method, ms));
+          onTimeout?.(method, sessionId);
+          fail(new UnresponsiveError(method, ms, sessionId !== undefined));
         }, ms);
-        t.send<T>(method, params, sessionId).then(
-          (v) => (clearTimeout(timer), resolve(v)),
-          (e) => (clearTimeout(timer), reject(e)),
-        );
+        if (sessionId !== undefined) waiting.set(sessionId, (waiting.get(sessionId) ?? new Set()).add(fail));
+        t.send<T>(method, params, sessionId).then((v) => (done(), resolve(v)), fail);
       }),
   };
 }
 
+/** How long a page that missed an answer gets to show that it is back. */
+const PING_MS = 3000;
+
 export class PageDriver {
   readonly t: CDPTransport;
   readonly frames: FrameTracker;
-  /** The page stopped answering or its process died; only a new tab helps. */
+  /** The page is stuck for good or its process died; only a new tab helps. */
   dead = false;
+  /** A command went unanswered. It may have been busy for a while only. */
+  private suspect = false;
+  /** Where the page is, as Chrome last said; known even when it is stuck. */
+  address = "";
   /** The tab was closed; nothing more will happen in it. */
   closed = false;
   private started: Promise<void> | undefined;
@@ -107,18 +124,40 @@ export class PageDriver {
   private chooser: ((backendNodeId: number | undefined, sessionId?: string) => void) | undefined;
   private mouse = { x: 0, y: 0 };
 
-  constructor(transport: CDPTransport, timeoutMs?: number) {
-    this.t = withTimeouts(transport, timeoutMs, (method) => {
-      // A server that never answers is not a stuck page.
-      if (method === "Page.navigate") void transport.send("Page.stopLoading").catch(() => {});
-      else this.dead = true;
+  constructor(private readonly raw: CDPTransport, private readonly timeoutMs?: number) {
+    this.t = withTimeouts(raw, timeoutMs, (method, sessionId) => {
+      // A server that never answers is not a stuck page, and neither is an
+      // advert in a frame: do without that frame from now on.
+      if (method === "Page.navigate") void raw.send("Page.stopLoading").catch(() => {});
+      else if (sessionId !== undefined) this.frames.drop(sessionId);
+      else this.suspect = true;
     });
     this.frames = new FrameTracker(this.t);
   }
 
   /** Start listening. Safe to call before every use. */
   start(): Promise<void> {
-    return (this.started ??= this.listen());
+    return (this.started ??= this.listen().catch((e) => {
+      if (e instanceof UnresponsiveError) this.dead = true;
+      throw e;
+    }));
+  }
+
+  /** Is the page there? One that missed an answer is asked again. */
+  async alive(): Promise<boolean> {
+    if (!this.dead && this.suspect) {
+      const answer = this.raw.send("Runtime.evaluate", { expression: "1" }).then(() => true, () => false);
+      this.dead = !(await Promise.race([answer, sleep(Math.min(PING_MS, this.timeoutMs ?? PING_MS)).then(() => false)]));
+      this.suspect = false;
+    }
+    return !this.dead;
+  }
+
+  /** Open a url in a tab that is new and empty, and wait for it. */
+  async load(url: string): Promise<void> {
+    await this.t.send("Page.navigate", { url });
+    await this.firstLoad();
+    if (await this.alive()) await this.settle(0);
   }
 
   private async listen(): Promise<void> {
@@ -173,9 +212,13 @@ export class PageDriver {
     on("Page.domContentEventFired", (_p, sid) => {
       if (!sid) this.loading = false;
     });
-    on<{ frame: { id: string; parentId?: string } }>("Page.frameNavigated", (p, sid) => {
+    on<{ frameId: string; url: string }>("Page.navigatedWithinDocument", (p, sid) => {
+      if (main(p.frameId, sid)) this.address = p.url;
+    });
+    on<{ frame: { id: string; parentId?: string; url?: string; urlFragment?: string } }>("Page.frameNavigated", (p, sid) => {
       if (p.frame.parentId || sid) return;
       this.frames.mainFrame.frameId = p.frame.id;
+      this.address = (p.frame.url ?? "") + (p.frame.urlFragment ?? "");
       // Requests of the page we left will never report back.
       for (const [id, at] of this.requests) if (at < this.seq) this.requests.delete(id);
     });
@@ -202,8 +245,10 @@ export class PageDriver {
       // frames keep running while another tab is in front.
       t.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {}),
       t.send("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => {}),
-      t.send<{ frameTree?: { frame: { id: string } } }>("Page.getFrameTree").then((r) => {
-        if (r.frameTree) this.frames.mainFrame.frameId = r.frameTree.frame.id;
+      t.send<{ frameTree?: { frame: { id: string; url?: string; urlFragment?: string } } }>("Page.getFrameTree").then((r) => {
+        if (!r.frameTree) return;
+        this.frames.mainFrame.frameId = r.frameTree.frame.id;
+        this.address ||= (r.frameTree.frame.url ?? "") + (r.frameTree.frame.urlFragment ?? "");
       }),
     ]);
   }
@@ -338,7 +383,11 @@ export class PageDriver {
 
   /** Returns a note when the click could not be made the ordinary way. */
   async pointer(encoded: number, label: string, kind: Pointer, name: (ids: number[]) => string): Promise<string | undefined> {
-    const target = await this.resolve(encoded, label);
+    return this.pressOn(await this.resolve(encoded, label), kind, name);
+  }
+
+  private async pressOn(target: Target, kind: Pointer, name: (ids: number[]) => string): Promise<string | undefined> {
+    const { label } = target;
     if (kind === "click") {
       const picked = await this.pick(target, undefined);
       if (picked === "ok") return undefined;
@@ -443,8 +492,39 @@ export class PageDriver {
     return value;
   }
 
-  /** Put text in a field. Returns what the field holds when that is not `text`. */
-  async type(encoded: number, label: string, text: string): Promise<{ holds: string } | undefined> {
+  /**
+   * Choose from a dropdown a library draws itself (Radix, MUI and the like) as a
+   * person does: open it, press the option, see that it is shown. Undefined when
+   * the target is no such dropdown.
+   */
+  private async choose(target: Target, text: string, name: (ids: number[]) => string): Promise<{ note?: string } | undefined> {
+    const { label } = target;
+    const { value: list } = await this.call<{ open: boolean; shows: string } | "disabled" | null>(target, js.LIST_TRIGGER);
+    if (!list) return undefined;
+    if (list === "disabled") throw new OptionError(label, "disabled");
+    const want = text.replace(/\s+/g, " ").trim();
+    if (!want) throw new ActionError(`${label} is a dropdown and cannot be cleared by typing; nothing was changed. Click it and look for an option that does`);
+    if (!list.open && list.shows === want) return {};
+    if (!list.open) await this.pressOn(target, "click", name);
+    const { value: found } = await this.call<"found" | "already" | "several" | "disabled" | "no-match" | "no-list">(target, js.LIST_OPTION, [want, list.open]);
+    const open = "; nothing was chosen and the list may still be open. Look at the page and click the option you mean";
+    if (found === "already") return { note: "that option was chosen already, so it was left alone; the list is open" };
+    if (found === "disabled") throw new ActionError(`${label}: that option is disabled${open}`);
+    if (found === "several") throw new ActionError(`${label}: several options have that label${open}`);
+    if (found === "no-match") throw new ActionError(`${label}: no option with that label is shown (a long list may draw only a part)${open}`);
+    if (found === "no-list") throw new ActionError(`${label} is not a text field, and no list of options was seen to open${open}`);
+    const { objectId } = await this.call(target, js.LIST_FOUND, [], false);
+    if (!objectId) throw new ActionError(`${label}: the option went away${open}`);
+    await this.pressOn({ ...target, objectId, label: `the option in ${label}` }, "click", name);
+    const shown = await this.call<boolean>(target, js.LIST_SHOWS).catch((e) => {
+      if (e instanceof ActionError) throw e;
+      return { value: true }; // choosing led to another page
+    });
+    return shown.value ? {} : { note: `the option was pressed, but ${label} does not show it; check that it was chosen` };
+  }
+
+  /** Put text in a field, or choose the option with that label. Returns a note when it did not go quite as asked. */
+  async type(encoded: number, label: string, text: string, name: (ids: number[]) => string): Promise<string | undefined> {
     const target = await this.resolve(encoded, label);
     if ((await this.pick(target, text)) === "ok") return undefined;
     const { value: state } = await this.call<string | undefined>(target, js.FILL, [text]);
@@ -457,8 +537,11 @@ export class PageDriver {
         throw new ActionError(`${label} is no longer on the page (it was removed or re-created); take a new snapshot or diff to get its current id`);
       case "disabled":
         throw new ActionError(`${label} is disabled; nothing was typed`);
-      case "readonly":
+      case "readonly": {
+        const chosen = await this.choose(target, text, name);
+        if (chosen) return chosen.note;
         throw new ActionError(`${label} is read-only; nothing was typed`);
+      }
       case "no-focus":
         throw new ActionError(`${label} did not take keyboard focus (something on the page may be holding it, such as an open dialog); nothing was typed`);
       case "file":
@@ -474,8 +557,11 @@ export class PageDriver {
         const kind = state.slice(4) as keyof typeof want;
         throw new ActionError(`${label} is a ${kind} field and cannot hold that text; nothing was changed. Use ${want[kind]}`);
       }
-      default:
+      default: {
+        const chosen = await this.choose(target, text, name);
+        if (chosen) return chosen.note;
         throw new ActionError(`${label} is not a text field; nothing was typed. If it opens a list, click it and then click the option`);
+      }
     }
     if (text === "") await this.press("Delete");
     else {
@@ -502,7 +588,7 @@ export class PageDriver {
       );
     }
     const same = (s: string) => s.replace(/\r\n/g, "\n").replace(/\u00a0/g, " ").trim();
-    return typeof holds === "string" && same(holds) !== same(text) ? { holds } : undefined;
+    return typeof holds === "string" && same(holds) !== same(text) ? "the field does not hold exactly what was typed (the page or the field's own rules changed it)" : undefined;
   }
 
   async focus(encoded: number, label: string): Promise<void> {

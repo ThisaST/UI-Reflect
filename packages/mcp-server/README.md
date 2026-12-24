@@ -45,7 +45,9 @@ downloaded files with the path they were saved to. `stillLoading` counts request
 An action that could not happen is an **error that says why**, never a quiet
 `ok`: the element is disabled, gone, covered (by which `#id`), not a text field,
 read-only, or moved away as it was clicked; the field refused the text; the drop
-was not accepted. Dialogs never block: an alert is
+was not accepted. `type` also chooses from a dropdown a library draws itself
+(Radix, MUI, Ant Design and others): it opens the list and presses the option with
+that label, or says why it could not. Dialogs never block: an alert is
 closed, a confirm or prompt is dismissed unless `dialog` is `accept` (or, for a
 prompt, the text to enter).
 
@@ -59,9 +61,9 @@ prompt, the text to enter).
 
 An element is an `#id` or a line as the snapshot writes it, with `*` as a
 wildcard and ` > ` for "inside". A row or item without a name of its own goes by
-the text in it. A role alone (`dialog`) means the role, so put a text that is
+the text in it, and `row "*Ada*Admin*"` may span its cells, in page order. A role alone (`dialog`) means the role, so put a text that is
 also a role in quotes. If several fit, the step fails and lists their
-ids; it never picks one. `expect` and `gone` wait until all are true at the same time. A check
+ids, with the row, card or heading each belongs to under `fit`; it never picks one. `expect` and `gone` wait until all are true at the same time. A check
 that already held before its step is listed under `already`, because it proves
 nothing. `gone` is strict: it also looks for the text across bold parts and links.
 There is no code to run, so there is nothing for a page to inject into.
@@ -75,9 +77,17 @@ control is covered: button.save "Save" #e52 and div.cookie-bar in #e60 (a click 
 low contrast: span.hint "Optional" in #e47 (2.8:1, needs 4.5:1)
 ```
 
+It also finds text cut off by the button around it, controls that lie beyond an
+edge nobody can scroll to, invisible or misaligned buttons, squashed images, and an
+open menu painted under the page. With a dialog open, only the dialog is checked.
+The same trouble in every row is one line, "and 33 more like it".
+
 Elements are named by tag, id and class so they can be found in the source.
 It looks at the main page only, not inside iframes or shadow roots, and skips
-contrast where the background is an image or gradient.
+contrast where the background is an image or gradient. An invisible button is only
+looked for on the part of the page in view, because sections further down often
+wait at opacity 0 to fade in. "none found" means that none of these were found, not
+that the page looks right.
 
 ## Security
 

@@ -27,46 +27,124 @@ export interface RawIssue {
 export const CHECK_UI = `function(){
   const issues = [], els = [];
   const ref = (e) => { let i = els.indexOf(e); if (i < 0) i = els.push(e) - 1; return i; };
-  const add = (kind, detail, ...at) => { if (issues.filter((i) => i.kind === kind).length < 12) issues.push({ kind, detail, at: at.map(ref) }); };
+  // Every row of a list has the same trouble: say it once. No kind may drown the others.
+  const like = new Map(), counts = new Map();
+  const add = (kind, detail, ...at) => addOnce("", kind, detail, ...at);
+  const addOnce = (group, kind, detail, ...at) => {
+    const key = group ? kind + group : /^(text|small|invisible|squashed)/.test(kind) && at.length === 1 && at[0].getAttribute("class") ? [kind, at[0].localName, at[0].getAttribute("class"), detail.replace(/[\\d.]+/g, "")].join() : "";
+    const same = key && like.get(key);
+    if (same) { same.more = (same.more || 0) + 1; return; }
+    const n = (counts.get(kind) || 0) + 1; counts.set(kind, n);
+    if (n > 12) return;
+    const issue = { kind, detail, at: at.map(ref) }; issues.push(issue); if (key) like.set(key, issue); };
   const px = (n) => Math.round(n) + "px";
   const vw = document.documentElement.clientWidth;
-  const modal = document.querySelector("dialog:modal,[aria-modal=true]");
   // A form answers for its fields' names (form.matches may be an <input>), so leave forms out.
   const all = [...document.querySelectorAll("body *")].filter((e) => !(e instanceof HTMLFormElement)).slice(0, 6000);
   const css = new Map(), style = (e) => { let s = css.get(e); if (!s) css.set(e, s = getComputedStyle(e)); return s; };
-  const shown = (e) => (!modal || modal.contains(e)) && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !e.closest("svg *");
+  const seen = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  const CONTROL = "button,a[href],input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=option],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio]";
+  const onScreen = (e) => { const r = e.getBoundingClientRect(); return seen(e) && r.width > 1 && r.height > 1 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight; };
+  const floats = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) if (/fixed|absolute/.test(style(n).position)) return true; return false; };
+  // A dialog or menu that is open, and the page behind it. Not every library
+  // says aria-modal: many hide the rest of the page from screen readers instead.
+  const modals = [...document.querySelectorAll("dialog:modal,[aria-modal=true]")].filter(onScreen);
+  const popups = [...document.querySelectorAll("[role=dialog],[role=alertdialog],[role=menu],[role=listbox]")].filter((e) => onScreen(e) && floats(e) && !e.closest("[aria-hidden=true],[inert]"));
+  const menuOf = (e) => popups.find((p) => /^(menu|listbox)$/.test(p.getAttribute("role")) && p.contains(e));
+  const behind = new Set();
+  if (popups.length) for (const o of document.querySelectorAll("[aria-hidden=true],[inert]")) if (o.querySelector(CONTROL) && !popups.some((p) => o.contains(p))) behind.add(o);
+  const front = (e) => (!modals.length || modals.some((m) => m.contains(e)) || popups.some((p) => p.contains(e))) && ![...behind].some((b) => b.contains(e));
+  const shown = (e) => front(e) && seen(e) && !e.closest("svg *");
   // Screen-reader-only text is hidden on purpose.
   const srOnly = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const s = style(n); if ((s.clip !== "auto" && s.position === "absolute") || s.clipPath === "inset(50%)" || (n.offsetWidth <= 1 && n.offsetHeight <= 1 && s.overflow === "hidden")) return true; } return false; };
   // The part of a box its scrolling and clipping ancestors let through.
-  const visible = (e, r) => { let b = { l: r.left, t: r.top, r: r.right, b: r.bottom };
-    const fixed = style(e).position === "fixed";
-    for (let n = e.parentElement; !fixed && n && n !== document.body && n !== document.documentElement; n = n.parentElement) { const s = style(n);
+  // For the text in a box, that box is the first of them.
+  const visible = (e, r, inner) => { let b = { l: r.left, t: r.top, r: r.right, b: r.bottom };
+    const fixed = style(e).position === "fixed", own = inner && style(e).display !== "inline";
+    for (let n = own ? e : e.parentElement; (!fixed || n === e) && n && n !== document.body && n !== document.documentElement; n = n.parentElement) { const s = style(n);
       if (s.overflowX !== "visible" || s.overflowY !== "visible") { const c = n.getBoundingClientRect(); b = { l: Math.max(b.l, c.left), t: Math.max(b.t, c.top), r: Math.min(b.r, c.right), b: Math.min(b.b, c.bottom) }; }
       if (s.position === "fixed") break; }
     return b.r - b.l > 1 && b.b - b.t > 1 ? b : null; };
   // The glyphs' share of a line box; tight line spacing makes the boxes themselves touch.
   const clip = (q, box) => { const pad = q.height * 0.2, c = { l: Math.max(box.l, q.left), t: Math.max(box.t, q.top + pad), r: Math.min(box.r, q.right), b: Math.min(box.b, q.bottom - pad) };
-    return c.r - c.l > 1 && c.b - c.t > 1 && c.r + scrollX > 0 && c.b + scrollY > 0 ? c : null; };
+    return c.r - c.l > 1 && c.b - c.t > 1 && c.r + scrollX > 0 && c.b + scrollY > 0 && !(noSideways && c.l >= vw) ? c : null; };
   const area = (b) => (b.r - b.l) * (b.b - b.t);
   const meet = (a, b) => { const i = { l: Math.max(a.l, b.l), t: Math.max(a.t, b.t), r: Math.min(a.r, b.r), b: Math.min(a.b, b.b) }; return i.r - i.l > 2 && i.b - i.t > 2 ? area(i) : 0; };
   const ownText = (e) => [...e.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
 
+  const moving = (e) => e.getAnimations().some((a) => a.playState === "running");
+  const noSideways = /hidden|clip/.test(getComputedStyle(document.documentElement).overflowX + getComputedStyle(document.body).overflowX);
+  /**
+   * How much of a box is cut off at the side with no way to scroll to it.
+   * What is parked there on purpose does not count: a closed drawer, a slide
+   * of a carousel, a skip link.
+   */
+  const lost = (e, r) => {
+    let parked = false, peers = false;
+    const cut = (l, right, page) => { const by = Math.max(r.right - right, l - r.left), all = r.left >= right - 2 || r.right <= l + 2; return by > 4 && !(all && parked) ? { by, all, page } : null; };
+    for (let n = e; n && n !== document.body && n !== document.documentElement; n = n.parentElement) { const s = style(n);
+      if (n !== e) {
+        if (/auto|scroll/.test(s.overflowX)) return null;
+        if (/hidden|clip/.test(s.overflowX)) { const c = n.getBoundingClientRect(); if (c.width < 8) return null; const x = cut(c.left, c.right); if (x) return peers || s.textOverflow === "ellipsis" ? null : x; }
+      }
+      if (s.transform !== "none" || s.translate !== "none" || moving(n)) return null;
+      if (/fixed|absolute/.test(s.position)) parked = true;
+      if (s.position === "fixed") return cut(0, vw, true);
+      // A slide: right after one like it, with the first of them in view.
+      const alike = (o) => o && o !== n && o.localName === n.localName && o.classList.length && o.classList[0] === n.classList[0], last = n.previousElementSibling;
+      if (n !== e && !/^t[dhr]$/.test(n.localName) && alike(last) && n.getBoundingClientRect().left - last.getBoundingClientRect().right < 100 && [...n.parentElement.children].some((o) => alike(o) && onScreen(o))) peers = true;
+    }
+    return cut(-scrollX, noSideways ? vw : Infinity, true);
+  };
+
   // 1. Sideways scrolling: the page is wider than the screen.
   const wide = document.documentElement.scrollWidth - vw;
-  if (wide > 1 && !/hidden|clip/.test(getComputedStyle(document.documentElement).overflowX + getComputedStyle(document.body).overflowX)) {
+  if (wide > 1 && !noSideways) {
     const out = all.filter((e) => shown(e) && (() => { const b = visible(e, e.getBoundingClientRect()); return b && b.r + scrollX > vw + 1; })());
     const top = out.filter((e) => ![...e.children].some((c) => out.includes(c)));
     for (const e of top.slice(0, 5)) add("page scrolls sideways", "reaches " + px(e.getBoundingClientRect().right + scrollX) + " on a " + px(vw) + " wide screen", e);
     if (!top.length) add("page scrolls sideways", px(wide) + " wider than the screen", document.body);
   }
 
-  const texts = [], controls = [];
+  const textBox = (own) => { const range = document.createRange(); range.selectNodeContents(own[0]); if (own.length > 1) range.setEndAfter(own[own.length - 1]); return range.getBoundingClientRect(); };
+  // Text cut off by a box further out, such as a button around a span.
+  const cutByParent = (e, t, s) => {
+    for (let n = e.parentElement, i = 0; n && n !== document.body && i < 5; n = n.parentElement, i++) { const p = style(n);
+      if (/auto|scroll/.test(p.overflowX + p.overflowY) || p.transform !== "none" || moving(n)) return;
+      if (!/hidden|clip/.test(p.overflowX + p.overflowY)) continue;
+      const c = n.getBoundingClientRect(), dx = t.right - c.right, dy = t.bottom - c.bottom;
+      const x = /hidden|clip/.test(p.overflowX) && dx > 2 && t.left < c.right - 4, y = /hidden|clip/.test(p.overflowY) && dy > parseFloat(s.fontSize) * 0.4 && t.top < c.bottom - 4;
+      // A box with much in it is a slider or a folded section, cut on purpose.
+      if ((x || y) && (n.matches(CONTROL) || [...n.querySelectorAll("*")].filter((o) => ownText(o).length).length <= 3) && !reported.has(n)) { reported.add(n);
+        add("text cut off", x ? px(dx) + " hidden at the side" + (p.textOverflow === "ellipsis" ? " (shown as …)" : "") : px(dy) + " hidden at the bottom" + (p.webkitLineClamp !== "none" ? " (line clamp)" : ""), n.matches(CONTROL) ? n : e); }
+      if (x || y) return; } };
+  // Does a style rule bring it back on hover or focus? Then hiding it is the design.
+  let reveals;
+  const revealed = (e) => {
+    if (!reveals) { reveals = [];
+      const walk = (rules, outer) => { for (const r of rules) { let sel = outer;
+        if (r.selectorText) { sel = r.selectorText.includes("&") ? r.selectorText.replaceAll("&", ":is(" + (outer || "*") + ")") : outer ? ":is(" + outer + ") :is(" + r.selectorText + ")" : r.selectorText; }
+        if (r.style && r.style.opacity && r.style.opacity !== "0" && sel && /(^|[^\\\\]):(hover|focus|active)/.test(sel)) reveals.push(sel.replace(/(^|[^\\\\]):(hover|focus-within|focus-visible|focus|active)/g, "$1:is(*)"));
+        if (r.cssRules) walk(r.cssRules, sel); } };
+      for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) try { walk(sheet.cssRules, ""); } catch {} }
+    return reveals.some((sel) => { try { return e.matches(sel); } catch { return false; } }); };
+  // A button nobody can see that still takes clicks. A field may be drawn by something else.
+  const unseen = (e) => {
+    if (e.matches("input,select,textarea,:disabled,[tabindex='-1']") || e.closest("[aria-hidden=true],[inert],label") || !e.checkVisibility({ visibilityProperty: true }) || srOnly(e)) return;
+    const r = e.getBoundingClientRect(); if (r.width < 8 || r.height < 8 || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) return;
+    if (style(e).pointerEvents === "none") return;
+    // Only its own doing: a whole section at 0 is waiting to be scrolled to.
+    if (style(e).opacity !== "0" || moving(e) || revealed(e)) return;
+    const h = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    if (h && (h === e || e.contains(h))) add("invisible control", "opacity 0, but it still takes clicks", e); };
+
+  const texts = [], controls = [], reported = new Set(), outside = [];
   for (const e of all) {
-    if (!shown(e)) continue;
+    if (!shown(e)) { if (e.matches(CONTROL) && front(e)) unseen(e); continue; }
     const s = style(e), r = e.getBoundingClientRect(), own = ownText(e);
     if (own.length && !srOnly(e)) {
       const range = document.createRange(); range.selectNodeContents(own[0]); if (own.length > 1) range.setEndAfter(own[own.length - 1]);
-      const t = range.getBoundingClientRect(), box = visible(e, t);
+      const t = range.getBoundingClientRect(), box = visible(e, t, true);
       // Line by line: the outline of a wrapped or floated-around text covers its neighbours.
       if (box && !e.closest("[aria-hidden=true]")) { const lines = own.flatMap((n) => { range.selectNodeContents(n); return [...range.getClientRects()]; }).map((q) => clip(q, box)).filter(Boolean);
         if (lines.length) texts.push({ e, lines, box }); }
@@ -75,15 +153,27 @@ export const CHECK_UI = `function(){
       const dx = e.scrollWidth - e.clientWidth, dy = e.scrollHeight - e.clientHeight;
       if (hidX && dx > 1) add("text cut off", px(dx) + " hidden at the side" + (s.textOverflow === "ellipsis" ? " (shown as …)" : ""), e);
       else if (hidY && dy > 3 && e.clientHeight > 0) add("text cut off", px(dy) + " hidden at the bottom" + (s.webkitLineClamp !== "none" ? " (line clamp)" : ""), e);
+      else if (box) cutByParent(e, t, s);
       // 3. Text running out of the box drawn around it.
       const drawn = s.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(s.borderRightWidth) > 0;
       if (drawn && s.overflowX === "visible" && s.display !== "inline" && (t.right > r.right + 2 || t.bottom > r.bottom + parseFloat(s.fontSize) * 0.4))
         add("text overflows its box", "by " + px(Math.max(t.right - r.right, t.bottom - r.bottom)), e);
     }
-    const isControl = e.matches("button,a[href],input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=menuitem]");
+    const isControl = e.matches(CONTROL);
+    if ((isControl || own.length) && !srOnly(e) && !e.closest("[aria-hidden=true]")) {
+      const box = isControl ? r : textBox(own), x = box.width > 1 && box.height > 1 && lost(e, box);
+      // One report for a button, not another for the words in it.
+      if (x && (isControl || x.page) && !outside.some((o) => o.contains(e))) { outside.push(e);
+        add("out of reach", (x.all ? "all of it" : px(x.by)) + " lies beyond the edge and cannot be scrolled to", e); }
+    }
     if (isControl && !srOnly(e)) { const b = visible(e, r), lines = b && [...e.getClientRects()].map((q) => clip(q, b)).filter(Boolean); if (b && lines.length) controls.push({ e, box: b, r, lines }); }
     // 7. Broken images.
     if (e.localName === "img" && e.complete && e.naturalWidth === 0 && (e.getAttribute("src") || e.srcset)) add("broken image", "did not load", e);
+    // An SVG keeps its own proportions, and a tiny file is a spacer or a fade.
+    if (e.localName === "img" && e.naturalWidth > 8 && e.naturalHeight > 8 && s.objectFit === "fill" && !/^data:image\\/svg|\\.svg([?#]|$)/i.test(e.currentSrc)) {
+      const w = e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), h = e.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom), k = w / h / (e.naturalWidth / e.naturalHeight);
+      if (w >= 16 && h >= 16 && (k > 1.1 || k < 0.9)) add("squashed image", "drawn " + px(w) + " × " + px(h) + ", the file is " + e.naturalWidth + " × " + e.naturalHeight, e);
+    }
     if (e.localName === "label" && e.htmlFor && !document.getElementById(e.htmlFor)) add("label for nothing", "its for= names no element", e);
   }
 
@@ -93,6 +183,8 @@ export const CHECK_UI = `function(){
     for (let i = 0; i < sorted.length; i++) for (let j = i + 1; j < sorted.length && sorted[j].box.t < sorted[i].box.b; j++) {
       const a = sorted[i], b = sorted[j];
       if (!meet(a.box, b.box) || !apart(a.e, b.e)) continue;
+      // An open menu lies over the page; whether it is on top is tested below.
+      if (menuOf(a.e) !== menuOf(b.e)) continue;
       const sum = (list, f) => list.reduce((n, x) => n + f(x), 0);
       const share = sum(a.lines, (p) => sum(b.lines, (q) => meet(p, q))) / Math.min(sum(a.lines, area), sum(b.lines, area));
       if (share < min) continue;
@@ -103,27 +195,55 @@ export const CHECK_UI = `function(){
       const over = layer(a.e), under = layer(b.e);
       if (over !== under && kind === "text on top of text") { const top = over || under; if (style(top).backgroundColor !== "rgba(0, 0, 0, 0)") continue; }
       if (a.e.labels && [...a.e.labels].some((l) => l.contains(b.e)) || b.e.labels && [...b.e.labels].some((l) => l.contains(a.e))) continue;
+      // A button drawn inside a field, such as "show password".
+      const inField = (f, o) => f.e.matches("input,textarea,[role=combobox]") && o.r.width < f.r.width / 2 && o.r.left >= f.r.left - 1 && o.r.right <= f.r.right + 1 && o.r.top >= f.r.top - 1 && o.r.bottom <= f.r.bottom + 1;
+      if (kind === "controls overlap" && (inField(a, b) || inField(b, a))) continue;
       add(kind, Math.round(share * 100) + "% of the smaller one", a.e, b.e);
     } };
   pairs(texts.slice(0, 1500), "text on top of text", 0.2);
   pairs(controls.slice(0, 800), "controls overlap", 0.15);
 
+  // The same row, the same height, but not the same line.
+  const rows = new Map();
+  for (const c of controls) if (style(c.e).position !== "absolute" && style(c.e).position !== "fixed") rows.set(c.e.parentElement, (rows.get(c.e.parentElement) || []).concat(c));
+  for (const list of rows.values()) for (let i = 1; i < list.length; i++) { const a = list[i - 1], b = list[i], off = Math.abs(a.r.top - b.r.top);
+    if (a.r.height >= 16 && Math.abs(a.r.height - b.r.height) <= 1 && off >= 3 && off < a.r.height * 0.8 && (a.r.right <= b.r.left + 1 || b.r.right <= a.r.left + 1) && !moving(a.e) && !moving(b.e)
+      && style(a.e).display !== "inline" && style(b.e).display !== "inline") { add("controls out of line", px(off) + " higher or lower than its neighbour", a.e, b.e); break; } }
+
+  // An open menu or dialog painted under the page. The page may ignore the
+  // pointer meanwhile, so make everything take it for the moment of the test.
+  const buried = new Set(), all4 = new CSSStyleSheet(), sheets = [...document.adoptedStyleSheets];
+  if (popups.length) try {
+    all4.replaceSync("*{pointer-events:auto!important}"); document.adoptedStyleSheets = [...sheets, all4];
+    const paints = (h) => { const s = getComputedStyle(h); return ownText(h).length > 0 || /^(img|video|canvas)$/.test(h.localName) || (s.backgroundColor !== "rgba(0, 0, 0, 0)" && +s.opacity > 0.5); };
+    for (const p of popups) { let over = 0, seenOver = null, n = 0;
+      for (const o of [...p.querySelectorAll("*")].filter((o) => (o.matches(CONTROL) || ownText(o).length) && seen(o)).slice(0, 12)) { const r = o.getBoundingClientRect(), b = visible(o, r), x = b && (b.l + b.r) / 2, y = b && (b.t + b.b) / 2;
+        if (!b || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+        n++; const stack = document.elementsFromPoint(x, y), at = stack.findIndex((h) => p.contains(h));
+        const before = stack.slice(0, Math.max(at, 0)).filter((h) => !h.contains(p) && !popups.some((q) => q !== p && q.contains(h)) && !modals.some((m) => m.contains(h)));
+        if (before.length) { over++; seenOver = seenOver || before.find(paints); } }
+      if (over > n / 2 && seenOver) { buried.add(p); add("popup is behind the page", "the second one is painted over it", p, seenOver); } }
+  } catch {} finally { document.adoptedStyleSheets = sheets; }
+
   // 5. Controls that cannot be pressed because something else is in front.
   for (const { e, box } of controls) {
     const x = (box.l + box.r) / 2, y = (box.t + box.b) / 2;
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || e.matches(":disabled")) continue;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || e.matches(":disabled") || [...buried].some((p) => p.contains(e))) continue;
     let h = document.elementFromPoint(x, y);
     if (!h || h === e || e.contains(h) || h.contains(e) || h.closest("label")?.control === e || (e.labels && [...e.labels].some((l) => l.contains(h))) || e.getRootNode() !== document) continue;
     if (style(e).pointerEvents === "none") continue;
     // Scrolled under a sticky header: one more scroll and it is free.
     let stuck = h; while (stuck && style(stuck).position !== "sticky") stuck = stuck.parentElement;
-    if (stuck) continue;
-    if (!issues.some((i) => i.kind === "controls overlap" && i.at.includes(els.indexOf(e)))) add("control is covered", "a click on it lands on the second one", e, h);
+    if (stuck || (menuOf(h) && !menuOf(e))) continue;
+    if (!issues.some((i) => i.kind === "controls overlap" && i.at.includes(els.indexOf(e)))) {
+      // One banner over ten links is one problem.
+      let top = h; for (let n = h; n && n !== document.body; n = n.parentElement) if (/fixed|absolute/.test(style(n).position)) top = n;
+      addOnce("by" + ref(top), "control is covered", "a click on it lands on the second one", e, h); }
   }
 
   // 6. Hard to read. Any CSS colour is turned into numbers by painting it.
-  const ctx = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true }), seen = new Map();
-  const rgba = (c) => { let v = seen.get(c); if (!v) { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); v = [...ctx.getImageData(0, 0, 1, 1).data]; v[3] /= 255; seen.set(c, v); } return v; };
+  const ctx = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true }), known = new Map();
+  const rgba = (c) => { let v = known.get(c); if (!v) { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); v = [...ctx.getImageData(0, 0, 1, 1).data]; v[3] /= 255; known.set(c, v); } return v; };
   const mix = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3])).concat(1);
   const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
   const back = (e) => { const layers = []; for (let n = e; n; n = n.parentElement) { const s = style(n); if (s.backgroundImage !== "none" || s.backdropFilter !== "none" || s.mixBlendMode !== "normal" || +s.opacity < 1) return null; const c = rgba(s.backgroundColor); if (c[3] > 0) layers.push(c); if (c[3] === 1) break; if (n !== e && s.position === "absolute" && c[3] === 0) return null; }
@@ -147,6 +267,8 @@ export const CHECK_UI = `function(){
     const near = controls.some((o) => o.e !== e && Math.hypot((o.r.left + o.r.right - r.left - r.right) / 2, (o.r.top + o.r.bottom - r.top - r.bottom) / 2) < 24);
     if (!inText && !label && near) add("small target", px(r.width) + " × " + px(r.height) + " with another control right next to it", e);
   }
+  for (const i of issues) if (i.more) i.detail += " (and " + i.more + " more like it)";
+  for (const [kind, n] of counts) if (n > 12) issues.push({ kind, detail: (n - 12) + " more of these", at: [] });
   globalThis.__uirIssues = els;
   // Name each element the way its author would look for it in the code.
   const names = els.map((e) => { const text = (ownText(e).map((n) => n.data).join(" ") || e.getAttribute("aria-label") || e.getAttribute("alt") || (e.matches("button,a") && e.textContent) || "").replace(/\\s+/g, " ").trim();
