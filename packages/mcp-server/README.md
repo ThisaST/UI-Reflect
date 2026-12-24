@@ -78,15 +78,16 @@ low contrast: span.hint "Optional" in #e47 (2.8:1, needs 4.5:1)
 ```
 
 It also finds text cut off by the button around it, controls that lie beyond an
-edge nobody can scroll to, invisible or misaligned buttons, squashed images, and an
-open menu painted under the page. With a dialog open, only the dialog is checked.
+edge nobody can scroll to, invisible or misaligned buttons, squashed images, an
+open menu painted under the page, a box lying over the text or icon of the one next
+to it, a panel that scrolls sideways for one field or line of text, and letters under 9px. With a dialog open, only the dialog is checked.
 The same trouble in every row is one line, "and 33 more like it".
 
 Elements are named by tag, id and class so they can be found in the source.
 It looks at the main page only, not inside iframes or shadow roots, and skips
 contrast where the background is an image or gradient. An invisible button is only
 looked for on the part of the page in view, because sections further down often
-wait at opacity 0 to fade in. "none found" means that none of these were found, not
+wait at opacity 0 to fade in; covered text is only looked for there as well. "none found" means that none of these were found, not
 that the page looks right.
 
 ## Security

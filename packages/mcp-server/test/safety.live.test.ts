@@ -124,6 +124,39 @@ describe("recovery", () => {
     await l.session.snapshot();
     expect(Date.now() - start).toBeLessThan(2000);
   }, T);
+  // Chrome says that the outer frame is gone, and nothing about the one inside it.
+  describe("a stuck frame inside a frame", () => {
+    /** Answers the page that holds it; `script` runs in that page, `loop` in the frame. */
+    const nest = async (l: Live, script = "", loop = "for (;;);") => {
+      const path = async () => new URL((await l.session.listTabs()).tabs[0]!.url).pathname;
+      await l.open(`<p>Leaf</p><script>if (top !== self) setTimeout(() => { ${loop} }, 300)</script>`);
+      const third = `http://third.localhost:${new URL(l.site.origin).port}`;
+      await l.open(`<p>Middle</p><iframe src="${third}${await path()}"></iframe>`);
+      return `<h1>Outer</h1><iframe src="{{other}}${await path()}"></iframe>${script}`;
+    };
+    it("does not hold up the page that comes next", async () => {
+      const own = await live(); // with the usual, long time limit
+      try {
+        const page = await nest(own, `<script>setTimeout(() => (location = "/inner?case=next"), 2500)</script>`, "const e = Date.now() + 4000; while (Date.now() < e);");
+        const start = Date.now();
+        await own.open(page);
+        await new Promise((r) => setTimeout(r, Math.max(0, 1500 - (Date.now() - start))));
+        const s = await own.session.snapshot(); // left while this waits for the inner frame
+        expect(Date.now() - start).toBeLessThan(8000);
+        expect(s.note).toBeUndefined();
+        expect((await own.session.snapshot()).ir).toContain('btn "Go"');
+      } finally {
+        await own.stop();
+      }
+    }, 40_000);
+    it("is not mentioned on the page that comes next", async () => {
+      await l.open(await nest(l));
+      await new Promise((r) => setTimeout(r, 600));
+      expect((await l.session.snapshot()).note).toContain("does not answer");
+      await l.open(`<h1>Next</h1>`);
+      expect((await l.session.snapshot()).note).toBeUndefined();
+    }, T);
+  });
   it("gives up on a server that never answers and keeps the page", async () => {
     await l.open(`<h1>Stay</h1>`);
     await expect(l.session.snapshot({ url: `${l.site.origin}/never` })).rejects.toThrow("did not answer");

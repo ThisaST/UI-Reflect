@@ -79,6 +79,7 @@ export const CHECK_UI = `function(){
    * What is parked there on purpose does not count: a closed drawer, a slide
    * of a carousel, a skip link.
    */
+  const beside = (a, b) => { const gap = b.getBoundingClientRect().left - a.getBoundingClientRect().right; return gap > -20 && gap < 100; };
   const lost = (e, r) => {
     let parked = false, peers = false;
     const cut = (l, right, page) => { const by = Math.max(r.right - right, l - r.left), all = r.left >= right - 2 || r.right <= l + 2; return by > 4 && !(all && parked) ? { by, all, page } : null; };
@@ -92,7 +93,7 @@ export const CHECK_UI = `function(){
       if (s.position === "fixed") return cut(0, vw, true);
       // A slide: right after one like it, with the first of them in view.
       const alike = (o) => o && o !== n && o.localName === n.localName && o.classList.length && o.classList[0] === n.classList[0], last = n.previousElementSibling;
-      if (n !== e && !/^t[dhr]$/.test(n.localName) && alike(last) && n.getBoundingClientRect().left - last.getBoundingClientRect().right < 100 && [...n.parentElement.children].some((o) => alike(o) && onScreen(o))) peers = true;
+      if (n !== e && !/^t[dhr]$/.test(n.localName) && alike(last) && beside(last, n) && [...n.parentElement.children].some((o) => alike(o) && onScreen(o))) peers = true;
     }
     return cut(-scrollX, noSideways ? vw : Infinity, true);
   };
@@ -138,7 +139,14 @@ export const CHECK_UI = `function(){
     const h = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
     if (h && (h === e || e.contains(h))) add("invisible control", "opacity 0, but it still takes clicks", e); };
 
-  const texts = [], controls = [], reported = new Set(), outside = [];
+  const texts = [], controls = [], pictures = [], boxes = [], reported = new Set(), outside = [];
+  const inFlow = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const s = style(n); if (/fixed|sticky|absolute/.test(s.position) || s.transform !== "none" || s.translate !== "none" || moving(n)) return false; } return true; };
+  // A field, or a line of text, that is wider than the panel around it. A
+  // table, a board or a strip of slides may scroll sideways; these should not.
+  // Text may, in a box that scrolls no other way: that is what the box is for.
+  const tooWide = (e, width, field) => { let n = e.parentElement; while (n && n !== document.body && (!/auto|scroll|hidden|clip/.test(style(n).overflowX) || n.clientWidth >= width - 4)) n = n.parentElement;
+    if (!n || n === document.body || !/auto|scroll/.test(style(n).overflowX) || n.clientWidth < 100 || width <= n.clientWidth + 4 || n.scrollWidth <= n.clientWidth + 4 || !(field || n.scrollHeight > n.clientHeight + 4) || !inFlow(e)) return;
+    addOnce("in" + ref(n), "panel scrolls sideways", "the first is " + px(width) + " wide, the second shows only " + px(n.clientWidth), e, n); };
   for (const e of all) {
     if (!shown(e)) { if (e.matches(CONTROL) && front(e)) unseen(e); continue; }
     const s = style(e), r = e.getBoundingClientRect(), own = ownText(e);
@@ -148,6 +156,7 @@ export const CHECK_UI = `function(){
       // Line by line: the outline of a wrapped or floated-around text covers its neighbours.
       if (box && !e.closest("[aria-hidden=true]")) { const lines = own.flatMap((n) => { range.selectNodeContents(n); return [...range.getClientRects()]; }).map((q) => clip(q, box)).filter(Boolean);
         if (lines.length) texts.push({ e, lines, box }); }
+      if (box && s.whiteSpace.startsWith("normal") && !e.closest("table,pre,[role=grid],[role=table]")) tooWide(e, Math.max(...own.flatMap((n) => { range.selectNodeContents(n); return [...range.getClientRects()].map((q) => q.width); })));
       // 2. Text cut off by its own box.
       const hidX = /hidden|clip/.test(s.overflowX), hidY = /hidden|clip/.test(s.overflowY);
       const dx = e.scrollWidth - e.clientWidth, dy = e.scrollHeight - e.clientHeight;
@@ -164,9 +173,13 @@ export const CHECK_UI = `function(){
       const box = isControl ? r : textBox(own), x = box.width > 1 && box.height > 1 && lost(e, box);
       // One report for a button, not another for the words in it.
       if (x && (isControl || x.page) && !outside.some((o) => o.contains(e))) { outside.push(e);
-        add("out of reach", (x.all ? "all of it" : px(x.by)) + " lies beyond the edge and cannot be scrolled to", e); }
+        // A wall of faces, each cut by the same bit, is one finding.
+        addOnce(x.all || !e.classList.length ? "" : "cut" + e.className + px(x.by), "out of reach", (x.all ? "all of it" : px(x.by)) + " lies beyond the edge and cannot be scrolled to", e); }
     }
     if (isControl && !srOnly(e)) { const b = visible(e, r), lines = b && [...e.getClientRects()].map((q) => clip(q, b)).filter(Boolean); if (b && lines.length) controls.push({ e, box: b, r, lines }); }
+    if (e.matches("input,textarea,select,[role=combobox]") && !srOnly(e) && !/^pre/.test(s.whiteSpace.replace("pre-wrap", "")) && !e.closest("table,[role=grid]")) tooWide(e, r.width, true);
+    if (/^(svg|img)$/.test(e.localName) && r.width >= 8 && r.height >= 8) { const b = visible(e, r); if (b) pictures.push({ e, lines: [b] }); }
+    if ((parseFloat(s.borderRightWidth) > 0 || s.boxShadow !== "none") && r.width > 100 && r.height > 30 && !isControl && e.textContent.trim()) boxes.push(e);
     // 7. Broken images.
     if (e.localName === "img" && e.complete && e.naturalWidth === 0 && (e.getAttribute("src") || e.srcset)) add("broken image", "did not load", e);
     // An SVG keeps its own proportions, and a tiny file is a spacer or a fade.
@@ -176,6 +189,13 @@ export const CHECK_UI = `function(){
     }
     if (e.localName === "label" && e.htmlFor && !document.getElementById(e.htmlFor)) add("label for nothing", "its for= names no element", e);
   }
+
+  // A card that runs off the side, though what is written in it still fits.
+  if (noSideways) for (const e of boxes.reverse()) { const r = e.getBoundingClientRect();
+    if (r.right <= vw + 4 || r.left >= vw - 2 || outside.some((o) => e.contains(o) || o.contains(e)) || !inFlow(e)) continue;
+    const last = e.previousElementSibling, next = e.nextElementSibling, x = lost(e, r);
+    if (!x || !x.page || [last && [last, e], next && [e, next]].some((p) => p && p[0].localName === p[1].localName && beside(...p))) continue;
+    outside.push(e); addOnce("box" + e.className, "out of reach", px(x.by) + " lies beyond the edge and cannot be scrolled to", e); }
 
   // 4. Things on top of each other. Both must really be painted there.
   const apart = (a, b) => !a.contains(b) && !b.contains(a);
@@ -241,9 +261,25 @@ export const CHECK_UI = `function(){
       addOnce("by" + ref(top), "control is covered", "a click on it lands on the second one", e, h); }
   }
 
-  // 6. Hard to read. Any CSS colour is turned into numbers by painting it.
+  // Any CSS colour is turned into numbers by painting it.
   const ctx = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true }), known = new Map();
   const rgba = (c) => { let v = known.get(c); if (!v) { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); v = [...ctx.getImageData(0, 0, 1, 1).data]; v[3] /= 255; known.set(c, v); } return v; };
+
+  // Text or a picture under the box next to it. A layer that floats may cover
+  // the page; a box that is part of the page may not.
+  for (const { e, lines } of [...texts, ...pictures].slice(0, 1500)) {
+    if (style(e).pointerEvents === "none" || e.closest(CONTROL) || !inFlow(e)) continue;
+    let by;
+    for (const q of lines) { const y = (q.t + q.b) / 2; for (const x of [q.l + 3, (q.l + q.r) / 2, q.r - 3]) { if (by || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+      for (let n = document.elementFromPoint(x, y); n && !n.contains(e) && !e.contains(n); n = n.parentElement) if (/^(img|video|canvas)$/.test(n.localName) || (rgba(style(n).backgroundColor)[3] > 0.9 && +style(n).opacity > 0.9)) { if (inFlow(n)) by = n; break; } } }
+    if (by) addOnce("by" + ref(by), "covered by its neighbour", "part of the first lies under the second", e, by);
+  }
+
+  // Letters nobody can read.
+  for (const { e } of texts) { const size = parseFloat(style(e).fontSize);
+    if (size > 0 && size < 9 && !e.closest("sup,sub") && ownText(e).some((n) => /\\p{L}{2}/u.test(n.data)) && inFlow(e)) addOnce("small", "text too small", px(size) + " letters", e); }
+
+  // 6. Hard to read.
   const mix = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3])).concat(1);
   const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
   const back = (e) => { const layers = []; for (let n = e; n; n = n.parentElement) { const s = style(n); if (s.backgroundImage !== "none" || s.backdropFilter !== "none" || s.mixBlendMode !== "normal" || +s.opacity < 1) return null; const c = rgba(s.backgroundColor); if (c[3] > 0) layers.push(c); if (c[3] === 1) break; if (n !== e && s.position === "absolute" && c[3] === 0) return null; }
@@ -265,7 +301,9 @@ export const CHECK_UI = `function(){
     const inText = r.width > 40 && ownText(e).length > 0 || (style(e).display === "inline" && ownText(e.parentElement).length > 0);
     const label = e.labels && [...e.labels].some((l) => { const b = l.getBoundingClientRect(); return b.width >= 24 && b.height >= 24; });
     const near = controls.some((o) => o.e !== e && Math.hypot((o.r.left + o.r.right - r.left - r.right) / 2, (o.r.top + o.r.bottom - r.top - r.bottom) / 2) < 24);
-    if (!inText && !label && near) add("small target", px(r.width) + " × " + px(r.height) + " with another control right next to it", e);
+    if (inText || label) continue;
+    if (near) add("small target", px(r.width) + " × " + px(r.height) + " with another control right next to it", e);
+    else if (r.width < 12 && r.height < 12) add("small target", px(r.width) + " × " + px(r.height), e);
   }
   for (const i of issues) if (i.more) i.detail += " (and " + i.more + " more like it)";
   for (const [kind, n] of counts) if (n > 12) issues.push({ kind, detail: (n - 12) + " more of these", at: [] });

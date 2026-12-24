@@ -87,6 +87,11 @@ describe("what cannot be reached", () => {
     expect(out.match(/out of reach/g)).toHaveLength(1);
     expect(out).toContain('button.b "Add user"');
   }, T);
+  it("is reported once when a whole column is cut by the same bit", async () => {
+    const out = await check(`<style>html{overflow-x:hidden}</style>${`<div><a class=face href=#a style="display:inline-block;width:80px;margin-left:-30px">Ada</a></div>`.repeat(4)}`);
+    expect(out).toMatch(/^out of reach: a\.face.*14px lies.*and 3 more like it/);
+    expect(out.match(/out of reach/g)).toHaveLength(1);
+  }, T);
   it("is not what was put aside on purpose", async () => {
     expect(await check(`<style>html{overflow-x:hidden}</style>
       <a href=#m style="position:absolute;left:-9999px">Skip to content</a>
@@ -127,5 +132,61 @@ describe("images", () => {
   it("out of proportion are reported, cropped or fitted ones are not", async () => {
     expect(await check(`<img id=pic alt=Preview style="width:300px;height:40px">${png(400, 300)}`)).toMatch(/squashed image: img#pic.*300px × 40px, the file is 400 × 300/);
     for (const ok of ["width:300px;height:40px;object-fit:cover", "width:200px", "width:200px;height:150px;padding:20px"]) expect(await check(`<img id=pic alt=Preview style="${ok}">${png(400, 300)}`), ok).toBe("none found");
+  }, T);
+});
+
+describe("boxes", () => {
+  const card = (text: string, more = "") => `<div class=card style="flex:0 0 200px;box-sizing:border-box;border:1px solid #999;background:#fff;padding:12px;${more}">${text}</div>`;
+  const row = (...cards: string[]) => `<div style="display:flex;gap:12px;width:800px">${cards.join("")}</div>`;
+  const revenue = "<div>Total revenue</div><div>+20.1% from last month</div>";
+  it("over the text or the picture of the one next to them are reported, once", async () => {
+    const out = await check(row(card(revenue), card("Sales", "margin-left:-60px"), card("Active")));
+    expect(out).toMatch(/^covered by its neighbour: div "\+20\.1% from last month".* and div\.card/m);
+    expect(out.match(/covered by/g)).toHaveLength(1);
+    const icon = `<svg width=16 height=16 style="float:right"><rect width=16 height=16 /></svg>`;
+    expect(await check(row(card(`${icon}Revenue`, "margin-right:-60px"), card("Sales")))).toContain("covered by its neighbour: svg");
+  }, T);
+  it("that only touch, float, or overlap nothing written are not", async () => {
+    expect(await check(row(card(revenue), card("Sales"), card("Active")))).toBe("none found");
+    // A card pulled up over a banner, and a stack of faces.
+    expect(await check(`<section style="background:#dde;height:200px"><h1>Welcome</h1></section>${card("Sign in", "margin:-60px 40px 0;position:relative")}`)).toBe("none found");
+    const face = `<img alt=Ada width=40 height=40 style="border-radius:50%;margin-left:-10px" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=">`;
+    expect(await check(`<div style="padding:20px">${face.repeat(3)}</div>`)).not.toContain("on top of");
+    expect(await check(`<p>Some text under a menu</p><div style="position:absolute;top:10px;left:10px;width:120px;height:60px;background:#eee">Menu</div>`)).not.toContain("covered by its neighbour");
+    expect(await check(`<div style="position:sticky;top:0;background:#fff;height:60px;margin-bottom:-40px">Header</div><p>Under the header</p>`)).not.toContain("covered by its neighbour");
+  }, T);
+  it("that run off a page that cannot scroll are reported, a strip of slides is not", async () => {
+    const hidden = "<style>html{overflow-x:hidden}</style>";
+    const out = await check(`${hidden}<div style="display:grid;gap:12px">${card("Revenue", "width:640px").repeat(3)}</div>`, [375, 1280]);
+    expect(out).toMatch(/^at 375px: out of reach: div\.card.*\(.*and 2 more like it/m);
+    expect(out).not.toContain("1280px");
+    expect(await check(`${hidden}<div style="overflow:hidden"><div style="display:flex;gap:12px">${card("Slide").repeat(4)}</div></div>`, [375])).toBe("none found");
+    expect(await check(`<div style="overflow-x:auto">${card("Revenue", "width:640px")}</div>`, [375])).toBe("none found");
+  }, T);
+});
+
+describe("a panel that scrolls", () => {
+  const panel = (body: string) => `<main style="overflow:auto;width:340px;height:300px">${body}</main>`;
+  it("sideways for one field or line of text is reported", async () => {
+    expect(await check(panel(`<label>Name <input style="width:900px"></label>`))).toMatch(/panel scrolls sideways: input.* and main .*the first is 9\d\dpx wide, the second shows only 3\d\dpx/);
+    // The box right around the field grew with it.
+    expect(await check(panel(`<div style="overflow:auto;width:920px"><input aria-label=Name style="width:900px"></div>`))).toContain("panel scrolls sideways: input");
+    expect(await check(panel(`<p style="width:700px">${LONG}</p><p style="width:700px">${LONG}</p><div style="height:400px"></div>`)).then((o) => o.match(/panel scrolls sideways/g))).toHaveLength(1);
+  }, T);
+  it("sideways for a table, code, a board or tabs is not", async () => {
+    const wide = `<div style="display:flex">${`<section style="flex:0 0 200px"><h3>Column</h3><input aria-label=Add style="width:150px"></section>`.repeat(4)}</div>`;
+    const cells = Array.from({ length: 9 }, (_, i) => `<td style="min-width:100px">Cell ${i}</td>`).join("");
+    for (const ok of [wide, `<p style="width:700px">${LONG}</p>`, `<pre>${LONG}</pre>`, `<table><tr>${cells}</tr><tr><td colspan=9>${LONG}</td></tr></table>`, `<div style="white-space:nowrap">${"<a href=#a>One tab</a> ".repeat(12)}</div>`, `<input aria-label=Name style="width:200px">`]) expect(await check(panel(ok)), ok).toBe("none found");
+  }, T);
+});
+
+describe("small things", () => {
+  it("nobody can read or hit are reported", async () => {
+    const out = await check(`<a href=#a style="font-size:8px">Terms</a><p style="font-size:7px">Fine print</p><p><button aria-label=Pick style="width:10px;height:10px;padding:0"></button></p>`);
+    expect(out).toMatch(/text too small: a "Terms".*8px letters \(and 1 more like it/);
+    expect(out).toContain("small target: button \"Pick\"");
+  }, T);
+  it("that are small for a reason are not", async () => {
+    expect(await check(`<p>Water<sub style="font-size:8px">ab</sub>, <span style="font-size:10px">NEW</span></p><p style="font-size:6px">•</p><label><input type=checkbox> Agree to all of the terms</label>`)).toBe("none found");
   }, T);
 });

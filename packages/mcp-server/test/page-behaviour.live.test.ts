@@ -72,6 +72,17 @@ describe("frames", () => {
     await l.session.perform({ id: refFor(ir, 'btn "Go"'), action: "click" });
     expect(l.site.records("deep")).toEqual(["hit"]);
   }, T);
+  // Chrome's word that such a frame has loaded may come before we listen there.
+  it("does not wait for a frame from another site that has loaded, and does for one that has not", async () => {
+    for (let i = 0; i < 4; i++) {
+      const start = Date.now();
+      expect(await l.open(`<h1>Shop</h1><iframe src="{{other}}/inner?case=x" width=300 height=90></iframe>`)).toContain('btn "Go"');
+      expect(Date.now() - start).toBeLessThan(2000);
+    }
+    await l.open(`<script src="/slow?ms=1200"></script><button>Pay</button>`);
+    const late = new URL((await l.session.listTabs()).tabs[0]!.url).pathname;
+    expect(await l.open(`<h1>Shop</h1><iframe src="{{other}}${late}" width=300 height=90></iframe>`)).toContain('btn "Pay"');
+  }, T);
   it("notices when the page covers the frame", async () => {
     const ir = await l.open(`<iframe src="{{other}}/inner?case=under" width=300 height=90></iframe><div role=dialog aria-label=Wall style="position:fixed;inset:0;background:#0008"><button>Close</button></div>`);
     await expect(l.session.perform({ id: refFor(ir, 'btn "Go"'), action: "click" })).rejects.toThrow(/covered by #\w+/);

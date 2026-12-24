@@ -186,7 +186,22 @@ export class PageDriver {
     });
 
     const WAIT_FOR = new Set(["XHR", "Fetch", "Document", "Script", "Stylesheet"]);
-    on<{ requestId: string; type?: string; request: { url: string; method: string } }>("Network.requestWillBeSent", (p) => {
+    // A frame from another site gets a process and a session of its own, and
+    // may have finished loading before we listen there. Ask it, or wait for ever.
+    const documents = new Map<string, string>();
+    const frameOf = new Map<string, string>();
+    const arrived = (sid: string) => void this.requests.delete(documents.get(frameOf.get(sid) ?? "") ?? "");
+    on<{ sessionId: string; targetInfo: { type: string; targetId: string } }>("Target.attachedToTarget", (p) => {
+      if (p.targetInfo.type === "iframe") frameOf.set(p.sessionId, p.targetInfo.targetId);
+    });
+    on<{ sessionId: string }>("Target.detachedFromTarget", (p) => {
+      arrived(p.sessionId);
+      frameOf.delete(p.sessionId);
+    });
+
+    on<{ requestId: string; type?: string; frameId?: string; request: { url: string; method: string } }>("Network.requestWillBeSent", (p) => {
+      if (p.type === "Document" && p.frameId) documents.set(p.frameId, p.requestId);
+      if (documents.size > 500) documents.delete(documents.keys().next().value!);
       this.urls.set(p.requestId, `${p.request.method} ${shortUrl(p.request.url)}`);
       if (this.urls.size > 500) this.urls.delete(this.urls.keys().next().value!);
       if (WAIT_FOR.has(p.type ?? "")) this.requests.set(p.requestId, ++this.seq);
@@ -211,6 +226,7 @@ export class PageDriver {
     });
     on("Page.domContentEventFired", (_p, sid) => {
       if (!sid) this.loading = false;
+      else arrived(sid);
     });
     on<{ frameId: string; url: string }>("Page.navigatedWithinDocument", (p, sid) => {
       if (main(p.frameId, sid)) this.address = p.url;
@@ -236,7 +252,11 @@ export class PageDriver {
         ...["Page.enable", "Runtime.enable", "Network.enable"].map((m) => t.send(m, {}, sid)),
         t.send("Page.addScriptToEvaluateOnNewDocument", { source: js.EARLY, worldName: WORLD, runImmediately: true }, sid).catch(() => {}),
       ]);
-    this.frames.onSession(domains);
+    this.frames.onSession(async (sid) => {
+      await domains(sid);
+      const r = await t.send<{ result: RemoteObject }>("Runtime.evaluate", { expression: "document.readyState", returnByValue: true }, sid).catch(() => undefined);
+      if (r && r.result.value !== "loading") arrived(sid);
+    });
     await domains();
     await this.frames.start();
     // Optional extras: an old or embedded Chrome may lack them.
