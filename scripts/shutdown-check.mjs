@@ -19,7 +19,7 @@ function users(dir) {
   return out.split(/\r?\n/).filter((l) => l.includes(`user-data-dir=${dir}`));
 }
 
-async function run(name, stop) {
+async function run(name, stop, killed = false) {
   // A temp folder of its own, so another server's browser is never counted.
   const temp = realpathSync.native(mkdtempSync(join(tmpdir(), "uir-shutdown-")));
   const env = { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp };
@@ -44,7 +44,8 @@ async function run(name, stop) {
   await Promise.race([gone, sleep(10_000)]);
   await sleep(2000);
   const [left, folders] = [users(temp), readdirSync(temp).filter((f) => f.startsWith("uir-"))];
-  const ok = left.length === 0 && folders.length === 0;
+  // A killed server cannot remove its folders: a later start of the server does.
+  const ok = left.length === 0 && (killed || folders.length === 0);
   console.log(`${ok ? "ok  " : "LEFT"}  ${name}: ${left.length} of ${before} browser processes, ${folders.length} folders${ok ? "" : ` in ${temp}`}`);
   for (const l of left.filter((l) => !l.includes("--type="))) console.log(`      still running: ${l.trim().slice(0, 100)}`);
   try {
@@ -59,5 +60,5 @@ const midCall = await run("the client goes in the middle of a call", (s) => {
   send(s, { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "check", version: "0" } } }, { method: "notifications/initialized" }, { id: 2, method: "tools/call", params: { name: "get_ui_snapshot", arguments: { url: "https://example.com" } } });
   setTimeout(() => s.stdin.end(), 150);
 });
-await run("the server is killed (for information)", (s) => s.kill("SIGKILL"));
-process.exit(closed && midCall ? 0 : 1);
+const kill = await run("the server is killed", (s) => s.kill("SIGKILL"), true);
+process.exit(closed && midCall && kill ? 0 : 1);

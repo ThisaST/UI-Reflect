@@ -5,8 +5,9 @@
  * to the user, never shared with a second browser, and never one we did not make.
  */
 
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -150,23 +151,48 @@ export function devToolsAddress(dir: string): { port: number; target: string } |
   }
 }
 
-/** A server that was killed leaves its browser running, and that keeps the profile. */
+/**
+ * The browser process that uses this profile folder, from the lock Chrome keeps in
+ * it. The lock can be left over and its number long given to another program, so
+ * the process must also have been started with this folder. Not known on Windows.
+ */
+export function browserOf(dir: string): number | undefined {
+  if (process.platform === "win32") return undefined;
+  try {
+    const pid = Number(/-(\d+)$/.exec(readlinkSync(join(dir, "SingletonLock")))?.[1]);
+    if (!pid || !alive(pid)) return undefined;
+    const command =
+      process.platform === "linux"
+        ? readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ")
+        : execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+    return `${command.trim()} `.includes(`--user-data-dir=${dir} `) ? pid : undefined;
+  } catch {
+    return undefined; // no lock, or ended just now
+  }
+}
+
+/**
+ * The browser of a server that was killed closes by itself, but it may still be at
+ * it, and a running download keeps it. It holds the profile until it has gone.
+ */
 async function closeOrphan(dir: string, mine: () => boolean): Promise<void> {
+  let pid = browserOf(dir);
   const at = devToolsAddress(dir);
-  if (!at) return;
   // The address has the browser's own random id in it, so nothing else answers.
-  const conn = await Promise.race([connectCDP({ host: "127.0.0.1", ...at }).catch(() => undefined), sleep(2000).then(() => undefined)]);
-  if (!conn) return;
-  const t = conn.transport;
-  const inTime = <T>(work: Promise<T>, ms: number) => Promise.race([work.catch(() => undefined), sleep(ms).then(() => undefined)]);
-  const info = await inTime(t.send<{ processInfo: { type: string; id: number }[] }>("SystemInfo.getProcessInfo"), 1000);
-  const pid = info?.processInfo.find((p) => p.type === "browser")?.id;
-  // Killed while it started, it never got the logins; what it has is not worth keeping.
-  if (readText(join(dir, RESTORED_FILE)) === at.target) await inTime(saveSession(dir, t, mine), 1000);
-  await inTime(t.send("Browser.close"), 1000);
-  await conn.close().catch(() => {});
-  if (!pid) throw new ProfileInUseError();
-  // The connection ends at once, the process perhaps not: a running download keeps it.
+  const conn = at && (await Promise.race([connectCDP({ host: "127.0.0.1", ...at }).catch(() => undefined), sleep(2000).then(() => undefined)]));
+  if (conn) {
+    const t = conn.transport;
+    const inTime = <T>(work: Promise<T>, ms: number) => Promise.race([work.catch(() => undefined), sleep(ms).then(() => undefined)]);
+    const info = await inTime(t.send<{ processInfo: { type: string; id: number }[] }>("SystemInfo.getProcessInfo"), 1000);
+    pid ??= info?.processInfo.find((p) => p.type === "browser")?.id;
+    // Killed while it started, it never got the logins; what it has is not worth keeping.
+    if (readText(join(dir, RESTORED_FILE)) === at.target) await inTime(saveSession(dir, t, mine), 1000);
+    await inTime(t.send("Browser.close"), 1000);
+    await conn.close().catch(() => {});
+    if (!pid && process.platform === "win32") throw new ProfileInUseError();
+  }
+  if (!pid) return;
+  // The connection ends at once, the process perhaps not.
   for (let i = 0; alive(pid) && i < 40; i++) await sleep(50);
   if (!alive(pid)) return;
   try {

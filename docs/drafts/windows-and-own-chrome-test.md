@@ -6,9 +6,10 @@ Two things no test has covered. Each takes about ten minutes.
 
 **Why it may fail.** On Windows the Chrome process we start can hand over to another one and end, so killing
 it does not stop the browser. The server therefore asks Chrome to close over its debugging connection. If the
-server itself is killed, nobody asks.
+server itself is killed, Chrome should quit because a pipe between the two closes. Neither has been seen to
+work on Windows.
 
-On macOS (2026-12-24, Chrome 159) the first two cases below pass.
+On macOS (2026-12-24, Chrome 159) all three cases below pass.
 
 Needs Windows 10 or 11, Chrome, Node 24 or later, git. In PowerShell:
 
@@ -25,7 +26,7 @@ time and prints what is left:
 |---|---|
 | the client closes the connection | `ok`: no browser, no folder |
 | the client goes in the middle of a call | `ok`: no browser, no folder |
-| the server is killed | `LEFT`: known, the browser stays, on macOS too. Stop it with the process number shown |
+| the server is killed | `ok`: no browser; two folders may stay, a later start removes them |
 
 Then once with a real client: add the server to Claude Code or Claude Desktop, ask for a snapshot of
 example.com, quit the client, wait 10 seconds, and run:

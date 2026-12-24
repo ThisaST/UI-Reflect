@@ -80,7 +80,7 @@ describe("saved logins", () => {
     await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain(SIGNED_IN));
   }, T);
 
-  it.skipIf(process.platform === "win32")("are taken over from a server that was killed, whose browser still runs", async () => {
+  it.skipIf(process.platform === "win32")("are taken over from a server that was killed", async () => {
     const p = spawn(process.execPath, [CLI], { env: { ...process.env, UIR_PROFILE_DIR: dir } });
     let err = "";
     let out = "";
