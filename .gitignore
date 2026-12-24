@@ -12,3 +12,6 @@ coverage/
 packages/bench/.runs/
 packages/bench/report/*.local.*
 docs/demo/
+
+# release tarballs (scripts/pack.sh)
+/packs/

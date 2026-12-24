@@ -1,24 +1,25 @@
 name: Release
 
 # Publishes @ui-reflect/schema, @ui-reflect/reflect-web and @ui-reflect/mcp-server
-# to npm when a version tag is pushed (e.g. `v0.1.0`). @ui-reflect/bench is
+# to npm when a version tag is pushed (e.g. `v0.1.0`). Started by hand (Actions →
+# Release → Run workflow) it does everything except publish. @ui-reflect/bench is
 # private and never published. See RELEASING.md for the checklist.
 #
-# Needs the repository secret NPM_TOKEN (an npm automation token for the
-# @ui-reflect scope). Provenance is attested through GitHub OIDC.
+# There is no npm token: npm trusts this workflow file (trusted publishing over
+# GitHub OIDC) and adds provenance by itself.
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write # npm provenance
 
 jobs:
-  publish:
+  check:
+    name: check, pack and dry run
     runs-on: ubuntu-latest
-    environment: npm
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -26,23 +27,42 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          registry-url: https://registry.npmjs.org
+      - name: Tag matches the package version
+        if: github.ref_type == 'tag'
+        run: |
+          v=$(node -p "require('./packages/mcp-server/package.json').version")
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "the packages are $v but the tag is $GITHUB_REF_NAME"; exit 1
+          fi
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
-      - name: Tag matches package versions
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          for p in schema reflect-web mcp-server; do
-            v=$(node -p "require('./packages/$p/package.json').version")
-            if [ "$v" != "$tag" ]; then
-              echo "packages/$p is $v but the tag is v$tag"; exit 1
-            fi
-          done
-      - name: Publish
-        # pnpm rewrites workspace:* to the real versions in the published manifests.
-        run: pnpm --recursive publish --access public --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: "true"
+      - run: scripts/pack.sh packs # also checks that the three versions agree
+      - run: scripts/publish.sh packs --dry-run
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packs
+          path: packs
+          if-no-files-found: error
+
+  publish:
+    # Publishes the very tarballs that were checked. Only this job can prove to
+    # npm who it is, and it runs no code from our dependencies.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: check
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24 # its npm must be 11.5.1 or later for trusted publishing
+      - uses: actions/download-artifact@v8
+        with:
+          name: packs
+          path: packs
+      - run: scripts/publish.sh packs

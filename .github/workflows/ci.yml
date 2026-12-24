@@ -47,20 +47,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Pack
-        run: |
-          mkdir -p "$RUNNER_TEMP/packs"
-          for p in schema reflect-web mcp-server; do
-            (cd "packages/$p" && pnpm pack --pack-destination "$RUNNER_TEMP/packs")
-          done
-      - name: Install tarballs into an empty project
-        working-directory: ${{ runner.temp }}
-        run: |
-          mkdir consumer && cd consumer
-          echo '{"name":"consumer","private":true,"type":"module"}' > package.json
-          npm install --no-audit --no-fund ../packs/*.tgz
-      - name: MCP initialize over stdio (attaches to a CI Chrome)
-        working-directory: ${{ runner.temp }}/consumer
+      - run: scripts/pack.sh "$RUNNER_TEMP/packs"
+      # With npm itself, as in a release: catches a bad manifest before a tag does.
+      - run: scripts/publish.sh "$RUNNER_TEMP/packs" --dry-run
+      - name: Install the tarballs and start the server
         run: |
           google-chrome --headless=new --remote-debugging-port=9222 --no-first-run about:blank &
           # Chrome can take well over a few seconds to start on a runner: wait
@@ -70,33 +60,4 @@ jobs:
             if [ "$i" = 60 ]; then echo "Chrome DevTools did not come up within 60 s"; exit 1; fi
             sleep 1
           done
-          node -e '
-            const { spawn } = require("child_process");
-            const p = spawn("npx", ["--no-install", "ui-reflect-mcp"], {
-              env: { ...process.env, UIR_CHROME_PORT: "9222" },
-              stdio: ["pipe", "pipe", "pipe"],
-            });
-            // Send initialize once the server says it is ready (stderr is its log).
-            let err = "", sent = false;
-            p.stderr.on("data", (d) => {
-              process.stderr.write(d);
-              err += d;
-              if (sent || !err.includes("ui-reflect MCP server ready")) return;
-              sent = true;
-              p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize",
-                params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ci", version: "0" } } }) + "\n");
-            });
-            let out = "";
-            p.stdout.on("data", (d) => {
-              out += d;
-              if (!out.includes("\n")) return;
-              const msg = JSON.parse(out.split("\n")[0]);
-              if (msg.result?.serverInfo?.name !== "ui-reflect") { console.error(out); process.exit(1); }
-              console.log("serverInfo:", JSON.stringify(msg.result.serverInfo));
-              p.stdin.end();
-              process.exit(0);
-            });
-            // A server that dies on startup fails the step now, with its own error above.
-            p.on("exit", (code) => { console.error(`ui-reflect-mcp exited (code ${code}) before answering initialize`); process.exit(1); });
-            setTimeout(() => { console.error("timed out waiting for initialize"); process.exit(1); }, 60000);
-          '
+          UIR_CHROME_PORT=9222 node scripts/packed-smoke.mjs "$RUNNER_TEMP/packs"
