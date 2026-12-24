@@ -14,7 +14,7 @@ two conditions before we began:
 
 **Where that stands.** Over 50 whole tasks the first holds clearly (64.2% fewer). On
 single pages it holds barely for the snapshot an agent receives (31.4% at the median)
-and fails when both formats show the same information (25.4%). The second is not
+and fails with every list open (25.4%). The second is not
 proven. Our largest sweep has 50 tasks, and
 that is too few to show it.
 
@@ -23,7 +23,8 @@ that is too few to show it.
 18 live pages, 2026-12-22, both formats captured in the same run, counted with the
 o200k tokenizer. "As served" is what an agent gets: long lists are folded to one
 line that it can open. "Lists open" has every list item in it, as the ARIA snapshot
-always does.
+always does. Ours still clips a text after 80 characters, which the ARIA snapshot does
+not. Measured again on 2026-12-24 with nothing clipped, the saving is 24.9%.
 
 | Page | ARIA snapshot | As served | Saving | Lists open | Saving |
 |---|---:|---:|---:|---:|---:|
@@ -52,6 +53,23 @@ always does.
 - Compact pages gain almost nothing: 2.2% on Open Library, 2.3% on a plain form.
 - An earlier headline of ours said 40.8%. It left out the handles that an agent
   needs to click anything, so it was too good. Do not quote it.
+
+## Against other agents' own page text
+
+Playwright's snapshot is not what every agent reads. On 2026-12-24 we read the same 18
+open tabs with browser-use's `bu.state()` and Stagehand's `page.snapshot()` as well
+([all pages](../packages/bench/report/rival-formats.md)).
+
+- **browser-use's text is shorter than ours.** With nothing cut it keeps all the words a
+  person sees on the page (median 100%), and ours with lists open is 56.7% longer at the
+  median and keeps 90%. As served, ours is still 33.4% longer. By default browser-use cuts
+  a page at 3,000 characters, which keeps half of the words or fewer on 9 of the 18 pages.
+- **Stagehand's is longer.** Ours takes 45.3% fewer tokens with lists open and 41.7% fewer
+  with nothing clipped, and is smaller on 16 of the 18 pages.
+
+browser-use leaves out nesting and prints one short handle for each control. We spend
+tokens on indentation, longer handles and lines that only name a role. This compares
+page text only: we have not run tasks against either.
 
 ## Where it costs more
 

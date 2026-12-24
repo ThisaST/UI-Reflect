@@ -5,7 +5,7 @@
  * This is the experiment behind the layered-perception design:
  *
  *   full     legacy `txt "…"` wrapper on every prose node
- *   bare     same prose, no wrapper — lossless
+ *   bare     same prose, no wrapper
  *   outline  prose withheld, containers marked ` +<n>c #id` and expanded on
  *            demand via describe_element
  *
@@ -190,12 +190,12 @@ async function main(): Promise<void> {
     "|---|---:|---:|---|",
   ];
   const info: Record<string, string> = {
-    "bare-norefs": "complete, no handles (not what an agent receives)",
-    full: "complete (legacy encoding)",
-    bare: "complete (lossless re-encoding)",
+    "bare-norefs": "long lists folded, texts clipped at 80 characters; no handles (not what an agent receives)",
+    full: "the same with handles (legacy encoding)",
+    bare: "the same as `full`, shorter encoding",
     outline: "prose deferred, retrievable by id",
     agent: "**what an agent receives**; long lists folded, expandable by id",
-    expanded: "agent snapshot with every list expanded (equal information)",
+    expanded: "agent snapshot with every list expanded; texts clipped at 80 characters",
   };
   for (const m of COLUMNS) {
     const xs = redOf(m);

@@ -16,7 +16,7 @@ advantage is layering, not encoding — so this project added layering.
 | Mode | Prose | Use |
 |---|---|---|
 | `full` | `txt "…"` wrapper on every text node | legacy; parsers that expect it |
-| `bare` | text content alone, no wrapper or quotes | **default** — lossless, cheaper |
+| `bare` | text content alone, no wrapper or quotes | **default** — cheaper, same content as `full` (both clip a text after 80 characters) |
 | `outline` | deferred behind ` +<n>c #id` markers | navigation-heavy work on text-heavy pages |
 
 `bare` is a pure win: a text node carries no state, affordance, or ref, so the
@@ -37,13 +37,13 @@ through `ReflectSession` (the object behind `get_ui_snapshot`):
 | Comparison (vs Playwright ARIA) | Median |
 |---|---:|
 | `get_ui_snapshot` as served: `bare`, `#id` handles, long lists folded | **31.4%** |
-| the same with every folded list expanded (equal information) | **25.4%** |
+| the same with every folded list expanded (texts still clipped at 80 characters) | **25.4%** |
 | `outline`, with handles | **37.9%** |
 | `bare` without handles (encoding only; not what an agent receives) | 46.9% |
 
 The first row is the one that counts for an agent, and it is only just above the 30%
 gate (28.6% on 2026-12-16, before split text was joined and the window widened
-to 1280 px); at equal information it is below. The last row is the comparison the earlier 40.8% headline used: it left
+to 1280 px); with lists expanded it is below. The last row is the comparison the earlier 40.8% headline used: it left
 out the handles an agent needs to act at all.
 
 Against `agent-browser` (measured 2026-08 with the old no-handles method, not

@@ -13,12 +13,12 @@
 
 | Mode | Median reduction | Mean | Information |
 |---|---:|---:|---|
-| `bare-norefs` | **46.9%** | 50.6% | complete, no handles (not what an agent receives) |
-| `full` | **27.5%** | 34.0% | complete (legacy encoding) |
-| `bare` | **31.6%** | 37.7% | complete (lossless re-encoding) |
+| `bare-norefs` | **46.9%** | 50.6% | long lists folded, texts clipped at 80 characters; no handles (not what an agent receives) |
+| `full` | **27.5%** | 34.0% | the same with handles (legacy encoding) |
+| `bare` | **31.6%** | 37.7% | the same as `full`, shorter encoding |
 | `outline` | **37.9%** | 42.7% | prose deferred, retrievable by id |
 | `agent` | **31.4%** | 37.5% | **what an agent receives**; long lists folded, expandable by id |
-| `expanded` | **25.4%** | 24.1% | agent snapshot with every list expanded (equal information) |
+| `expanded` | **25.4%** | 24.1% | agent snapshot with every list expanded; texts clipped at 80 characters |
 
 ## Per page (o200k tokens)
 

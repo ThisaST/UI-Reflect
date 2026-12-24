@@ -3,13 +3,14 @@
 *2026-12-24. The criteria are from [the plan, §6](development-plan.md#6-success-criteria).
 The numbers are explained in [the results post](results-post.md).*
 
-**Decision: open.** To be filled in by the project owner: ☐ go ☐ no-go ☐ go after the large sweep. Date:
+**Decision: open.** To be filled in by the project owner: ☐ go ☐ no-go ☐ shorten the format, then the large sweep. Date:
 
-## Recommendation: go after the large sweep
+## Recommendation: shorten the format first, then the large sweep, then decide
 
-Keep going, but claim only the token saving until the large sweep has run. The saving
-is real on whole tasks. That it costs no task success is likely but unproven, and that
-is the half that decides whether anyone should adopt this.
+The token saving against Playwright is real on whole tasks. That it costs no task success
+is likely but unproven. But since the plan was written the yardstick has moved: browser-use's
+own page text is now shorter than ours and keeps more of the page. The sweep measures one
+exact format, so paying for it before the format changes would mean paying twice.
 
 | Criterion | Evidence | Met? |
 |---|---|---|
@@ -19,13 +20,18 @@ is the half that decides whether anyone should adopt this.
 
 ## What speaks against it
 
-- On single pages the saving is only 31.4%, and 25.4% at equal information. Much of the
+- On single pages the saving is only 31.4%, and 25.4% with lists open. Much of the
   gain comes from folding long lists. If "30%" is read per page, criterion 1 is marginal.
+- **browser-use's page text beats ours.** On the same 18 open tabs ours is 33.4% longer as served
+  and 56.7% longer with lists open, while theirs keeps all visible words (median). Against
+  Stagehand's we are 45.3% shorter ([measurement](../packages/bench/report/rival-formats.md)).
+- Our snapshot clips texts at 80 characters. With nothing clipped the saving against Playwright
+  is 24.9%.
 - Compact pages and small forms save about nothing.
 - Everything rests on one model family and on tasks we wrote. The 10-task pilot on another
   model is too small to count.
-- Both frameworks have since built short page views of their own, so criterion 3 is harder
-  than when it was written ([pitch notes](drafts/pitches.md)).
+- browser-use has no reason to adopt ours as it is, so criterion 3 rests on Stagehand or on stars
+  ([pitch notes](drafts/pitches.md)).
 
 ## What would decide it
 

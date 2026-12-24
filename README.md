@@ -4,11 +4,12 @@
 
 UI-Reflect maps live web UIs into a compact intermediate representation (IR) so
 that AI agents perceive screens in fewer tokens — **31% fewer than Playwright's
-ARIA snapshot at the median of 18 live pages**, 25% when both show the same
-information — while still being able to click, type, and submit. What we measured,
+ARIA snapshot at the median of 18 live pages**, 25% with every list and text in
+full — while still being able to click, type, and submit. What we measured,
 including where it loses: [`docs/results-post.md`](docs/results-post.md).
 
-Prose is layered: `bare` (default, lossless) ships every character; `outline`
+Prose is layered: `bare` (default) ships every text, each clipped after 80
+characters (`describe_element` returns the whole text); `outline`
 defers article text behind ` +<n>c #id` markers that `describe_element` expands.
 See [`docs/perception-modes.md`](docs/perception-modes.md) for the measurements
 and the three findings that shaped the design.
@@ -52,9 +53,14 @@ the median saving against Playwright's real ARIA snapshot is:
 | What is compared | Median saving | vs ≥30% gate |
 |---|---:|---|
 | `get_ui_snapshot` as served (`bare`, `#id` handles, long lists folded) | **31.4%** | just above |
-| same, every folded list expanded (equal information) | **25.4%** | below |
+| same, every folded list expanded (texts still clipped at 80 characters) | **25.4%** | below |
 | `outline` mode, with handles (prose deferred behind ids) | 37.9% | above |
 | `bare` without handles (encoding only; the old 40.8% headline) | 46.9% | above, but not what an agent gets |
+
+Playwright's snapshot does not clip text. With nothing clipped on our side either, the
+saving was 24.9% on 2026-12-24. The same measurement shows that browser-use's own page
+text is shorter than ours, and Stagehand's longer
+([`rival-formats.md`](packages/bench/report/rival-formats.md)).
 
 It was 28.6% on 2026-12-16. Since then split text is joined, bullets and repeated
 field values are gone, and the browser window went from Chrome's 800 to 1280

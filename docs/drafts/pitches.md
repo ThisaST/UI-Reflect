@@ -15,14 +15,26 @@ Both have moved:
   ([browserbase/stagehand#2926](https://github.com/browserbase/stagehand/pull/2926)) that
   shortens it for one integration, because the raw tree filled the context.
 
-So "adopt our server" is a hard request. A small, useful one is better: one idea for browser-use,
-one benchmark entry for Stagehand.
+## What we measured (2026-12-24)
+
+The same 18 open tabs, read by all formats, no model ([every page](../../packages/bench/report/rival-formats.md)).
+
+| | Ours as served | Ours, lists open | Ours, nothing clipped |
+|---|---:|---:|---:|
+| against Stagehand 4.5.0 `page.snapshot()` | 52.3% shorter | 45.3% shorter | 41.7% shorter |
+| against browser-use `bu.state()` with nothing cut | 33.4% **longer** | 56.7% **longer** | 65.7% **longer** |
+
+So:
+
+- **Do not offer UI-Reflect to browser-use now.** Their text is shorter and keeps more. Learn from it first.
+  One idea of ours may still help them, and the draft below offers only that.
+- **Stagehand is the better first contact.** Start with a small thing: an entry in their benchmark.
 
 ## Before sending
 
-1. **Measure against their format, not Playwright's.** We have no numbers for either. Without them
-   the first reply will be "compared to ours?".
-2. Publish 0.1.0 on npm, so that they can try it in one command.
+1. browser-use: try the idea inside their `ax.py` and measure it. The draft has no result yet, and should not go
+   out without one.
+2. Stagehand: publish 0.1.0 on npm, so that they can try it in one command.
 3. Preferably have the large sweep. Until then, say that task success is not proven.
 
 ## browser-use: a feature request
@@ -43,10 +55,12 @@ rules: a regression test that fails without the change, and no edits to the syst
 > Before cutting, fold runs of siblings with the same shape: print the first few and then one line such
 > as `…×89 more`, with an id the model can use to open the rest. Cut the middle only if it is still too long.
 >
-> I do this in UI-Reflect, an MIT-licensed page reader for agents. On the Hacker News front page it
-> takes the snapshot from 4,805 to 559 tokens, and on books.toscrape.com from 3,573 to 663. I have not
-> measured it inside browser-use. It has a cost: if the answer is in the folded part, the agent needs one
-> more step.
+> I read 18 public pages with `bu.state()` from main. 12 were over the default `max`. The Hacker News front page
+> is 2,242 tokens in full and 1,080 after the cut, and about half of its visible words are gone, from the middle of
+> the list. Folding would say how many rows are missing and give a handle to open them. It has a cost: if the
+> answer is in the folded part, the agent needs one more step.
+>
+> [Result of folding inside `ax.py` on the same pages: to be measured before this is sent]
 >
 > **Workarounds tried**
 > `bu.state(max=30000)`, which brings everything back.
@@ -66,10 +80,10 @@ on outside pull requests starts only after a team member approves.
 > among them. Would you take a PR that adds UI-Reflect as another one, in `packages/evals/core/tools`?
 > It would touch only the evals.
 >
-> Why it may interest you: against Playwright's ARIA snapshot, agents read 64% fewer page tokens over 50
-> live tasks (Claude Opus 5.5). Single pages save less, 31% at the median, and compact ones almost nothing.
-> Success was 50/50 against 47/50, but on tasks I had already tuned on, so I do not claim it is better, and
-> I would rather see it on your tasks than mine. I have not compared it with your own snapshot yet.
+> Why it may interest you: I read 18 live pages in the same tab with `page.snapshot()` from 4.5.0 and with mine.
+> Mine takes 45% fewer tokens at the median with every list item shown, and 42% fewer when no text is clipped
+> either. On 2 of the 18 pages yours is shorter. That is page text only. I have not run tasks against
+> Stagehand, so I claim nothing about success, and I would rather see it on your tasks than mine.
 >
 > If the idea behind it is more useful to you than the tool: most of the saving on long pages is folding
 > runs of similar siblings into one line that can be opened. That might fit what #2926 is after.
@@ -78,6 +92,6 @@ on outside pull requests starts only after a team member approves.
 
 ## Do not
 
-- Say "better success", "equal success" or "41% smaller".
+- Say "better success", "equal success", "41% smaller" or "the shortest format": browser-use's is shorter.
 - Comment on #2926 to advertise. It is someone else's work.
 - Send both in the same words, or follow up more than once.
