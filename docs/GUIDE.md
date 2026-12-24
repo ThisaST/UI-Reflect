@@ -60,8 +60,8 @@ tree, prunes and compresses it into a compact IR, and exposes it — plus the
 ability to act on it — over the Model Context Protocol (MCP).
 
 **The result so far** varies widely by page: about 94% smaller than Playwright's
-ARIA snapshot on Hacker News, 59–76% on Wikipedia articles, and break-even or
-worse on some compact pages. The [README](../README.md#packages) has the medians
+ARIA snapshot on Hacker News, 60–70% on Wikipedia articles, and only 2% on some
+compact pages. The [README](../README.md#packages) has the medians
 and what they leave out.
 
 ---

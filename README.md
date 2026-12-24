@@ -3,10 +3,10 @@
 **A token-optimized UI reflection layer for AI agents.**
 
 UI-Reflect maps live web UIs into a compact intermediate representation (IR) so
-that AI agents perceive screens in far fewer tokens — **~41% fewer (median,
-N=18 live pages) than Playwright's real ARIA snapshot**, and **~42% fewer than
-`agent-browser` at equal information content** — while still being able to
-click, type, and submit.
+that AI agents perceive screens in fewer tokens — **31% fewer than Playwright's
+ARIA snapshot at the median of 18 live pages**, 25% when both show the same
+information — while still being able to click, type, and submit. What we measured,
+including where it loses: [`docs/results-post.md`](docs/results-post.md).
 
 Prose is layered: `bare` (default, lossless) ships every character; `outline`
 defers article text behind ` +<n>c #id` markers that `describe_element` expands.
@@ -63,9 +63,10 @@ too, so 1.4 points over the gate is not a safe margin.
 
 The earlier 40.8% headline measured our snapshot without the `#id` handles an
 agent needs to act, so it overstated the saving. The spread stays wide: about
-94% on Hacker News and 85% on the bookstore (both largely from folded lists:
-with every list expanded they are 47% and 16%), 59–76% on Wikipedia articles, and break-even or worse on some compact pages (playwright.dev −10%,
-the selenium form 1%). The `agent-browser` comparison (41.8% at equal information)
+94% on Hacker News and 86% on the bookstore (both largely from folded lists:
+with every list expanded they are 46% and 23%), 60–70% on Wikipedia articles, and
+little on compact pages (playwright.dev 12%, or 3% with lists expanded; the selenium
+form and Open Library 2%). The `agent-browser` comparison (41.8% at equal information)
 used the old no-handles method and has not been re-measured. Per-task, in the
 Claude sweep, agents saw **75% fewer perception tokens** with Arm A, but that
 figure is measured over every step of the task flows, a different set of
@@ -160,13 +161,14 @@ real API budgets.
 - ✅ **P2** — reflector runs on live pages (example.com, HN, Wikipedia) without crashing
 - ✅ **P3** — an MCP client drives a live page using only the IR tools (snapshot → act → diff)
 - 🟡 **P4 (GO/NO-GO)** — token half **just above the gate on agent snapshots**: 31.4% median vs real ARIA for `get_ui_snapshot` as served, but 25.4% with every folded list expanded; 37.9% for `outline` (N=18 live pages, re-measured 2026-12-22; the old 40.8% left out the `#id` handles); per-task in the sweeps agents saw ~75% fewer perception tokens, on a different page mix; 50-task success sweeps on **Claude Opus 5.5** (agent and judge, effort medium): run 1 A 45/50 vs B 46/50 (Δ −2.0 pts, CI [−12.5, +8.1]; [report](packages/bench/report/claude-opus-5-5/task-success.md)); after fixing the three issues run 1 exposed, run 2 **A 50/50 vs B 47/50** (Δ +6.0 pts, paired 95% CI [−1.3, +16.2], McNemar p=0.25) at **−75.4% median perception tokens** and $4.64 vs $12.16 agent spend ([report](packages/bench/report/claude-opus-5-5-r2/task-success.md)). Run 2's interval clears the −3-point margin, but on the same 50 tasks whose failures shaped the fixes, so it is not yet a clean claim (see caveats). **`outline` mode** (Arm A only, 2026-12-17, with a `read <id>` action for held-back text): **50/50**, but total perception tokens over the sweep are the same as `bare` (1.018M vs 1.020M) and spend is $4.73 vs $4.64 ([report](packages/bench/report/claude-opus-5-5-outline/task-success.md)). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
+  Decision still open: [`docs/go-no-go.md`](docs/go-no-go.md)
 - ⚪ **P5** — open-source publish (after P4 holds at headline scale; negative results published too)
 
 Caveats kept honest:
 
-- The token win varies hugely by page type — huge on content-dense pages
-  (HN +94.8%, Wikipedia articles +62–72%), negative on one already-compact docs
-  page (playwright.dev −13.3%). A single median hides that; the full table is
+- The token win varies hugely by page type. In the first table (July 2026) it was
+  huge on content-dense pages (HN +94.8%, Wikipedia articles +62–72%) and negative
+  on one already-compact docs page (playwright.dev −13.3%). A single median hides that; the full table is
   published.
 - **The gate's "task success within 3 points" is not reachable at 50 tasks.**
   The paired 95% interval on the A−B difference is ±6–13 points at that sample
@@ -183,9 +185,9 @@ Caveats kept honest:
   claiming "within 3 points".
 - **Collapsed lists are deferral, not equal information.** The default
   snapshot folds runs of >10 same-shape siblings into `…×N more #id` (agents
-  expand it by acting on the id). On 7 of the 18 token-table pages that hides
-  list content: Hacker News stories 4–92, 47 bookstore categories, 96–370
-  Wikipedia entries. With every list expanded, the median saving vs Playwright
+  expand it by acting on the id). On 9 of the 18 token-table pages that hides
+  list content: 89 rows on Hacker News, 64 items in the bookstore, 104–378 on
+  Wikipedia articles. With every list expanded, the median saving vs Playwright
   ARIA drops from 31.4% to 25.4% (both on the snapshots agents receive, with
   `#id` handles). Until 2026-12-16 a folded list whose items have an inert
   role (Hacker News's table rows) got no handle and could not be expanded at
