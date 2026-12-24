@@ -19,32 +19,42 @@
  *     --provider anthropic --model claude-opus-5-5 --judge claude-opus-5-5 \
  *     --budget-usd 60 [--effort medium] --out report/claude-opus-5-5
  *
+ * The large sweep (see docs/benchmark-harness.md, "The large sweep"): add
+ * `--tasks ../tasks/sweep-tasks.json --resume`. With --resume, episodes whose
+ * transcripts are in --out are kept and only the missing ones run, so the same
+ * command continues a sweep that stopped. The agent and the judge may come from
+ * different providers: --judge-provider, --judge-base-url, --judge-key-env,
+ * --judge-price-in, --judge-price-out. `--provider compat --base-url <url>
+ * --key-env <NAME>` is any other OpenAI-compatible endpoint.
+ *
  * Imports the BUILT dist (runs under `node --experimental-strip-types`, which
  * does not rewrite relative .ts imports — same convention as token-table.ts).
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectCDP } from "@ui-reflect/reflect-web/node";
 import { launchBrowser } from "@ui-reflect/mcp-server";
 import { chromium } from "playwright-core";
 import {
-  AnthropicModel,
   ArmADriver,
   ArmBDriver,
   BudgetGuard,
   makeLlmJudge,
-  OllamaModel,
-  OpenAIModel,
+  makeModel,
+  PROVIDERS,
   renderTaskCsv,
   renderTaskMarkdown,
   runTask,
   summarizeTasks,
+  SWEEP_STOP_RE,
   taskGate,
   type ArmDriver,
   type ArmId,
+  type ClaudeEffort,
   type LivePage,
+  type ProviderName,
   type Task,
   type TaskResult,
 } from "../dist/index.js";
@@ -56,28 +66,47 @@ function flag(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
+function printSpend(budget: BudgetGuard): void {
+  const s = budget.snapshot();
+  console.log(
+    `spend in this run: $${s.spentUsd.toFixed(4)} of $${s.capUsd.toFixed(2)} over ${s.calls} metered calls ` +
+      `(${s.inputTokens} in / ${s.outputTokens} out tokens)`,
+  );
+}
+
 async function main(): Promise<void> {
-  const provider = (flag("--provider") ?? "ollama").toLowerCase();
-  if (provider !== "ollama" && provider !== "openai" && provider !== "anthropic") {
-    console.error(`unknown --provider "${provider}" (expected: ollama | openai | anthropic)`);
-    process.exit(1);
-  }
-  const keyEnv =
-    provider === "openai" ? "OPENAI_API_KEY" : provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OLLAMA_API_KEY";
-  if (!process.env[keyEnv]) {
+  const providerFlag = (name: string, fallback: string): ProviderName => {
+    const p = (flag(name) ?? fallback).toLowerCase() as ProviderName;
+    if (!PROVIDERS.includes(p)) throw new Error(`unknown ${name} "${p}" (expected: ${PROVIDERS.join(" | ")})`);
+    return p;
+  };
+  const provider = providerFlag("--provider", "ollama");
+  const judgeProvider = providerFlag("--judge-provider", provider);
+  const KEY_ENV: Record<ProviderName, string | undefined> = {
+    openai: "OPENAI_API_KEY",
+    anthropic: "ANTHROPIC_API_KEY",
+    ollama: "OLLAMA_API_KEY",
+    compat: undefined, // named by --key-env
+  };
+  for (const keyEnv of [
+    KEY_ENV[provider] ?? flag("--key-env"),
+    KEY_ENV[judgeProvider] ?? flag("--judge-key-env") ?? (judgeProvider === provider ? flag("--key-env") : undefined),
+  ]) {
+    if (!keyEnv || process.env[keyEnv]) continue;
     console.error(`${keyEnv} is not set — refusing to start a paid run.`);
     console.error(`Set it in your shell (never in a file): export ${keyEnv}=...`);
     process.exit(1);
   }
 
-  const defaults: Record<string, [string, string]> = {
+  const defaults: Partial<Record<ProviderName, [string, string]>> = {
     openai: ["gpt-4o-mini", "gpt-4o-mini"],
     anthropic: ["claude-opus-5-5", "claude-opus-5-5"],
     ollama: ["minimax-m3", "gpt-oss:120b"],
   };
-  const modelId = flag("--model") ?? defaults[provider]![0];
-  const judgeId = flag("--judge") ?? defaults[provider]![1];
-  const effort = (flag("--effort") ?? "medium") as "low" | "medium" | "high" | "xhigh" | "max";
+  const modelId = flag("--model") ?? defaults[provider]?.[0];
+  const judgeId = flag("--judge") ?? defaults[judgeProvider]?.[1];
+  if (!modelId || !judgeId) throw new Error("--provider compat needs --model and --judge");
+  const effort = (flag("--effort") ?? "medium") as ClaudeEffort;
   const tasksPath = resolve(here, flag("--tasks") ?? "../tasks/live-tasks.json");
   const arms = (flag("--arms") ?? "A,B").split(",").map((s) => s.trim().toUpperCase()) as ArmId[];
   const limit = Number(flag("--limit") ?? Infinity);
@@ -95,53 +124,39 @@ async function main(): Promise<void> {
     `task-bench: ${tasks.length} task(s) × arms [${arms.join(",")}] | agent=${modelId} judge=${judgeId} | maxSteps=${maxSteps}`,
   );
 
-  // Metered providers get a HARD spend ceiling shared by agent + judge, so the
-  // cap bounds total sweep spend rather than per-model spend. A breach aborts
-  // the sweep on the same clean abort/resume path as provider quota exhaustion.
-  let model;
-  let judgeModel;
-  let budget: BudgetGuard | undefined;
-  const priceIn = flag("--price-in");
-  const priceOut = flag("--price-out");
-  const priceOverride =
-    priceIn !== undefined && priceOut !== undefined
-      ? { input: Number(priceIn), output: Number(priceOut) }
-      : undefined;
-  if (provider === "anthropic") {
-    const budgetUsd = Number(flag("--budget-usd") ?? 3);
-    budget = new BudgetGuard(budgetUsd);
-    model = new AnthropicModel(modelId, {
-      budget,
-      effort,
-      ...(priceOverride ? { pricePerMTokens: priceOverride } : {}),
-    });
-    judgeModel = new AnthropicModel(judgeId, {
-      budget,
-      effort,
-      ...(priceOverride ? { pricePerMTokens: priceOverride } : {}),
-    });
-    console.log(
-      `budget: HARD cap $${budgetUsd.toFixed(2)} shared by agent+judge | effort=${effort} | ` +
-        `agent $${model.pricePerMTokens.input}/$${model.pricePerMTokens.output} per 1M in/out`,
-    );
-  } else if (provider === "openai") {
-    const budgetUsd = Number(flag("--budget-usd") ?? 3);
-    budget = new BudgetGuard(budgetUsd);
-    model = new OpenAIModel(modelId, { budget, ...(priceOverride ? { pricePerMTokens: priceOverride } : {}) });
-    judgeModel = new OpenAIModel(judgeId, {
-      budget,
-      maxTokens: 2048,
-      ...(priceOverride ? { pricePerMTokens: priceOverride } : {}),
-    });
-    console.log(
-      `budget: HARD cap $${budgetUsd.toFixed(2)} shared by agent+judge | ` +
-        `agent $${model.pricePerMTokens.input}/$${model.pricePerMTokens.output} per 1M in/out ` +
-        `(verify prices; run openai-preflight first)`,
-    );
-  } else {
-    model = new OllamaModel(modelId);
-    judgeModel = new OllamaModel(judgeId, { maxTokens: 2048 });
-  }
+  // One HARD spend ceiling shared by agent and judge, so that it bounds the whole
+  // run. A breach stops the sweep on the same clean path as an empty quota.
+  const price = (prefix: string): { input: number; output: number } | undefined => {
+    const [i, o] = [flag(`--${prefix}price-in`), flag(`--${prefix}price-out`)];
+    return i !== undefined && o !== undefined ? { input: Number(i), output: Number(o) } : undefined;
+  };
+  const budget = new BudgetGuard(Number(flag("--budget-usd") ?? 3));
+  const agentPrice = price("");
+  const model = makeModel(provider, modelId, {
+    budget,
+    effort,
+    ...(agentPrice ? { price: agentPrice } : {}),
+    ...(flag("--max-tokens") ? { maxTokens: Number(flag("--max-tokens")) } : {}),
+    ...(flag("--base-url") ? { baseUrl: flag("--base-url")! } : {}),
+    ...(flag("--key-env") ? { keyEnv: flag("--key-env")! } : {}),
+  });
+  const same = judgeProvider === provider;
+  const judgePrice = price("judge-") ?? (same && judgeId === modelId ? agentPrice : undefined);
+  const judgeUrl = flag("--judge-base-url") ?? (same ? flag("--base-url") : undefined);
+  const judgeKey = flag("--judge-key-env") ?? (same ? flag("--key-env") : undefined);
+  const judgeModel = makeModel(judgeProvider, judgeId, {
+    budget,
+    effort,
+    ...(judgeProvider === "anthropic" ? {} : { maxTokens: 4096 }),
+    ...(judgePrice ? { price: judgePrice } : {}),
+    ...(judgeUrl ? { baseUrl: judgeUrl } : {}),
+    ...(judgeKey ? { keyEnv: judgeKey } : {}),
+  });
+  const usd = (m: typeof model): string => `$${m.pricePerMTokens.input}/$${m.pricePerMTokens.output}`;
+  console.log(
+    `budget: HARD cap $${budget.capUsd.toFixed(2)} shared by agent and judge | ` +
+      `per 1M in/out: agent ${usd(model)}, judge ${usd(judgeModel)} (check these against today's price list)`,
+  );
   const judge = makeLlmJudge(judgeModel);
 
   // One managed browser (UIR_* env vars respected), relaunched if it dies.
@@ -168,11 +183,34 @@ async function main(): Promise<void> {
   const transcriptsDir = join(outDir, "transcripts");
   mkdirSync(transcriptsDir, { recursive: true });
 
+  // What this folder was measured with. Resuming with anything else would mix
+  // two experiments in one table.
+  const resume = process.argv.includes("--resume");
+  const setup = { provider, model: modelId, judgeProvider, judge: judgeId, effort, maxSteps, settleMs, textMode, tasks: basename(tasksPath) };
+  const setupPath = join(outDir, "run.json");
+  if (resume && existsSync(setupPath)) {
+    const before = readFileSync(setupPath, "utf8").trim();
+    if (before !== JSON.stringify(setup)) {
+      await closeBrowser();
+      throw new Error(`${setupPath} was made with other settings:\n  ${before}\nUse another --out.`);
+    }
+  }
+  writeFileSync(setupPath, JSON.stringify(setup) + "\n");
+
   const results: TaskResult[] = [];
+  const t0 = Date.now();
+  let ran = 0;
   try {
     for (const task of tasks) {
       for (const arm of arms) {
-        console.log(`\n▶ ${task.id} — arm ${arm}`);
+        const saved = join(transcriptsDir, `${task.id}-${arm}.json`);
+        if (resume && existsSync(saved)) {
+          results.push(JSON.parse(readFileSync(saved, "utf8")) as TaskResult);
+          continue;
+        }
+        const left = tasks.length * arms.length - results.length;
+        const eta = ran > 0 ? ` | about ${Math.round((((Date.now() - t0) / ran) * left) / 60_000)} min left` : "";
+        console.log(`\n▶ ${task.id} — arm ${arm} (${left} to go${eta})`);
         let result!: TaskResult;
         let pwPage: LivePage | undefined;
         for (let attempt = 0; ; attempt++) {
@@ -210,25 +248,16 @@ async function main(): Promise<void> {
             await openBrowser();
             continue;
           }
-          if (/quota exhausted|budget exhausted|harness lost/.test(msg)) {
+          if (SWEEP_STOP_RE.test(msg) || /harness lost/.test(msg)) {
             // Provider quota ran out mid-sweep. Abort WITHOUT recording this
             // episode — a quota failure says nothing about either arm. Resume
             // from this task once the quota window resets, then rebuild the
             // report from transcripts.
             if (pwPage) await (pwPage as unknown as { close(): Promise<void> }).close().catch(() => {});
-            const idx = offset + tasks.indexOf(task);
             console.error(`\n⛔ ${msg}`);
-            console.error(`Aborted during ${task.id} (arm ${arm}) — this episode was NOT recorded.`);
-            if (budget) {
-              const s = budget.snapshot();
-              console.error(
-                `Spend: $${s.spentUsd.toFixed(4)} of $${s.capUsd.toFixed(2)} over ${s.calls} calls ` +
-                  `(${s.inputTokens} in / ${s.outputTokens} out tokens).`,
-              );
-            }
-            console.error(`Completed episodes' transcripts are on disk. When quota resets, resume with:`);
-            console.error(`  ... task-bench --offset ${idx}`);
-            console.error(`then assemble the final report:  pnpm --filter @ui-reflect/bench task-report`);
+            console.error(`Stopped during ${task.id} (arm ${arm}); this episode was NOT recorded.`);
+            printSpend(budget);
+            console.error(`Finished episodes are on disk. Run the same command with --resume to go on.`);
             process.exitCode = 2;
             return;
           }
@@ -251,10 +280,8 @@ async function main(): Promise<void> {
         break;
         }
         results.push(result);
-        writeFileSync(
-          join(transcriptsDir, `${task.id}-${arm}.json`),
-          JSON.stringify(result, null, 2),
-        );
+        ran++;
+        writeFileSync(saved, JSON.stringify(result, null, 2));
         console.log(
           `  ${result.success ? "✅ success" : "❌ failure"} | steps=${result.steps} | perception tok=${result.perceptionInputTokens} | ${result.judgeRationale.slice(0, 120)}`,
         );
@@ -272,10 +299,11 @@ async function main(): Promise<void> {
     notes: [
       provider === "anthropic"
         ? `provider: Anthropic Messages API (metered; effort=${effort}; adaptive thinking; no refusal fallback, so one model per arm). Perception tokens are the o200k-proportional share of Claude's billed input`
-        : provider === "openai"
-          ? "provider: OpenAI (metered)"
-          : "provider: Ollama cloud (subscription billing — USD column is 0; token counts are the cost signal)",
-      "tasks: hand-curated Online-Mind2Web-STYLE login-free set (the official OM2W task list is auth-gated on HuggingFace); documented deviation",
+        : provider === "ollama"
+          ? "provider: Ollama cloud (subscription billing — USD column is 0; token counts are the cost signal)"
+          : `provider: ${provider}${flag("--base-url") ? ` (${flag("--base-url")})` : ""}`,
+      ...(judgeProvider !== provider ? [`judge provider: ${judgeProvider}`] : []),
+      `tasks: ${basename(tasksPath)}, a hand-made or generated Online-Mind2Web-STYLE login-free set (the official OM2W task list is auth-gated on HuggingFace); documented deviation`,
       "Arm A ran in full-snapshot-per-step mode; get_ui_diff would reduce Arm A further and is unexercised here",
       textMode === "outline"
         ? "Arm A text mode: OUTLINE — long prose held back behind ` +<n>c #id`; the agent can `read <id>` (describe_element) and the read text is counted as perception tokens"
@@ -290,13 +318,7 @@ async function main(): Promise<void> {
   writeFileSync(join(outDir, "task-success.csv"), csv);
 
   console.log(`\nwrote ${join(outDir, "task-success.md")} and .csv (+ transcripts/)`);
-  if (budget) {
-    const s = budget.snapshot();
-    console.log(
-      `spend: $${s.spentUsd.toFixed(4)} of $${s.capUsd.toFixed(2)} cap over ${s.calls} calls ` +
-        `(${s.inputTokens} in / ${s.outputTokens} out tokens)`,
-    );
-  }
+  printSpend(budget);
   const summaries = summarizeTasks(results);
   if (summaries.some((s) => s.arm === "A") && summaries.some((s) => s.arm === "B")) {
     console.log(`\nGATE: ${taskGate(summaries, results).detail}`);

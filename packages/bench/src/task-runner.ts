@@ -38,6 +38,13 @@ export interface Task {
   successRubric: string;
   /** optional cap; defaults to the harness max */
   maxSteps?: number;
+  /**
+   * The template this task was made from. Tasks of one family tend to pass or
+   * fail together, so the report also gives an interval that allows for that.
+   */
+  family?: string;
+  /** The known right answer, where there is one: checks the judge, never shown to the agent. */
+  answer?: string;
 }
 
 /** One turn's token accounting, with the perception payload split out. */
@@ -104,6 +111,10 @@ export interface TaskResult {
    * applies to it) — the report surfaces the count so it can't hide.
    */
   judgeBlinded?: boolean;
+  /** the task's `family`, kept here so that a report needs only the results */
+  family?: string;
+  /** whether the final answer contains the task's known answer (only if it has one) */
+  answerMatch?: boolean;
   /** raw transcript for publication (redact API keys only) */
   transcript: string[];
 }
@@ -347,6 +358,30 @@ export interface RunTaskDeps {
   log?: (line: string) => void;
 }
 
+/**
+ * Conditions of the account or the model server, not of the agent: out of
+ * quota or budget, a bad key, a missing model, a prompt that was cut. Recording
+ * them would fill the report with failures that say nothing about either arm.
+ */
+export const SWEEP_STOP_RE = /quota exhausted|budget exhausted|auth failed|model setup/;
+
+/** Lower case, no thousands separators or accents, single spaces. */
+const plain = (s: string): string =>
+  s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/(\d),(?=\d{3})/g, "$1")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+
+/** Does `text` contain `answer` as a whole word or number ("19" is not in "1912")? */
+export function containsAnswer(text: string, answer: string): boolean {
+  const a = plain(answer).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${a}(?![\\p{L}\\p{N}])`, "u").test(plain(text));
+}
+
 /** Extra format paragraph for Arm A in `outline` mode. */
 const OUTLINE_DOC = [
   "Long runs of page text are held back to save space: a node ending in",
@@ -364,7 +399,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  * (one lost browser once turned 21 later episodes into bogus failures).
  */
 const HARNESS_LOST_RE =
-  /WebSocket is not open|Target (page, context or browser )?(has been )?closed|browser has disconnected|Connection error|ECONNRESET|socket hang up/i;
+  /WebSocket is not open|Target (page, context or browser )?(has been )?closed|browser has disconnected|Connection error|fetch failed|ECONNRESET|socket hang up/i;
 
 function assertHarnessAlive(text: string): void {
   if (HARNESS_LOST_RE.test(text)) throw new Error(`harness lost: ${text.slice(0, 200)}`);
@@ -445,9 +480,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
     try {
       stepRes = await deps.model.step({ system, perception, history });
     } catch (err) {
-      // Provider quota exhaustion is a harness-level condition, not an agent
-      // failure — propagate so the sweep aborts instead of recording junk.
-      if (err instanceof Error && /quota exhausted/.test(err.message)) throw err;
+      if (err instanceof Error && SWEEP_STOP_RE.test(err.message)) throw err;
       assertHarnessAlive(errMessage(err));
       // A model/API failure ends the episode; the judge sees what happened.
       const msg = `MODEL ERROR: ${errMessage(err)}`;
@@ -544,7 +577,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
   try {
     judged = await deps.judge(task, evidence, judgePage);
   } catch (err) {
-    if (err instanceof Error && /quota exhausted|budget exhausted/.test(err.message)) throw err;
+    if (err instanceof Error && SWEEP_STOP_RE.test(err.message)) throw err;
     judged = { success: false, rationale: `judge error: ${errMessage(err)}` };
   }
   transcript.push(`JUDGE: ${judged.success ? "SUCCESS" : "FAILURE"} — ${judged.rationale}`);
@@ -565,6 +598,8 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
     wallClockMs: Date.now() - t0,
     usd,
     ...(finalAnswer !== undefined ? { finalAnswer } : {}),
+    ...(task.family !== undefined ? { family: task.family } : {}),
+    ...(task.answer !== undefined ? { answerMatch: containsAnswer(finalAnswer ?? "", task.answer) } : {}),
     judgeBlinded,
     transcript,
   };
