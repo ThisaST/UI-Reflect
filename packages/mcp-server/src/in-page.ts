@@ -187,6 +187,8 @@ export const FILL = `function(text){${HELPERS}
     if (inner.length !== 1) return "not-text";
     el = inner[0];
   }
+  // A dropdown built on a field that wants no keyboard (Vuetify) takes no text either.
+  if (el.matches("[role=combobox][inputmode=none]")) return "not-text";
   const type = el.localName === "input" ? el.type : "text";
   if (["checkbox", "radio", "file", "button", "submit", "reset", "image", "hidden"].includes(type)) return type === "file" ? "file" : "not-text";
   if (isDisabled(el)) return "disabled";
@@ -267,6 +269,88 @@ export const PICK_OPTION = `function(text){
   select.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
   select.dispatchEvent(new Event("change", { bubbles: true }));
   return "ok";
+}`;
+
+/**
+ * Is \`this\` a dropdown that a library draws itself: a button, not a field to
+ * type in? Remembers which options were on the page before it opens.
+ */
+export const LIST_TRIGGER = `function(){${HELPERS}
+  const el = elementOf(this);
+  if (!el || !el.isConnected || !el.matches("[role=combobox],[aria-haspopup=listbox]")) return null;
+  if (isDisabled(el)) return "disabled";
+  // aria-readonly alone may only mean that it takes no typing (react-select).
+  const root = el.getRootNode();
+  globalThis.__uirList = { el, before: new Set(root.querySelectorAll("[role=option]")) };
+  // A placeholder is not a choice, even when it reads like one.
+  return { open: el.getAttribute("aria-expanded") === "true", shows: el.hasAttribute("data-placeholder") ? "" : (el.value || el.innerText || "").replace(/\\s+/g, " ").trim() };
+}`;
+
+/**
+ * Wait for the list that \`LIST_TRIGGER\` found to open and find the option with
+ * this label. Only in the list the dropdown says is its own, or among options
+ * that were not there before.
+ */
+export const LIST_OPTION = `async function(text, wasOpen){${HELPERS}
+  const { el, before } = globalThis.__uirList, root = el.getRootNode();
+  const tidy = (s) => (s || "").replace(/\\s+/g, " ").trim(), want = tidy(text);
+  const drawn = (o) => { const r = o.getBoundingClientRect(); return r.width > 1 && r.height > 1 && o.checkVisibility({ visibilityProperty: true }); };
+  const own = () => (el.getAttribute("aria-controls") || el.getAttribute("aria-owns") || "").split(/\\s+/).map((id) => id && root.getElementById(id)).filter(Boolean);
+  const options = () => { const lists = own(), all = [...root.querySelectorAll("[role=option]")].filter(drawn);
+    const mine = all.filter((o) => lists.some((l) => l.contains(o)));
+    // Ant Design keeps the options with a role in a list without size, and draws others beside it.
+    if (!mine.length) for (const l of lists) { let box = l; for (let i = 0; i < 3 && box && !drawn(box); i++) box = box.parentElement;
+      if (box && box !== l && box !== document.body && drawn(box)) mine.push(...[...box.querySelectorAll("*")].filter((e) => !l.contains(e) && drawn(e) && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()))); }
+    return lists.length ? mine : wasOpen ? [] : all.filter((o) => !before.has(o)); };
+  const labels = (o) => [[o.getAttribute("aria-label"), ...(o.getAttribute("aria-labelledby") || "").split(/\\s+/).map((id) => id && root.getElementById(id)?.textContent), o.innerText].map(tidy), [tidy((o.innerText || "").trim().split("\\n")[0])]];
+  globalThis.__uirList.want = want;
+  // A list that has just opened slides or grows into place, and may be put elsewhere first.
+  const calm = async (o) => {
+    let at = "", since = performance.now();
+    for (const t = since; performance.now() - t < 1500; await new Promise((r) => setTimeout(r, 30))) {
+      const r = o.getBoundingClientRect(), now = [r.x, r.y, r.width, r.height].map(Math.round).join();
+      let moves = false;
+      for (let n = o; n && n.getAnimations && !moves; n = up(n)) moves = n.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity);
+      if (now !== at || moves) { at = now; since = performance.now(); }
+      else if (performance.now() - since > 120) return;
+    }
+  };
+  const start = performance.now(); let first = 0;
+  for (;;) {
+    const list = options(), now = performance.now();
+    if (list.length && !first) first = now;
+    for (const tier of [0, 1]) for (const same of [(a) => a === want, (a) => a.toLowerCase() === want.toLowerCase()]) {
+      const hits = want ? list.filter((o) => labels(o)[tier].some(same)) : [];
+      if (hits.length > 1) return "several";
+      if (hits.length === 1) {
+        const o = globalThis.__uirList.option = hits[0];
+        if (isDisabled(o) || o.hasAttribute("data-disabled")) return "disabled";
+        await calm(o);
+        if (!o.isConnected) break;
+        globalThis.__uirList.many = !!o.closest("[aria-multiselectable=true]");
+        return globalThis.__uirList.many && o.getAttribute("aria-selected") === "true" ? "already" : "found";
+      }
+    }
+    if (first ? now - first > 1000 : now - start > 2500) return first ? "no-match" : "no-list";
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}`;
+
+/** The option itself. */
+export const LIST_FOUND = `function(){ return globalThis.__uirList.option; }`;
+
+/** Does the dropdown show the option that was pressed? */
+export const LIST_SHOWS = `async function(){
+  const { el, option, many, want } = globalThis.__uirList;
+  const has = (s) => { const t = " " + (s || "").replace(/\\s+/g, " ").toLowerCase() + " ", w = want.toLowerCase(), i = t.indexOf(w); return i > 0 && !/[\\p{L}\\p{N}]/u.test(t[i - 1]) && !/[\\p{L}\\p{N}]/u.test(t[i + w.length]); };
+  for (const t = performance.now(); performance.now() - t < 1000; await new Promise((r) => setTimeout(r, 50))) {
+    if (!el.isConnected) return true; // drawn anew with its new value
+    // A field keeps its text beside it, in the box they share.
+    let box = el; if (el.localName === "input") for (let i = 0; i < 2 && box.parentElement; i++) box = box.parentElement;
+    if (has(el.value) || has(box.innerText)) return true;
+    if (many && option.isConnected && option.getAttribute("aria-selected") === "true") return true;
+  }
+  return false;
 }`;
 
 /** The file input behind \`this\`, if there is exactly one obvious one. */

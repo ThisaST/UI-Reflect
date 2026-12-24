@@ -118,6 +118,25 @@ describe("patterns", () => {
     expect((await l.session.steps([{ expect: ["Showing * of 5"] }], 200)).ok).toBe(false);
     expect((await l.session.steps([{ expect: ["Loading*entries"] }], 200)).ok).toBe(false);
   }, T);
+  it("finds a row by what stands in several of its cells, and in no other row's", async () => {
+    await l.open(`<table><tr><td><input type=checkbox aria-label=Pick></td><td>Ada Lovelace</td><td>Admin</td><td><button onclick="rec('ada')">Edit</button></td></tr>
+      <tr><td><input type=checkbox aria-label=Pick></td><td>Bob Stone</td><td>Member</td><td><button onclick="rec('bob')">Edit</button></td></tr></table><ul><li><b>Milk</b> <i>2 litres</i></li><li><b>Eggs</b> <i>12</i></li></ul>`);
+    const ok = async (...expect: string[]) => (await l.session.steps([{ expect }], 100)).ok;
+    for (const yes of ['row "*Ada*Admin*"', 'row "Ada*Admin"', 'row "*ada*admin*"', 'row "*Lovelace*Edit*" x1', 'itm "Milk*litres"']) expect(await ok(yes), yes).toBe(true);
+    // Another row's cell, the wrong order, a word across two cells, one text used twice, a whole table.
+    for (const no of ['row "*Ada*Member*"', 'row "*Admin*Ada*"', 'row "*LovelaceAdmin*x*"', 'row "*Lovelace Admin*"', 'row "*Ada Lovelace*Ada*"', 'row "da*Admin"', 'row "Ada*Adm"', 'table "*Ada*Member*"', 'itm "Milk*12"']) expect(await ok(no), no).toBe(false);
+    expect((await l.session.steps([{ gone: ['row "*Bob*Member*"'] }], 100)).ok).toBe(false);
+    expect((await l.session.steps([{ do: "click", on: 'row "*Bob*Member*" > btn "Edit"' }])).ok).toBe(true);
+    expect(l.records()).toEqual(["bob"]);
+  }, T);
+  it("shows what each of several like elements belongs to, but not in the error text", async () => {
+    await l.open(`<table><tr><td>Ada Lovelace</td><td>Admin</td><td><button>Edit</button></td></tr><tr><td>Bob Stone</td><td>Member</td><td><button>Edit</button></td></tr></table>
+      <div><h3>Billing</h3><p>Card on file</p><button>Edit</button></div>`);
+    const { failed } = await l.session.steps([{ do: "click", on: 'btn "Edit"' }], 100);
+    expect(failed!.why).toMatch(/^3 elements fit: #\w+, #\w+, #\w+\./);
+    expect(failed!.why).not.toMatch(/Lovelace|Billing/);
+    expect(failed!.fit).toEqual([expect.stringMatching(/^btn "Edit" #\w+ in row "Ada Lovelace · Admin"$/), expect.stringMatching(/^btn "Edit" #\w+ in row "Bob Stone · Member"$/), expect.stringMatching(/^btn "Edit" #\w+ after hdg "Billing"$/)]);
+  }, T);
   it("takes * for any role", async () => {
     await l.open(`<div role=menuitem tabindex=0 onclick="rec('hit')">More Tools</div>`);
     expect((await l.session.steps([{ gone: ['* "More Tools"'] }], 200)).ok).toBe(false);

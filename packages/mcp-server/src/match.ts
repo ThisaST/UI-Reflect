@@ -11,12 +11,24 @@
  *   inp "Email": a@b.co      with a value
  *   row "Ada*" > btn "Edit"  inside something else; an element without a name of
  *                            its own (most rows and list items) goes by the text in it
+ *   row "*Ada*Admin*"        a row's or item's texts in page order: * also stands for
+ *                            what lies between two cells, words never run on into the next
  *   any words                text that appears anywhere, as whole words
  *   row "*" x25              exactly 25 of them (checks only)
  */
 
 import { isRoleCode, toRoleCode, type UINode, type UITree } from "@ui-reflect/schema";
 import { ActionError } from "./errors.js";
+
+/** Several elements fit where one was asked for. */
+export class SeveralError extends ActionError {
+  constructor(readonly nodes: UINode[]) {
+    super(
+      `${nodes.length} elements fit: ${nodes.slice(0, 8).map((n) => `#${n.id}`).join(", ")}${nodes.length > 8 ? ", …" : ""}. ` +
+        'Use one id, or narrow it with a container: row "Ada*" > btn "Edit"',
+    );
+  }
+}
 
 interface Part {
   id?: string;
@@ -155,9 +167,37 @@ function literallyIn(hay: string, want: string): boolean {
   return false;
 }
 
+/**
+ * The texts in an element, in page order. A cell and the text that names it say
+ * the same thing, so it counts once.
+ */
+export function textsIn(n: UINode, byId: ReadonlyMap<string, UINode>): string[] {
+  const out: string[] = [];
+  const visit = (id: string, said: string) => {
+    const c = byId.get(id);
+    if (!c) return;
+    const name = norm(c.name ?? "");
+    if (name && !said.includes(name)) out.push(name);
+    for (const x of c.ch ?? []) visit(x, name || said);
+  };
+  for (const c of n.ch ?? []) visit(c, norm(n.name ?? ""));
+  return out;
+}
+
+/** One thing made of several texts. A table or a page is many things. */
+const ENTRY = new Set("row itm article option treeitem".split(" "));
+
+/** Like a name with wildcards, but over the texts of an entry; no word may span two of them. */
+function fitsAcross(texts: string[], name: string, flags: string): boolean {
+  const pieces = norm(name).split(/[*…]/);
+  if (pieces.filter((p) => p.trim()).length < 2) return false;
+  const esc = pieces.map((p) => p.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`(?:^|\0)${esc.join(".*")}(?:\0|$)`, `su${flags}`).test(texts.join("\0"));
+}
+
 type How = "literal" | "exact" | "ignoreCase";
 
-function fits(n: UINode, p: Part, how: How, within: (n: UINode) => UINode[]): boolean {
+function fits(n: UINode, p: Part, how: How, within: (n: UINode) => UINode[], byId: ReadonlyMap<string, UINode>): boolean {
   if (p.id !== undefined && n.id !== p.id) return false;
   if (p.words !== undefined) return wordsIn(n.name ?? "", p.words) || wordsIn(n.state?.val ?? "", p.words);
   // A field that suggests as you type turns from `inp` into `sel` when it is used.
@@ -166,7 +206,8 @@ function fits(n: UINode, p: Part, how: How, within: (n: UINode) => UINode[]): bo
   if (p.name !== undefined) {
     const re = how === "literal" ? { test: (s: string) => s === norm(p.name!) } : glob(p.name, f);
     const own = norm(n.name ?? "");
-    if (!re.test(own) && !(own === "" && p.role !== undefined && within(n).some((c) => re.test(norm(c.name ?? ""))))) return false;
+    const inside = () => within(n).some((c) => re.test(norm(c.name ?? ""))) || (how !== "literal" && ENTRY.has(n.role) && fitsAcross(textsIn(n, byId), p.name!, f));
+    if (!re.test(own) && !(own === "" && p.role !== undefined && inside())) return false;
   }
   if (p.value !== undefined && !glob(p.value, f).test(norm(n.state?.val ?? ""))) return false;
   return p.flags.every((x) => FLAGS[x]!(n));
@@ -193,7 +234,7 @@ export function findAll(tree: UITree, pattern: Pattern): UINode[] {
         for (const n of scope) for (const c of within(n)) inside.add(c.id);
         scope = tree.nodes.filter((n) => inside.has(n.id));
       }
-      scope = scope.filter((n) => fits(n, part, how, within));
+      scope = scope.filter((n) => fits(n, part, how, within, byId));
     });
     if (scope.length > 0) return scope;
   }
@@ -221,13 +262,28 @@ export function findOne(tree: UITree, src: string): UINode | "none" {
   };
   const byId = new Map(tree.nodes.map((n) => [n.id, n]));
   if (hits.length > 1 && hits.every((n, i) => i === 0 || (n.name === hits[0]!.name && inner(hits[i - 1]!).has(n.id)))) return hits[0]!;
-  if (hits.length > 1) {
-    throw new ActionError(
-      `${hits.length} elements fit: ${hits.slice(0, 8).map((n) => `#${n.id}`).join(", ")}${hits.length > 8 ? ", …" : ""}. ` +
-        'Use one id, or narrow it with a container: row "Ada*" > btn "Edit"',
-    );
-  }
+  if (hits.length > 1) throw new SeveralError(hits);
   return hits[0]!;
+}
+
+/**
+ * What sets each of several like elements apart: the texts of the largest part
+ * of the page that holds it and none of the others, such as its row or card.
+ * Without one, the heading it comes after.
+ */
+export function tellApart(tree: UITree, hits: UINode[]): { n: UINode; home?: UINode; texts: string[]; after?: UINode }[] {
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  const parent = new Map(tree.nodes.flatMap((n) => (n.ch ?? []).map((c) => [c, n.id] as const)));
+  const holding = new Map<string, number>();
+  for (const h of hits) for (let id: string | undefined = h.id; id !== undefined; id = parent.get(id)) holding.set(id, (holding.get(id) ?? 0) + 1);
+  return hits.map((n) => {
+    let top = n;
+    for (let id = parent.get(n.id); id !== undefined && holding.get(id) === 1; id = parent.get(id)) top = byId.get(id)!;
+    const all = [...(top.name ? [norm(top.name)] : []), ...textsIn(top, byId)];
+    const texts = top === n ? [] : all.filter((t) => t !== norm(n.name ?? "") && /[\p{L}\p{N}]/u.test(t)).slice(0, 3);
+    if (texts.length) return { n, home: top, texts };
+    return { n, texts, after: tree.nodes.slice(0, tree.nodes.indexOf(n)).filter((x) => x.role === "hdg" && x.name).at(-1) };
+  });
 }
 
 /**

@@ -73,6 +73,57 @@ describe("recovery", () => {
     const pages = async () => (await browser.send<{ targetInfos: { type: string }[] }>("Target.getTargets")).targetInfos.filter((t) => t.type === "page").length;
     await expect.poll(pages, { timeout: 10_000 }).toBe(1);
   }, T);
+  it("keeps a page that was only busy for a while", async () => {
+    const ir = await l.open(`<label>Name <input></label><button onclick="const e = Date.now() + 4000; while (Date.now() < e);">Busy</button>`);
+    await l.session.perform({ id: refFor(ir, "Name"), action: "type", text: "half a form" });
+    await expect(l.session.perform({ id: refFor(ir, "Busy"), action: "click" })).rejects.toThrow("has not answered");
+    const s = await l.session.snapshot();
+    expect(s.ir).toContain("half a form");
+    expect(s.note).toBeUndefined();
+  }, T);
+  it("opens a stuck page again, and says so", async () => {
+    const ir = await l.open(`<h1>Shop</h1><button onclick="for(;;);">Freeze</button>`);
+    await expect(l.session.perform({ id: refFor(ir, "Freeze"), action: "click" })).rejects.toThrow("opened anew");
+    const s = await l.session.snapshot();
+    expect(s.ir).toContain("Shop");
+    expect(s.note).toContain("opened again in a new tab");
+    expect((await l.session.snapshot()).note).toBeUndefined();
+    expect((await l.session.listTabs()).tabs).toHaveLength(1);
+  }, T);
+  it("does not open a page again that is stuck as it loads, and keeps saying the tab is empty", async () => {
+    const ir = await l.open(`<h1>Once</h1><button onclick="for(;;);">Freeze</button><script>if (localStorage.seen) for (;;); localStorage.seen = 1</script>`);
+    await expect(l.session.perform({ id: refFor(ir, "Freeze"), action: "click" })).rejects.toThrow("has not answered");
+    for (let i = 0; i < 2; i++) expect((await l.session.snapshot()).note).toContain("empty tab was opened instead; open your url again");
+    expect(await l.open(`<h1>Next</h1>`)).toContain("Next");
+    expect((await l.session.snapshot()).note).toBeUndefined();
+  }, 40_000);
+  it("does not go on with steps, or press a key, on a page it had to open again", async () => {
+    const page = `<p id=s>Ready</p><button onclick="s.textContent='Working';setTimeout(()=>{for(;;);},700)">Go</button><input aria-label=Name autofocus onkeydown="rec(event.key)">`;
+    let ir = await l.open(page);
+    const r = await l.session.steps([{ do: "click", on: 'btn "Go"', expect: ["Ready"] }, { do: "type", on: 'inp "Name"', text: "x" }], 9000);
+    expect(r).toMatchObject({ ok: false, ran: 0, failed: { step: 1 } });
+    ir = await l.open(page);
+    await l.session.perform({ id: refFor(ir, "Go"), action: "click" }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 900));
+    await l.session.snapshot().catch(() => {});
+    await expect(l.session.perform({ action: "key", text: "Enter" })).rejects.toThrow("opened again");
+    expect(l.records()).toEqual([]);
+    expect((await l.session.snapshot()).ir).toContain("Ready");
+  }, 40_000);
+  it("does without a frame that is stuck", async () => {
+    await l.open(`<p>Advert</p><script>onmessage = () => { for (;;); }</script>`);
+    const url = new URL((await l.session.listTabs()).tabs[0]!.url).pathname;
+    const ir = await l.open(`<label>Name <input></label><iframe id=f src="{{other}}${url}"></iframe><button onclick="f.contentWindow.postMessage(1, '*')">Go</button>`);
+    expect(ir).toContain("Advert");
+    await l.session.perform({ id: refFor(ir, "Name"), action: "type", text: "kept" });
+    await l.session.perform({ id: refFor(ir, "Go"), action: "click" }).catch(() => {});
+    const s = await l.session.snapshot();
+    expect(s.ir).toContain("kept");
+    expect(s.note).toContain("a frame does not answer");
+    const start = Date.now();
+    await l.session.snapshot();
+    expect(Date.now() - start).toBeLessThan(2000);
+  }, T);
   it("gives up on a server that never answers and keeps the page", async () => {
     await l.open(`<h1>Stay</h1>`);
     await expect(l.session.snapshot({ url: `${l.site.origin}/never` })).rejects.toThrow("did not answer");

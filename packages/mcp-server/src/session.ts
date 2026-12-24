@@ -22,7 +22,7 @@ import { describeChanges, worthListing } from "./effect.js";
 import type { Downloads } from "./downloads.js";
 import { ActionError, BlockedUrlError, UnknownElementError, UnresponsiveError } from "./errors.js";
 import * as js from "./in-page.js";
-import { findAll, findOne, holds, isGone, parsePattern } from "./match.js";
+import { findAll, findOne, holds, isGone, parsePattern, SeveralError, tellApart } from "./match.js";
 import { PageDriver } from "./page-driver.js";
 import { SnapshotStore, type ResetReason } from "./snapshot-store.js";
 
@@ -163,7 +163,7 @@ export interface Step {
   url?: string;
 }
 
-export type StepsEnvelope = { ok: boolean; ran: number; failed?: { step: number; why: string; closest?: string[] }; already?: string[] } & Effect;
+export type StepsEnvelope = { ok: boolean; ran: number; failed?: { step: number; why: string; closest?: string[]; fit?: string[] }; already?: string[] } & Effect;
 
 export interface SessionOptions {
   /** Allow `file:` urls. Default false. */
@@ -224,6 +224,12 @@ export class ReflectSession {
   /** Tabs that opened by themselves since we last looked. */
   private opened: Tab[] = [];
   private notes: string[] = [];
+  /** Why the tab is empty; said until something is opened in it. */
+  private emptied: string | undefined;
+  /** A stuck page was opened anew, and has not been read since. */
+  private revived = false;
+  /** How often a stuck page was replaced, to notice it in the middle of something. */
+  private replaced = 0;
 
   constructor(
     private readonly source: CDPTransport | BrowserSource,
@@ -266,8 +272,11 @@ export class ReflectSession {
     this.reset();
   }
 
-  /** The page to work on now, on a browser that is alive. */
-  private async page(): Promise<PageDriver> {
+  /**
+   * The page to work on now, on a browser that is alive. One that is stuck is
+   * opened anew in a fresh tab, unless the caller is about to open another url.
+   */
+  private async page(leaving = false): Promise<PageDriver> {
     if (!("acquire" in this.source)) {
       this.driver ??= this.driverFor(this.source);
       await this.driver.start();
@@ -275,7 +284,7 @@ export class ReflectSession {
     }
     const tabs = await this.source.acquire();
     if (tabs !== this.tabs) {
-      if (this.tabs) this.notes.push("the browser had closed and was started again on an empty page; open your url again");
+      if (this.tabs) this.emptied = "the browser had closed and was started again on an empty page; open your url again";
       if (this.source.note) this.notes.push(this.source.note);
       this.tabs = tabs;
       this.opened = [];
@@ -291,19 +300,23 @@ export class ReflectSession {
       });
       this.use(tabs.list()[0] ?? (await tabs.open()));
     }
-    if (this.driver?.dead) {
+    if (this.driver && !(await this.driver.alive())) {
       const old = this.tab!;
+      const { address } = this.driver;
       let next: Tab;
       try {
         next = await tabs.open();
       } catch (e) {
-        if (!tabs.connected) return this.page(); // the whole browser is stuck: get another
+        if (!tabs.connected) return this.page(leaving); // the whole browser is stuck: get another
         throw e;
       }
       this.use(next);
       this.opened = [];
       tabs.abandon(old);
-      this.notes.push("the page had stopped answering, so an empty tab was opened instead");
+      if (!leaving) {
+        this.replaced++;
+        await this.revive(address);
+      }
     } else if (!tabs.has(this.tab!)) {
       const gone = this.tab!;
       const next = tabs.list().find((t) => t.targetId === gone.openerId) ?? tabs.list().at(-1) ?? (await tabs.open());
@@ -315,9 +328,35 @@ export class ReflectSession {
       await this.driver!.start();
     } catch (e) {
       if (tabs.has(this.tab!) && !this.driver!.dead) throw e;
-      return this.page(); // it went away while we were connecting
+      return this.page(leaving); // it went away while we were connecting
     }
     return this.driver!;
+  }
+
+  /** Nothing may be done on, or concluded from, a page that took another's place meanwhile. */
+  private same(since: number): void {
+    if (this.replaced !== since) throw new ActionError("the page had stopped answering and was opened again or replaced, so what was done on it before may be gone; nothing more was done. Look at the page before you go on");
+  }
+
+  /** Open the address of a stuck page in the empty tab that replaced it, once. */
+  private async revive(address: string): Promise<void> {
+    const d = this.driver!;
+    if (/^(https?|data):/.test(address) && !this.revived) {
+      this.revived = true;
+      try {
+        await d.start();
+        await d.load(address);
+        if (await d.alive()) {
+          this.notes.push("the page had stopped answering, so its address was opened again in a new tab; anything typed or opened there before is gone");
+          return;
+        }
+      } catch (e) {
+        console.error("ui-reflect: a stuck page could not be opened again:", e);
+      }
+      // Stuck as it loads: page() has to find another tab.
+      if (!(await d.alive())) return void (await this.page());
+    }
+    this.emptied = "the page had stopped answering, so an empty tab was opened instead; open your url again";
   }
 
   private get downloads(): Downloads | undefined {
@@ -325,6 +364,8 @@ export class ReflectSession {
   }
 
   private takeNote(): { note?: string } {
+    if (this.emptied && /^(about:blank)?$/.test(this.driver?.address ?? "")) this.notes.push(this.emptied);
+    else this.emptied = undefined;
     const note = [...new Set(this.notes)].join(". ");
     this.notes = [];
     return note ? { note } : {};
@@ -347,7 +388,7 @@ export class ReflectSession {
   /** Look at the page without using up a snapshot version. */
   private async read(args: SnapshotArgs = {}): Promise<Read> {
     if (args.url) this.checkUrl(args.url);
-    let d = await this.page();
+    let d = await this.page(args.url !== undefined);
     if (args.url && this.tab && !this.tab.ours) {
       // Attached to a person's browser: leave the page they have open alone.
       this.use(await this.tabs!.open());
@@ -359,8 +400,8 @@ export class ReflectSession {
       try {
         await d.t.send("Page.enable");
       } catch (e) {
-        if (!d.dead) throw e;
-        d = await this.page();
+        if (!(e instanceof UnresponsiveError) && !d.dead) throw e;
+        d = await this.page(true);
       }
     }
     const mark = d.mark();
@@ -387,11 +428,13 @@ export class ReflectSession {
       return look();
     });
     this.full = r.full!;
+    if (d.frames.mute.size) this.notes.push(`${d.frames.mute.size === 1 ? "a frame does" : `${d.frames.mute.size} frames do`} not answer and is left out; the rest of the page is here`);
     if (d.frames.skipped) this.notes.push(`${d.frames.skipped} frames were left out; the page has too many`);
     return r;
   }
 
   private record(r: Read): UITree {
+    this.revived = false;
     const v = this.store.record(r.tree, r.backendIds);
     this.resolver.update(r.backendIds, v);
     if (this.told) this.toldBefore = [...this.toldBefore, this.told].slice(-KEEP_TOLD);
@@ -567,8 +610,7 @@ export class ReflectSession {
         return;
       case "type": {
         if (a.text === undefined) throw new ActionError('type needs text (use "" to clear the field)');
-        const odd = await d.type(this.known(a.id, "type"), label, a.text);
-        return odd ? "the field does not hold exactly what was typed (the page or the field's own rules changed it)" : undefined;
+        return await d.type(this.known(a.id, "type"), label, a.text, this.nameOf);
       }
     }
   }
@@ -607,7 +649,9 @@ export class ReflectSession {
       const list = tree.nodes.some((n) => n.id === parent) ? serializeText({ ...tree, root: parent }, { refs: true, text: "bare" }) : serializeText(tree, { refs: true, text: "bare" });
       return { ok: true, expanded: parent, trust: TRUST, v: tree.v, page: list };
     }
+    const replaced = this.replaced;
     const d = await this.page();
+    this.same(replaced);
     // Something may have to be known first: an id is only valid once seen.
     const seen = this.told;
     if (!this.full && (a.id !== undefined || a.to !== undefined)) throw new UnknownElementError((a.id ?? a.to)!);
@@ -787,7 +831,9 @@ export class ReflectSession {
     steps = steps.map((s) => (s.on !== undefined && (!s.do || s.do === "check") ? { ...s, expect: [s.on, ...(s.expect ?? [])] } : s));
     const idle = steps.findIndex((s) => (!s.do || s.do === "check") && !s.expect?.length && !s.gone?.length && s.url === undefined);
     if (idle !== -1) throw new ActionError(`step ${idle + 1} neither does nor checks anything; give it do, expect, gone or url`);
-    let d = await this.page();
+    const replaced = this.replaced;
+    let d = await this.page(steps[0]?.do === "open");
+    this.same(replaced);
     const seen = this.told;
     const before = { ...this.moment(d), ...(seen && this.full ? { full: { ...this.full, tree: seen } } : {}) };
     // What we hold may be old; no check and no aim may rest on it.
@@ -805,10 +851,11 @@ export class ReflectSession {
       try {
         const wanted = [...(s.expect ?? []), ...(s.gone ?? []).map((g) => `gone: ${g}`)];
         if (s.do && s.do !== "check") {
-          d = await this.page();
+          d = await this.page(s.do === "open");
           const args: ActArgs = { action: "click", text: s.text, files: s.files, dialog: s.dialog };
           if (s.on !== undefined) args.id = (await this.awaitOne(s.on, limit)).id;
           if (s.to !== undefined) args.to = (await this.awaitOne(s.to, limit)).id;
+          this.same(replaced);
           // A check that was true beforehand proves nothing about this step.
           if (s.url !== undefined && (await d.url()).includes(s.url)) already.push(`step ${i + 1}: url ${s.url}`);
           for (const w of wanted) if (this.met(w)) already.push(`step ${i + 1}: ${w}`);
@@ -838,13 +885,14 @@ export class ReflectSession {
           }
         }
         await this.awaitAll(wanted, s.url, limit);
+        this.same(replaced);
         ran++;
       } catch (e) {
         // Whatever went wrong, the steps before it happened: always say which.
         const ours = e instanceof ActionError || e instanceof NavigationAbortedError || e instanceof BrowserTimeoutError;
         if (!ours) console.error("ui-reflect: unexpected error in run_steps:", e);
         if (e instanceof UnresponsiveError || !ours) navigated = true;
-        failed = { step: i + 1, why: ours ? (e as Error).message : "the browser could not do that (it may have closed or moved to another page)", ...(e instanceof NotMetError ? { closest: this.closest(e.pattern) } : {}) };
+        failed = { step: i + 1, why: ours ? (e as Error).message : "the browser could not do that (it may have closed or moved to another page)", ...(e instanceof NotMetError ? { closest: this.closest(e.pattern) } : {}), ...(e instanceof SeveralError ? { fit: this.apart(e.nodes) } : {}) };
         if (failed.closest?.length === 0) delete failed.closest;
         break;
       } finally {
@@ -892,6 +940,15 @@ export class ReflectSession {
         : new NotMetError(`not true after ${limit / 1000} s: ${want}${count === undefined ? "" : ` (found ${n})`}`, want);
     }
     throw new ActionError(url === undefined ? `never all true at the same time within ${limit / 1000} s` : `the address did not come to contain ${url} within ${limit / 1000} s`);
+  }
+
+  /** Like elements with what is around each. Page text, so never part of an error message. */
+  private apart(nodes: UINode[]): string[] {
+    const short = (t: string) => (t.length > 30 ? `${t.slice(0, 29)}…` : t);
+    const line = (role: UINode["role"], texts: string[]) => serializeNode({ id: "x", role, name: texts.map(short).join(" · ") }, { refs: false });
+    const lines = tellApart(this.full!.tree, nodes).slice(0, 8).map(({ n, home, texts, after }) =>
+      serializeNode(n) + (home ? ` in ${line(home.role, texts)}` : after ? ` after ${line("hdg", [after.name!])}` : ""));
+    return nodes.length > 8 ? [...lines, `… ${nodes.length - 8} more`] : lines;
   }
 
   /** What is on the page that the pattern may have meant. */
@@ -959,7 +1016,7 @@ export class ReflectSession {
     );
     // Written by the page, so quoted; the ids are ours.
     const name = (i: number) => `${found.names[i]!.css}${found.names[i]!.text ? ` ${JSON.stringify(found.names[i]!.text)}` : ""}${handles[i]}`;
-    return found.issues.map((x) => `${x.kind}: ${x.at.map(name).join(" and ")} (${x.detail})`);
+    return found.issues.map((x) => x.at.length ? `${x.kind}: ${x.at.map(name).join(" and ")} (${x.detail})` : `${x.kind}: ${x.detail}`);
   }
 
   // ---- the browser itself --------------------------------------------------------------
