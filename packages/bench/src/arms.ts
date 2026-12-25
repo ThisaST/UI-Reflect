@@ -123,9 +123,10 @@ export async function reflectArm(
  * `page.locator("body").ariaSnapshot()` YAML that Playwright ships, so we measure
  * exactly what a Playwright-driven agent would see.
  */
-export async function ariaSnapshotArm(page: AriaSnapshotPage, url: string): Promise<ArmResult> {
+export async function ariaSnapshotArm(page: AriaSnapshotPage, url: string, settleMs = 0): Promise<ArmResult> {
   try {
     await page.goto(url, { waitUntil: "load" });
+    if (settleMs > 0) await delay(settleMs);
     const payload = await page.locator("body").ariaSnapshot();
     return { arm: "B", payload, tokens: measureBoth(payload), nodes: countYamlNodes(payload) };
   } catch (err) {

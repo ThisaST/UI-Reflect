@@ -33,20 +33,19 @@ below.
 ## What the measurements actually showed
 
 Measured on 18 live pages, `o200k_base`, reproducible via
-`pnpm --filter @ui-reflect/bench perception-modes`. Re-measured 2026-12-22 with
+`pnpm --filter @ui-reflect/bench perception-modes`. Re-measured 2026-12-25 with
 Playwright's snapshot captured in the same loop, and with two new columns taken
 through `ReflectSession` (the object behind `get_ui_snapshot`):
 
 | Comparison (vs Playwright ARIA) | Median |
 |---|---:|
-| `get_ui_snapshot` as served: `bare`, `#id` handles, long lists folded | **31.4%** |
-| the same with every folded list expanded (texts still clipped at 80 characters) | **25.4%** |
-| `outline`, with handles | **37.9%** |
-| `bare` without handles (encoding only; not what an agent receives) | 46.9% |
+| `get_ui_snapshot` as served: `bare`, `#id` handles, long lists folded | **51.0%** |
+| the same with every folded list expanded (texts still clipped at 80 characters) | **49.1%** |
+| `outline`, with handles | **55.6%** |
+| `bare` without handles (encoding only; not what an agent receives) | 61.7% |
 
-The first row is the one that counts for an agent, and it is only just above the 30%
-gate (28.6% on 2026-12-16, before split text was joined and the window widened
-to 1280 px); with lists expanded it is below. The last row is the comparison the earlier 40.8% headline used: it left
+The first row is the one that counts for an agent. It was 31.4%, and 25.4% with lists
+expanded, on 2026-12-22, before `bare` began to say each thing once. The last row is the comparison the earlier 40.8% headline used: it left
 out the handles an agent needs to act at all.
 
 Against `agent-browser` (measured 2026-08 with the old no-handles method, not
@@ -122,9 +121,9 @@ the docs had long claimed was "the biggest multi-turn saver" without evidence.
 
 | | Playwright ARIA | ours `bare` | ours `diff` |
 |---|---:|---:|---:|
-| session total | 12,900 | **3,268** | 3,268 |
+| session total | 12,900 | **1,792** | 1,792 |
 
-**74.7% cheaper over the session.** `diff` matches `bare` and beats it nowhere:
+**86.1% cheaper over the session.** `diff` matches `bare` and beats it nowhere:
 every step is a new document, so the diff baseline resets and each "diff" is
 really a full read. The report labels each one *(reset → full read)* rather than
 quietly banking it as a saving.
@@ -135,16 +134,16 @@ quietly banking it as a saving.
 
 | | Playwright ARIA | ours `bare` | ours `diff` |
 |---|---:|---:|---:|
-| session total | 1,257 | 1,290 | **456** |
-| reduction | — | **−2.6%** | **63.7%** |
+| session total | 1,257 | 1,114 | **358** |
+| reduction | — | **11.4%** | **71.5%** |
 
 Two things worth stating plainly:
 
-1. **Our full snapshot LOSES to ARIA here (−2.6%).** On a small, control-dense
-   page there is no prose to compress and our `#id` handles are pure added
-   weight. A single headline median hides this; the flow makes it obvious.
-2. **The diff turns that loss into a 63.7% win.** Individual steps cost 43, 43
-   and 39 tokens against ARIA's 308, 311 and 314 — roughly 7× cheaper per step,
+1. **Our full snapshot saves little here (11.4%; before 2026-12-26 it lost by 2.6%).**
+   On a small, control-dense page there is no prose to compress and our `#id`
+   handles are added weight. A single headline median hides this.
+2. **The diff turns that into a 71.5% win.** Individual steps cost 23, 23
+   and 21 tokens against ARIA's 308, 311 and 314 — over 13× cheaper per step,
    because a filled field is a handful of changed nodes, not a document.
 
 ## What this implies for using the library

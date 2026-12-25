@@ -11,8 +11,8 @@ use it** (as an MCP server or a library).
 
 > **Status:** measurements, including the ones that went against us, are kept in
 > one place: the [README](../README.md#packages). In short, a snapshot as an agent
-> receives it is 31.4% smaller than Playwright's ARIA snapshot at the median of
-> 18 live pages, just above our own 30% gate, and 25.4% with every list written out.
+> receives it is 51.0% smaller than Playwright's ARIA snapshot at the median of
+> 18 live pages (our own gate is 30%), and 49.1% with every list written out.
 
 ---
 
@@ -52,7 +52,7 @@ Every time an AI agent looks at a screen it pays a token tax:
 | Screenshot | thousands of tokens/view | pixel parsing, no element addressing |
 | Raw DOM/HTML | ~4.8× an ARIA snapshot | verbose tags, classes, styles |
 | Playwright ARIA snapshot | current best-in-class | still not maximally compressed |
-| **UI-Reflect compact IR** | **31.4% below ARIA** (median, N=18 live pages) | the perception layer this project builds |
+| **UI-Reflect compact IR** | **51.0% below ARIA** (median, N=18 live pages) | the perception layer this project builds |
 
 UI-Reflect is a **perception / reflection layer**, not an authoring format
 (A2UI, AG-UI, and MCP Apps own authoring). It reads an existing UI's accessibility
