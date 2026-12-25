@@ -4,7 +4,9 @@
  *
  * Tokens per step come from the saved transcripts of an earlier sweep, by site
  * and arm. A site that sweep never visited is opened now in both formats and its
- * start page is measured. Steps per task are what each family needs plus one for
+ * start page is measured. A sweep from before Arm B had element references read
+ * Playwright's shorter plain snapshot; the start pages say how much longer the
+ * form with references is. Steps per task are what each family needs plus one for
  * a mistake. So this is an estimate, not a bound: the bound is --budget-usd.
  *
  *   node --experimental-strip-types bin/sweep-estimate.ts \
@@ -59,9 +61,12 @@ const tasks = JSON.parse(readFileSync(tasksPath, "utf8")) as Task[];
 interface Use { steps: number; perception: number; other: number; output: number; ms: number; local: number }
 const zero = (): Use => ({ steps: 0, perception: 0, other: 0, output: 0, ms: 0, local: 0 });
 const bySite = new Map<string, Use>();
+/** The earlier sweep read the plain snapshot (no episode has a count of its own for it). */
+let plainSweep = true;
 const total: Record<Arm, Use> = { A: zero(), B: zero() };
 for (const f of readdirSync(join(from, "transcripts")).filter((n) => /-[AB]\.json$/.test(n))) {
   const r = JSON.parse(readFileSync(join(from, "transcripts", f), "utf8")) as TaskResult;
+  if (r.plainPerceptionTokens !== undefined) plainSweep = false;
   const start = r.transcript.find((l) => l.startsWith("START: "))!.slice(7);
   const local = r.transcript.reduce((n, l) => n + Number(/^--- step \d+: perception \((\d+) o200k/.exec(l)?.[1] ?? 0), 0);
   const key = `${host(start)} ${r.arm}`;
@@ -75,11 +80,15 @@ const sum = (k: keyof Use): number => total.A[k] + total.B[k];
 /** billed tokens for each o200k token */
 const ratio = sum("perception") / sum("local");
 
-/* Sites it never visited: measure one start page each. */
+/* Sites it never visited: measure one start page each. Others: how much longer references make it. */
 const measured = new Map<string, number>();
 const unseen = new Map<string, string>();
-for (const t of tasks) if (!bySite.has(`${host(t.startUrl)} A`)) unseen.set(t.family!, t.startUrl);
-if (unseen.size > 0) {
+const longer = new Map<string, number>();
+for (const t of tasks) {
+  if (!bySite.has(`${host(t.startUrl)} A`)) unseen.set(t.family!, t.startUrl);
+  else if (plainSweep) longer.set(host(t.startUrl), 1);
+}
+if (unseen.size + longer.size > 0) {
   const browser = await launchBrowser();
   try {
     const cdp = await connectCDP({ port: browser.port });
@@ -88,6 +97,13 @@ if (unseen.size > 0) {
       measured.set(`${family} A`, measureTokens(await new ArmADriver(cdp.transport).start(url), "o200k_base") * ratio);
       const page = await pw.contexts()[0]!.newPage();
       measured.set(`${family} B`, measureTokens(await new ArmBDriver(page as unknown as LivePage).start(url), "o200k_base") * ratio);
+      await page.close();
+    }
+    for (const site of longer.keys()) {
+      const page = await pw.contexts()[0]!.newPage();
+      const driver = new ArmBDriver(page as unknown as LivePage);
+      const tokens = measureTokens(await driver.start(tasks.find((t) => host(t.startUrl) === site)!.startUrl), "o200k_base");
+      longer.set(site, tokens / (driver.plainTokens() ?? tokens));
       await page.close();
     }
     await pw.close();
@@ -105,7 +121,7 @@ for (const t of tasks) {
   for (const arm of ARMS) {
     const u = bySite.get(`${host(t.startUrl)} ${arm}`);
     const n = steps(t);
-    const perception = u ? u.perception / u.steps : measured.get(`${t.family} ${arm}`)!;
+    const perception = u ? (u.perception / u.steps) * (arm === "B" ? (longer.get(host(t.startUrl)) ?? 1) : 1) : measured.get(`${t.family} ${arm}`)!;
     est[arm].input += n * (perception + total[arm].other / total[arm].steps);
     est[arm].output += n * (total[arm].output / total[arm].steps);
     est[arm].steps += n;
@@ -161,6 +177,13 @@ const md = [
   "The countries page folds its 250 entries for Arm A, and the agent has to unfold them; the figure here is before that,",
   "so Arm A will use more on those tasks than shown.",
   "",
+  ...(longer.size > 0
+    ? [
+        "The earlier sweep read Playwright's plain snapshot. Arm B now reads the form with element references, so its figures are",
+        `multiplied by what that adds on each site's start page: ${[...longer].map(([s, x]) => `${s} ${x.toFixed(2)}`).join(", ")}.`,
+        "",
+      ]
+    : []),
   "| Family | Tasks | Arm A perception, tokens per task | Arm B | From |",
   "|---|---:|---:|---:|---|",
   ...[...families].sort(([a], [b]) => (a < b ? -1 : 1)).map(([f, x]) => `| ${f} | ${x.n} | ${Math.round(x.A / x.n)} | ${Math.round(x.B / x.n)} | ${measured.has(`${f} A`) ? "start page, measured now" : "earlier sweep"} |`),

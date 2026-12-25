@@ -99,6 +99,8 @@ export interface TaskResult {
   judgeRationale: string;
   steps: number;
   perceptionInputTokens: number;
+  /** Arm B only: the same pages in Playwright's plain snapshot, without references */
+  plainPerceptionTokens?: number;
   otherInputTokens: number;
   outputTokens: number;
   wallClockMs: number;
@@ -157,7 +159,7 @@ export function formatAction(a: LiveAction): string {
  * this keeps narrative sentences that happen to start with a verb from parsing
  * as actions.
  */
-const TARGET_RE = /^(#?[\w.~-]+|[A-Za-z]+\s+"[^"]*"|"[^"]+")$/;
+const TARGET_RE = /^((?:#|ref=)?[\w.~-]+|[A-Za-z]+\s+"[^"]*"|"[^"]+")$/;
 
 /** Parse ONE cleaned line into an action, or null. */
 function lineToAction(rawLine: string): LiveAction | null {
@@ -258,6 +260,13 @@ export interface ArmDriver {
    * that episode was graded on non-blinded evidence.
    */
   groundTruth?(): Promise<string>;
+  /**
+   * Arm B only: o200k tokens of the last perceived page in Playwright's plain
+   * `ariaSnapshot()`, which has no references and is much shorter. An agent
+   * cannot act on it reliably, but a saving should not be claimed against the
+   * longer form alone.
+   */
+  plainTokens?(): number | undefined;
 }
 
 /* ----------------------------------------------------------------------------
@@ -287,15 +296,14 @@ const ARM_PERCEPTION_DOC: Record<"A" | "B", { format: string; target: string }> 
   B: {
     format: [
       "The page is shown as a Playwright ARIA snapshot: YAML where each line is",
-      '  - role "accessible name"',
+      '  - role "accessible name" [ref=e12]',
       "nested by indentation, with state like [checked] / [disabled] where relevant.",
     ].join("\n"),
     target: [
-      '<target> is `<role> "<accessible name>"`, e.g. `click link "Pricing"` or',
-      'type textbox "Search" :: shoes`. Use the role and a distinctive substring',
-      "of the name exactly as they appear in the snapshot. For an element with no",
-      'accessible name use an empty name, e.g. `click checkbox ""`: it targets the',
-      "first unnamed element of that role.",
+      "<target> is the value of the element's [ref=…], e.g. `click e12` or",
+      "`type e7 :: shoes`. Only references present in the LATEST perception are",
+      "valid, so never reuse one from an older snapshot. The options of a dropdown",
+      "have no reference: `type` the option's text into its combobox to choose it.",
     ].join("\n"),
   },
 };
@@ -458,6 +466,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
   const history: string[] = [];
 
   let perceptionInputTokens = 0;
+  let plainPerceptionTokens = 0;
   let otherInputTokens = 0;
   let outputTokens = 0;
   let steps = 0;
@@ -489,6 +498,10 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
       break;
     }
     perceptionInputTokens += stepRes.usage.perceptionInputTokens;
+    // Billed tokens, scaled by how much shorter the plain form of this page is.
+    const plain = deps.driver.plainTokens?.();
+    plainPerceptionTokens +=
+      stepRes.usage.perceptionInputTokens * (plain === undefined ? 1 : plain / measureTokens(perception, "o200k_base"));
     otherInputTokens += stepRes.usage.otherInputTokens;
     outputTokens += stepRes.usage.outputTokens;
     transcript.push(`model> ${stepRes.text}`);
@@ -593,6 +606,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
     judgeRationale: judged.rationale,
     steps,
     perceptionInputTokens,
+    ...(deps.driver.plainTokens ? { plainPerceptionTokens: Math.round(plainPerceptionTokens) } : {}),
     otherInputTokens,
     outputTokens,
     wallClockMs: Date.now() - t0,

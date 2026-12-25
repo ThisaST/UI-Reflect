@@ -5,6 +5,7 @@
  * MockModel.
  */
 
+import { measureTokens } from "@ui-reflect/schema";
 import { describe, expect, it } from "vitest";
 import {
   MockModel,
@@ -119,6 +120,8 @@ describe("buildSystemPrompt", () => {
     }
     expect(a).toContain("#id");
     expect(b).toContain("ARIA snapshot");
+    expect(b).toContain("[ref=…]");
+    expect(parseAction("click ref=f1e3")).toEqual({ kind: "click", target: "ref=f1e3" });
   });
 });
 
@@ -154,6 +157,25 @@ function fakeDriver(arm: "A" | "B", perceptions: string[]): {
     },
   };
 }
+
+describe("Playwright's plain snapshot", () => {
+  it("is counted next to the one Arm B read, on the same steps", async () => {
+    const { driver } = fakeDriver("B", ['- link "Go" [ref=e1]']);
+    const model = {
+      id: "m",
+      pricePerMTokens: { input: 0, output: 0 },
+      replies: ["click e1", "done :: ok"],
+      async step(input: { perception: string }) {
+        driver.plainTokens = () => measureTokens(input.perception, "o200k_base") / 2;
+        return { text: this.replies.shift()!, usage: { perceptionInputTokens: 1000, otherInputTokens: 0, outputTokens: 1 } };
+      },
+    };
+    const judge = async () => ({ success: true, rationale: "ok" });
+    const result = await runTask(TASK, "B", { model: model as never, driver, judge, settleMs: 0 });
+    expect(result.perceptionInputTokens).toBe(2000);
+    expect(result.plainPerceptionTokens).toBe(1000);
+  });
+});
 
 describe("outline mode — the `read` action", () => {
   it("parses `read <id>` and round-trips it", () => {
@@ -393,6 +415,15 @@ describe("task report", () => {
     expect(g.tokenPass).toBe(true);
     expect(g.successPass).toBe(true); // A is ahead of B
     expect(g.pass).toBe(true);
+  });
+
+  it("counts the token saving against Playwright's pages without references", () => {
+    const rs = results.map((r) => (r.arm === "B" ? { ...r, plainPerceptionTokens: r.perceptionInputTokens / 2 } : r));
+    const g = taskGate(summarizeTasks(rs), rs);
+    expect(g.tokenReductionPct).toBeCloseTo((1 - 150 / 225) * 100, 5);
+    expect(g.detail).toContain("'s pages without references (66.7% vs what B read)");
+    const md = renderTaskMarkdown(rs, { model: "m", judgeModel: "j", dateISO: "2026-12-25", maxSteps: 15 });
+    expect(md).toContain("come to **225** tokens for the median task");
   });
 
   it("renders markdown + csv containing the essentials", () => {

@@ -144,6 +144,8 @@ export interface ArmTaskSummary {
   medianOutputTokens: number;
   medianSteps: number;
   totalUsd: number;
+  /** Arm B, if every episode has it: the same pages in Playwright's plain snapshot */
+  medianPlainPerceptionTokens?: number;
 }
 
 export function summarizeTasks(results: readonly TaskResult[]): ArmTaskSummary[] {
@@ -169,6 +171,9 @@ export function summarizeTasks(results: readonly TaskResult[]): ArmTaskSummary[]
       medianOutputTokens: median(rs.map((r) => r.outputTokens)),
       medianSteps: median(rs.map((r) => r.steps)),
       totalUsd: rs.reduce((s, r) => s + r.usd, 0),
+      ...(rs.every((r) => r.plainPerceptionTokens !== undefined)
+        ? { medianPlainPerceptionTokens: median(rs.map((r) => r.plainPerceptionTokens!)) }
+        : {}),
     });
   }
   return out;
@@ -230,7 +235,10 @@ export function taskGate(
   const B = summaries.find((s) => s.arm === "B");
   if (!A || !B) throw new Error("taskGate needs both Arm A and Arm B results");
 
-  const tokenReductionPct = pctReduction(B.medianPerceptionTokens, A.medianPerceptionTokens);
+  // Arm B acts on Playwright's longer form, with references. The gate counts
+  // against the plain one, so that the references do not make our saving larger.
+  const plain = B.medianPlainPerceptionTokens;
+  const tokenReductionPct = pctReduction(plain ?? B.medianPerceptionTokens, A.medianPerceptionTokens);
   const tokenPass = tokenReductionPct >= TASK_TOKEN_GATE_THRESHOLD;
 
   const pairs = results ? pairsFrom(results) : [];
@@ -249,7 +257,11 @@ export function taskGate(
     : undefined;
 
   let detail =
-    `token: ${tokenReductionPct.toFixed(1)}% median perception-token reduction vs B ` +
+    `token: ${tokenReductionPct.toFixed(1)}% median perception-token reduction vs B${
+      plain === undefined
+        ? ""
+        : `'s pages without references (${pctReduction(B.medianPerceptionTokens, A.medianPerceptionTokens).toFixed(1)}% vs what B read)`
+    } ` +
     `(gate ≥${TASK_TOKEN_GATE_THRESHOLD}%) → ${tokenPass ? "PASS" : "FAIL"}; ` +
     `success: A ${pct(A.prop.p)} vs B ${pct(B.prop.p)} (Δ ${(successDelta * 100).toFixed(1)} pts, ` +
     `gate ≥ -3 pts) → ${successPass ? "PASS" : "FAIL"}`;
@@ -308,6 +320,16 @@ export function renderTaskMarkdown(results: readonly TaskResult[], meta: TaskBen
       `| ${s.arm} — ${ARM_LABELS[s.arm]} | ${ci(s.prop)} | ${Math.round(s.medianPerceptionTokens)} | ${Math.round(
         s.medianTotalInputTokens,
       )} | ${Math.round(s.medianOutputTokens)} | ${s.medianSteps} | ${s.totalUsd.toFixed(2)} |`,
+    );
+  }
+
+  const plain = summaries.find((s) => s.arm === "B")?.medianPlainPerceptionTokens;
+  if (plain !== undefined) {
+    lines.push(
+      "",
+      "Arm B read Playwright's `ariaSnapshot({ mode: \"ai\" })`, which gives elements a reference to act on. The same pages in " +
+        `its plain \`ariaSnapshot()\`, without references, come to **${Math.round(plain)}** tokens for the median task. ` +
+        "The gate uses this smaller number.",
     );
   }
 

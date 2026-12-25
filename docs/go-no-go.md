@@ -27,10 +27,10 @@ exact format, so paying for it before the format changes would mean paying twice
   Stagehand's we are 45.3% shorter ([measurement](../packages/bench/report/rival-formats.md)).
 - Our snapshot clips texts at 80 characters. With nothing clipped the saving against Playwright
   is 24.9%.
-- **Our Playwright arm is weaker than Playwright.** It addresses an element by role and name and takes
-  the first match, so it cannot reach the second of two links with the same name. That cost it a task in
-  both 50-task runs (`webscraper-tablets-first`) and one in the 20-task trial. Playwright's `mode: "ai"`
-  snapshot has element references and can reach such a link. Fix this before the sweep.
+- **In the runs so far, our Playwright arm was weaker than Playwright.** It took the first element with a
+  given role and name, so it could not reach the second of two links with the same name. That cost it a
+  task in both 50-task runs (`webscraper-tablets-first`) and one in the 20-task trial. Fixed on 2026-12-25:
+  it now reads Playwright's `mode: "ai"` snapshot and acts by element reference. No run has used it yet.
 - Compact pages and small forms save about nothing.
 - Everything rests on one model family and on tasks we wrote. The 10-task pilot on another
   model is too small to count.
@@ -43,9 +43,10 @@ A [20-task trial](../packages/bench/report/trial-opus-5-6/task-success.md) on 20
 the setup works. It read 57.8% fewer page tokens in total and passed 20 of 20 tasks against 18, for $5.98.
 Twenty tasks prove nothing about success, and at least one of the two losses is our setup's fault.
 
-The held-out sweep: 427 tasks, about $158 and 3.7 hours on Claude Opus 5.6, or $92 on Sonnet 5.6
-([estimate](../packages/bench/report/sweep-estimate.md), give or take 50%; the trial's rate gives about
-$130 on Opus, before the changes above). Fix the rule before
+The held-out sweep: 427 tasks, about $204 and 3.7 hours on Claude Opus 5.6, or $115 on Sonnet 5.6
+([estimate](../packages/bench/report/sweep-estimate.md), give or take 50%). It was $158 before
+Playwright's side read the longer snapshot with references; the token gate still counts against
+the shorter one. Fix the rule before
 it runs, using the wider of the report's two intervals:
 
 | Result | Decision |

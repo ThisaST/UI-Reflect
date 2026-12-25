@@ -13,10 +13,17 @@ If either fails: stop feature work, publish the negative result, decide pivot (c
 | Arm | Perception | Notes |
 |---|---|---|
 | A (ours) | UI-Reflect IR via MCP | snapshot + diff after actions |
-| B (incumbent) | Playwright ARIA snapshot (`page.locator('body').ariaSnapshot()` / snapshot mode in Playwright MCP) | same agent loop |
+| B (incumbent) | Playwright ARIA snapshot. Token tables: `page.locator('body').ariaSnapshot()`. Task runs: `page.ariaSnapshot({ mode: "ai" })`, with element references | same agent loop |
 | C (baseline) | Raw CDP getFullAXTree JSON | context only, shows the easy win |
 
 Same model, same prompt template, same action space, same max-steps across arms. Only the perception payload differs.
+
+**Arm B in task runs, since 2026-12-25.** The agent acts by `[ref=…]`, as with Playwright's own agent tools, and
+chooses a dropdown option by typing its text. Before, it named an element by role and name and got the first match,
+so it could never reach the second of two links with the same name. The form with references is about 1.4 to 1.9
+times as long. So that this does not flatter our saving, each episode also counts the same pages in the plain
+snapshot, and the token gate uses that smaller number. Runs from before the change have no such count and cannot be
+resumed with the new setup. A page made of framesets gives an empty snapshot in this mode, which the agent is told.
 
 ## Task sources
 

@@ -186,7 +186,7 @@ async function main(): Promise<void> {
   // What this folder was measured with. Resuming with anything else would mix
   // two experiments in one table.
   const resume = process.argv.includes("--resume");
-  const setup = { provider, model: modelId, judgeProvider, judge: judgeId, effort, maxSteps, settleMs, textMode, tasks: basename(tasksPath) };
+  const setup = { provider, model: modelId, judgeProvider, judge: judgeId, effort, maxSteps, settleMs, textMode, aria: "ai", tasks: basename(tasksPath) };
   const setupPath = join(outDir, "run.json");
   if (resume && existsSync(setupPath)) {
     const before = readFileSync(setupPath, "utf8").trim();
@@ -308,6 +308,7 @@ async function main(): Promise<void> {
       textMode === "outline"
         ? "Arm A text mode: OUTLINE — long prose held back behind ` +<n>c #id`; the agent can `read <id>` (describe_element) and the read text is counted as perception tokens"
         : "Arm A text mode: bare (the get_ui_snapshot default)",
+      'Arm B: Playwright `ariaSnapshot({ mode: "ai" })`, act by element reference',
       "Arm C (raw AXTree) excluded from task runs — it is the token-table strawman; the gate is A vs B",
     ],
   };
