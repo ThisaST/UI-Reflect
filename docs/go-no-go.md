@@ -30,7 +30,8 @@ exact format, so paying for it before the format changes would mean paying twice
 - **In the runs so far, our Playwright arm was weaker than Playwright.** It took the first element with a
   given role and name, so it could not reach the second of two links with the same name. That cost it a
   task in both 50-task runs (`webscraper-tablets-first`) and one in the 20-task trial. Fixed on 2026-12-25:
-  it now reads Playwright's `mode: "ai"` snapshot and acts by element reference. No run has used it yet.
+  it now reads Playwright's `mode: "ai"` snapshot and acts by element reference, and the second trial got that
+  task right.
 - Compact pages and small forms save about nothing.
 - Everything rests on one model family and on tasks we wrote. The 10-task pilot on another
   model is too small to count.
@@ -39,12 +40,16 @@ exact format, so paying for it before the format changes would mean paying twice
 
 ## What would decide it
 
-A [20-task trial](../packages/bench/report/trial-opus-5-6/task-success.md) on 2026-12-25 showed that
-the setup works. It read 57.8% fewer page tokens in total and passed 20 of 20 tasks against 18, for $5.98.
-Twenty tasks prove nothing about success, and at least one of the two losses is our setup's fault.
+Two 20-task trials on 2026-12-25, the same tasks, Claude Opus 5.6. In
+[the first](../packages/bench/report/trial-opus-5-6/task-success.md) Playwright passed 18, and one of its two
+losses was our setup's fault. In [the second](../packages/bench/report/trial-opus-5-6-refs/task-success.md), with
+element references, it passed 19. UI-Reflect passed 20 both times. In the second it read 335,000 page tokens in
+total, against 1,321,000 for Playwright, or 773,000 if its pages are counted without references (56.7% fewer).
+The remaining loss is a page made of framesets, which Playwright's snapshot does not show. Twenty tasks prove
+nothing about success.
 
 The held-out sweep: 427 tasks, about $204 and 3.7 hours on Claude Opus 5.6, or $115 on Sonnet 5.6
-([estimate](../packages/bench/report/sweep-estimate.md), give or take 50%). It was $158 before
+([estimate](../packages/bench/report/sweep-estimate.md), give or take 50%; the second trial's rate gives about $170). It was $158 before
 Playwright's side read the longer snapshot with references; the token gate still counts against
 the shorter one. Fix the rule before
 it runs, using the wider of the report's two intervals:
