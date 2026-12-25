@@ -90,10 +90,14 @@ describe("shutdown", () => {
     await other.gone;
   }, T);
 
-  it.skipIf(process.platform === "win32")("stops at the next start the browser of a killed server that a download kept open", async () => {
+  // On Linux Chrome quits with its server in spite of a download. One that hangs is left behind on both.
+  it.skipIf(process.platform === "win32").each(process.platform === "darwin" ? ["a download kept open", "hangs"] : ["hangs"])("stops at the next start the browser of a killed server that %s", async (why) => {
     const killed = await server();
-    killed.download();
-    await sleep(2500);
+    if (why === "hangs") process.kill(Number(browser(killed).find((l) => !l.includes("--type="))!.trim().split(" ")[0]), "SIGSTOP");
+    else {
+      killed.download();
+      await sleep(2500);
+    }
     const old = browser(killed).map((l) => l.trim().split(" ")[0]);
     killed.p.kill("SIGKILL");
     await killed.gone;
