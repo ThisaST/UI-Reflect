@@ -99,6 +99,10 @@ formats apart.
 | Run 1, 2026-12-16 | 45/50 | 46/50 | −2.0 points (−12.5 to +8.1) |
 | Run 2, after fixes | 50/50 | 47/50 | +6.0 points (−1.3 to +16.2) |
 
+One Playwright loss in each run (`webscraper-tablets-first`) is our setup's fault: our Playwright arm takes
+the first link with a given name, and that page has two with the same name. Playwright's own element
+references would reach the second.
+
 **Run 2 is not a fair test of the success condition.** We read run 1's failures, fixed
 what caused them on both sides, and ran the same 50 tasks again. It needs tasks we have
 not seen.
