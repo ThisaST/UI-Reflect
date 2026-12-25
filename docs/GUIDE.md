@@ -194,7 +194,7 @@ There are two wire formats:
 - **`serialize` / `parse` (JSON)** — canonical and round-trippable. Used for
   diffing and the A2UI path.
 - **`serializeText` (text)** — the **default perception wire format**. An
-  indentation tree, one node per line, that is one-way (no parse). This is what
+  indentation tree that is one-way (no parse). In `text: "bare"` form it is what
   the MCP server sends to an agent.
 
 **Why text is the default:** the JSON format repeats `"id"/"role"/"name"/"aff"/"ch"`
@@ -204,7 +204,7 @@ repetition — indentation carries the hierarchy, no keys, no ids except a small
 handle on actionable nodes. It is ~66% smaller than JSON on the fixtures and flips
 the result to a median saving over real ARIA (current figures in the README).
 
-Text grammar, one line per node:
+Text grammar of a line that is an element:
 
 ```
 INDENT ROLE ["NAME"][: value][state flags][affordances][off] [#id]
@@ -218,7 +218,22 @@ INDENT ROLE ["NAME"][: value][state flags][affordances][off] [#id]
 - **`#id`** → an addressing handle, on **actionable nodes only** (never the root).
   The agent passes that id to `act` / `describe_element`.
 
-Example (a real signup form):
+The `bare` form says each thing once (`packages/schema/src/layout.ts`):
+
+- A line without a role is **page text**. A sentence made of several
+  texts is one line, and bold, code and other inline wrappers are not shown.
+- `- ` opens a **list item**; its other parts line up under the first. An item that
+  is one element is just that element, and it has a handle only if it can be clicked.
+- A **table row** of plain cells is one line: `row Total | $42`.
+- What a name already says is not repeated under it. `hdg lnk "News" #e4` is a
+  heading that is one link.
+- Punctuation alone between elements, and anything empty that cannot be acted on,
+  is left out.
+
+Only the text is shorter: the tree, its ids and the diffs are the same, and an id
+that is not shown still works.
+
+Example (a signup form):
 
 ```
 doc "Create your account"
@@ -233,7 +248,6 @@ doc "Create your account"
       chk "I accept the terms of service" #e20
       btn "Create account" #e22
       btn #e23            ← unlabeled button (an accessibility bug, surfaced)
-        img
 ```
 
 ### 3.5 Diffing

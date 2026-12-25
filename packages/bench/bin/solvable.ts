@@ -48,8 +48,11 @@ class Player {
   private lines(): { depth: number; text: string; ref?: string }[] {
     return this.page.split("\n").map((raw) => {
       const ref = (/\[ref=(\w+)\]/.exec(raw) ?? /#([\w~]+)$/.exec(raw))?.[1];
-      const text = raw.trim().replace(/''/g, "'").replace(/\\"/g, '"');
-      return { depth: raw.search(/\S/), text, ...(ref ? { ref } : {}) };
+      // Ours opens a list item with `- `, and what follows it is one step further in.
+      const dashes = this.driver.arm === "A" ? /^ *((?:- )*)/.exec(raw)![1]!.length : 0;
+      const depth = raw.search(/\S/) + dashes;
+      const text = raw.slice(depth).replace(this.driver.arm === "A" ? /^hdg (?=[a-z]+ ")/ : /^$/, "").trim().replace(/''/g, "'").replace(/\\"/g, '"');
+      return { depth, text, ...(ref ? { ref } : {}) };
     });
   }
 

@@ -277,20 +277,21 @@ export interface ArmDriver {
 const ARM_PERCEPTION_DOC: Record<"A" | "B", { format: string; target: string }> = {
   A: {
     format: [
-      "The page is shown as a compact indented tree, one node per line:",
+      "The page is shown as a compact indented tree, one element per line:",
       '  role "name"[: value][flags]',
       "Role codes: btn=button lnk=link inp=text-input chk=checkbox rad=radio",
       "sel=dropdown hdg=heading txt=text img=image frm=form nav=navigation",
       "lst=list itm=list-item tbl=table doc=page-root. Flags: [x] checked,",
-      "[disabled], [+] expanded, [selected]. Actionable nodes end with a #id",
-      "handle, e.g. `inp \"Search\" #e12`.",
+      "[disabled], [+] expanded, [selected]. A line without a role is page text,",
+      "`- ` starts a list item, and `row a | b` is a table row with two cells.",
+      "What can be acted on ends with a #id handle: `inp \"Search\" #<id>`.",
     ].join("\n"),
     target: [
-      "<target> is the id WITHOUT the '#', e.g. `click e12`. Only ids present in",
-      "the LATEST perception are valid — ids change between snapshots, so never",
-      "reuse an id from an older snapshot. A line reading `…×N more #e17~more0`",
-      "stands for N collapsed list items: `click e17~more0` expands that list in",
-      "the next perception.",
+      "<target> is the id exactly as shown, WITHOUT the '#': a letter or two and a",
+      "number. Only ids present in the LATEST perception are valid, so never reuse",
+      "one from an older snapshot. A line reading `…×N more #<id>~more0` stands for",
+      "N collapsed list items: click that whole id, `~more0` included, to expand",
+      "the list in the next perception.",
     ].join("\n"),
   },
   B: {

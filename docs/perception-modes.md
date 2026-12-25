@@ -16,11 +16,14 @@ advantage is layering, not encoding — so this project added layering.
 | Mode | Prose | Use |
 |---|---|---|
 | `full` | `txt "…"` wrapper on every text node | legacy; parsers that expect it |
-| `bare` | text content alone, no wrapper or quotes | **default** — cheaper, same content as `full` (both clip a text after 80 characters) |
+| `bare` | text content alone, and each thing said once | **default** — cheaper, same words and controls as `full` (both clip a text after 80 characters) |
 | `outline` | deferred behind ` +<n>c #id` markers | navigation-heavy work on text-heavy pages |
 
 `bare` is a pure win: a text node carries no state, affordance, or ref, so the
-`txt` tag and quotes are pure overhead.
+`txt` tag and quotes are pure overhead. Since 2026-12-26 it also joins neighbouring
+texts, puts plain table rows on one line, and leaves out inline wrappers, empty lines
+and words that a name has already said ([rules](schema-spec.md#serialization)). `outline`
+builds on the same layout.
 
 `outline` defers prose and marks each container with how many characters it is
 holding and which id returns them (`describe_element`). It is **not** a simple

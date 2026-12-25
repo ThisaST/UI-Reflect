@@ -26,6 +26,9 @@
  *   - off     : off-viewport (`off:1`) -> ` [off]`.
  *   - bbox    : never emitted in text mode.
  *
+ * That is `text: "full"`. What agents get is `text: "bare"`, which says the same
+ * in fewer lines (see `layout.ts`), so what follows holds for `"full"` only.
+ *
  * There are **no ids in the output**. The within-snapshot ref is the node's
  * **line index** (0-based, matching DFS order, root on line 0). The
  * reflector / MCP layer maps line index -> node id for `act` /
@@ -38,33 +41,13 @@
  */
 
 import type { Aff, UINode, UITree } from "./types.js";
+import { layOut } from "./layout.js";
+import { LOOKS_LIKE_A_LINE, escapeName, impliedAff, oneLine } from "./line.js";
 import { NAME_MAX, VAL_MAX, normalizeState, truncate } from "./serialize.js";
 import { AFF_ORDER, sentinelParent } from "./prune.js";
 import { measureTokens, type Encoding } from "./tokens.js";
 
-/**
- * Affordances a role already implies, and which are therefore dropped from the
- * text output (ARIA does the same — it never annotates a button as clickable).
- *
- * The fully-implied control roles imply click + focus (+ typeable for inputs);
- * `itm` implies click only (a clickable list item). Note `h` (hoverable-reveals
- * / menus) is intentionally never implied, so menu triggers still surface.
- */
-const IMPLIED_AFF: Readonly<Record<string, readonly Aff[]>> = {
-  btn: ["c", "f"],
-  lnk: ["c", "f"],
-  inp: ["t", "c", "f"],
-  chk: ["c", "f"],
-  rad: ["c", "f"],
-  sel: ["c", "f"],
-  tab: ["c", "f"],
-  itm: ["c"],
-};
-
-/** Affordance codes the given role already implies (empty when none). */
-export function impliedAff(role: string): readonly Aff[] {
-  return IMPLIED_AFF[role] ?? [];
-}
+export { impliedAff } from "./line.js";
 
 /** The affordances worth emitting for a node: present but not role-implied. */
 function keptAff(n: UINode): Aff[] {
@@ -73,30 +56,6 @@ function keptAff(n: UINode): Aff[] {
   const present = new Set(n.aff);
   // Stable, canonical ordering regardless of the input array's order.
   return AFF_ORDER.filter((a) => present.has(a) && !implied.has(a));
-}
-
-/** Collapse every kind of line break and control character so a node always renders on one line. */
-function oneLine(s: string): string {
-  // Direction overrides go too: they can make a line read backwards.
-  // eslint-disable-next-line no-control-regex
-  return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/[\u202a-\u202e\u2066-\u2069]/g, "").trim();
-}
-
-/**
- * Page text that reads like one of our own lines: it ends in a ` #id` handle,
- * or opens like `btn "…`. Left bare, a page could print `btn "Cancel" #e7`
- * where `e7` is really its Pay button, so such text is always quoted.
- */
-const LINE = /(^|\s)#[a-z]+\d+(~more\d+)?(\s|$)|^[+~-]?\s*[A-Za-z]+ "/;
-
-/** Asked of what a reader sees: without invisible characters, and with look-alikes of # as #. */
-const LOOKS_LIKE_A_LINE = {
-  test: (s: string) => LINE.test(s.replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/[＃﹟]/g, "#")),
-};
-
-/** Escape a name for the `"…"` wrapper (embedded quotes only). */
-function escapeName(s: string): string {
-  return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
 /**
@@ -196,9 +155,9 @@ export interface SerializeTextOptions {
    *
    *   - `"full"`   — every text node on its own `txt "…"` line. Complete, and
    *                  the most expensive: text is 55% of a typical payload.
-   *   - `"bare"`   — same information, but a text node renders as its content
-   *                  alone (no `txt` tag, no quotes). Lossless, ~5pp cheaper.
-   *   - `"outline"`— text nodes are omitted; each container that had text
+   *   - `"bare"`   — what agents get: every word and every control once, without
+   *                  the repetitions and empty wrappers (see `layout.ts`).
+   *   - `"outline"`— as `"bare"`, but long text is omitted; each container that had text
    *                  gains a ` +<n>c #id` marker saying how many characters are
    *                  available and which id expands them. ~24pp cheaper again,
    *                  and the reason the agent still knows the text is there.
@@ -244,11 +203,10 @@ export function isTextNode(n: UINode): boolean {
 export function serializeText(tree: UITree, opts: SerializeTextOptions = {}): string {
   const refs = opts.refs ?? false;
   const mode: TextMode = opts.text ?? "full";
-  const walked = walk(tree);
+  if (mode === "bare") return layOut(tree, refs);
 
-  if (mode !== "outline") {
-    return walked.map(({ node, depth }) => renderLine(node, depth, refs, mode)).join("\n");
-  }
+  const walked = walk(tree);
+  if (mode === "full") return walked.map(({ node, depth }) => renderLine(node, depth, refs, mode)).join("\n");
 
   /*
    * Outline: defer only prose that is worth deferring.
@@ -294,23 +252,12 @@ export function serializeText(tree: UITree, opts: SerializeTextOptions = {}): st
     collapsedChars.set(n.id, chars);
   }
 
-  const out: string[] = [];
-  for (const { node, depth } of walked) {
-    if (deferred.has(node.id)) continue;
-    let line = renderLine(node, depth, refs, "bare");
-    const chars = collapsedChars.get(node.id);
-    if (chars !== undefined) {
-      line += ` +${chars}c`;
-      // Append a handle only when renderLine did not already emit one.
-      if (!isActionable(node)) line += ` #${node.id}`;
-    }
-    out.push(line);
-  }
-  return out.join("\n");
+  // Say on each container how much text it holds back, with a handle to ask for it.
+  return layOut({ ...tree, nodes: tree.nodes.filter((n) => !deferred.has(n.id)) }, refs, collapsedChars);
 }
 
 /**
- * The node id at each line index of `serializeText(tree)` output, in the same
+ * The node id at each line index of `serializeText(tree)` output (`"full"` only), in the same
  * DFS order. Callers use this to bridge a line-number ref (what the model sees)
  * back to a node id (what `act` / `describe_element` need).
  */

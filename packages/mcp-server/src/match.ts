@@ -17,7 +17,7 @@
  *   row "*" x25              exactly 25 of them (checks only)
  */
 
-import { isRoleCode, toRoleCode, type UINode, type UITree } from "@ui-reflect/schema";
+import { isRoleCode, serializeText, toRoleCode, type UINode, type UITree } from "@ui-reflect/schema";
 import { ActionError } from "./errors.js";
 
 /** Several elements fit where one was asked for. */
@@ -88,6 +88,12 @@ const bareRole = (word: string) =>
 const unescape = (s: string) => s.replace(/\\(["\\])/g, "$1");
 
 function parsePart(src: string): Part {
+  // A line copied from a snapshot may open a list item, or be a heading's only link.
+  const copied = /^(?:- )*(?:hdg (?=[A-Za-z]+ ["#]))?/.exec(src.trim())![0];
+  if (copied) {
+    const part = parsePart(src.trim().slice(copied.length));
+    if (part.words === undefined) return part;
+  }
   const s = src.trim();
   const id = /^#([a-z]+\d+)$/.exec(s);
   if (id) return { id: id[1], flags: [] };
@@ -352,12 +358,22 @@ export function isGone(tree: UITree, src: string): boolean {
   return words === undefined || !(inPieces(tree, words) || inSentence(tree, words));
 }
 
+const written = new WeakMap<UITree, string[]>();
+/** Is it a line of the snapshot, or in one of its lines of text? Those may join several elements. */
+function isShown(tree: UITree, src: string): boolean {
+  let lines = written.get(tree);
+  if (!lines) written.set(tree, (lines = serializeText(tree, { refs: true, text: "bare" }).split("\n").map(norm)));
+  const want = norm(src);
+  return lines.some((l) => l === want || (!want.includes('"') && !/(^|\s)[A-Za-z]+ "| #[a-z]+\d+$/.test(l) && wordsIn(l, want)));
+}
+
 /** Does the page satisfy one `expect` entry? */
 export function holds(tree: UITree, src: string): boolean {
   // "Milk x2" and "Home > Shop" may simply be what the page says.
   if (!src.includes('"') && / > | [x×]\d+\s*$/.test(src) && tree.nodes.some((n) => wordsIn(n.name ?? "", src))) return true;
   const pattern = parsePattern(src);
   const n = findAll(tree, pattern).length;
+  if (n === 0 && pattern.count === undefined && isShown(tree, src)) return true;
   if (pattern.count !== undefined) return n === pattern.count;
   const words = pattern.parts.length === 1 ? pattern.parts[0]!.words : undefined;
   return n > 0 || (words !== undefined && inPieces(tree, words));
