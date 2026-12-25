@@ -149,7 +149,7 @@ export class BrowserTabs {
 
   /** The browser connection narrowed to one tab and the iframes inside it. */
   private scoped(root: string, targetId: string): CDPTransport {
-    const family = new Set([root]);
+    const family = new Map<string, string | undefined>([[root, undefined]]);
     const offs: Array<() => void> = [];
     this.cleanup.set(targetId, offs);
     // Chrome does not answer what a tab was asked just before it closed.
@@ -157,15 +157,21 @@ export class BrowserTabs {
     closed.catch(() => {});
     offs.push(
       this.raw.on("Target.attachedToTarget", (p, parent) => {
-        if (parent && family.has(parent)) family.add((p as { sessionId: string }).sessionId);
+        if (parent && family.has(parent)) family.set((p as { sessionId: string }).sessionId, parent);
       }),
     );
+    const inside = (id: string): string[] => [...family].filter(([, parent]) => parent === id).flatMap(([child]) => [...inside(child), child]);
     return {
       // Not through `browser`: a page that hangs is no reason to give up on the rest.
       send: <T>(method: string, params?: Record<string, unknown>, sessionId?: string) => Promise.race([this.raw.send<T>(method, params, sessionId ?? root), closed]),
       on: (method, handler) => {
         const off = this.raw.on(method, (params, sid) => {
-          if (sid && family.has(sid)) handler(params, sid === root ? undefined : sid);
+          if (!sid || !family.has(sid)) return;
+          // When a page is left, Chrome says that its frames are gone but not
+          // the frames inside those, and never answers what they were asked.
+          if (method === "Target.detachedFromTarget")
+            for (const id of inside((params as { sessionId: string }).sessionId)) handler({ sessionId: id }, family.get(id));
+          handler(params, sid === root ? undefined : sid);
         });
         offs.push(off);
         return off;

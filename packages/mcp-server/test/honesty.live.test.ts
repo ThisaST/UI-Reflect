@@ -30,11 +30,11 @@ const log = () => l.records().join();
 
 describe("checks look at the page as it is now", () => {
   it("does not pass, fail or aim on an old reading", async () => {
-    await l.open(`<p id=p>In stock</p><button id=b onclick="p.textContent='pressed'">Save</button><script>setTimeout(() => { p.textContent = "Sold out"; b.textContent = "Delete all" }, 300)</script>`);
-    await sleep(700);
+    await l.open(`<p id=p>In stock</p><button id=b onclick="p.textContent='pressed'">Save</button><script>change = () => { p.textContent = "Sold out"; b.textContent = "Delete all" }</script>`);
+    await l.change();
     expect((await l.session.steps([{ expect: ["In stock"] }], 0)).ok).toBe(false);
-    await l.open(`<p id=p>fine</p><script>setTimeout(() => { p.textContent = "Payment failed" }, 300)</script>`);
-    await sleep(700);
+    await l.open(`<p id=p>fine</p><script>change = () => { p.textContent = "Payment failed" }</script>`);
+    await l.change();
     expect((await l.session.steps([{ gone: ["Payment failed"] }], 0)).ok).toBe(false);
   }, T);
   it("understands ARIA role names and refuses unknown ones", async () => {
@@ -92,15 +92,15 @@ describe("an ok means it happened to that element", () => {
     expect(log()).toBe("open");
   }, T);
   it("refuses removed elements in every action", async () => {
-    const ir = await l.open(`<div id=d><label>Size <select><option>S<option>L</select></label><label>File <input type=file></label><button>Far</button></div><script>setTimeout(() => { d.innerHTML = d.innerHTML }, 300)</script>`);
-    await sleep(700);
+    const ir = await l.open(`<div id=d><label>Size <select><option>S<option>L</select></label><label>File <input type=file></label><button>Far</button></div><script>change = () => { d.innerHTML = d.innerHTML }</script>`);
+    await l.change();
     await expect(act(ir, "Size", "type", { text: "L" })).rejects.toThrow("no longer on the page");
     await expect(act(ir, "File", "upload", { files: ["a.txt"] })).rejects.toThrow("no longer on the page");
     await expect(act(ir, "Far", "scroll")).rejects.toThrow("no longer on the page");
   }, T);
   it("refuses an element that has come to say something else, but not a counter", async () => {
-    const ir = await l.open(`<button id=b onclick="rec(this.textContent)">Delete Ada</button><button id=c>Cart (1)</button><script>setTimeout(() => { b.textContent = "Delete Bob"; c.textContent = "Cart (2)" }, 300)</script>`);
-    await sleep(700);
+    const ir = await l.open(`<button id=b onclick="rec(this.textContent)">Delete Ada</button><button id=c>Cart (1)</button><script>change = () => { b.textContent = "Delete Bob"; c.textContent = "Cart (2)" }</script>`);
+    await l.change();
     const [b, c] = [refFor(ir, "Delete Ada"), refFor(ir, "Cart (1)")];
     await expect(l.session.perform({ id: b, action: "click" })).rejects.toThrow("says something else now");
     expect(log()).toBe("");
@@ -161,8 +161,8 @@ describe("the change report", () => {
     expect((await act(ir, "Bold")).changes).toMatch(/~ btn "Bold" \[x\]/);
   }, T);
   it("does not credit a dead click with what the page did before it", async () => {
-    const ir = await l.open(`<button>Dead</button><p id=p>a</p><script>setTimeout(() => { p.textContent = "b" }, 300)</script>`);
-    await sleep(700);
+    const ir = await l.open(`<button>Dead</button><p id=p>a</p><script>change = () => { p.textContent = "b" }</script>`);
+    await l.change();
     expect(await act(ir, "Dead")).toMatchObject({ changes: "none", earlier: expect.stringContaining("b") });
   }, T);
   it("says that frames were left out", async () => {
@@ -240,10 +240,10 @@ describe("ordinary pages are not refused", () => {
     expect(log()).toBe("opened");
   }, T);
   it("lets counters change, not numbers that name a thing", async () => {
-    const page = (a: string, b: string) => `<button id=b>${a}</button><script>setTimeout(() => { b.textContent = "${b}" }, 200)</script>`;
+    const page = (a: string, b: string) => `<button id=b>${a}</button><script>change = () => { b.textContent = "${b}" }</script>`;
     for (const [a, b, fine] of [["Inbox", "Inbox (1)", true], ["999 likes", "1,000 likes", true], ["Continue (60s)", "Continue (59s)", true], ["1 item", "2 items", true], ["9:00 AM", "9:30 AM", false], ["12 main street", "14 main street", false], ["Delete row 12", "Delete row 13", false], ["Open 1001", "Open 1002", false], ["Open NW-7", "Open NW-8", false]] as const) {
       const ir = await l.open(page(a, b));
-      await sleep(500);
+      await l.change();
       const r = await act(ir, a).then(() => true, () => false);
       expect(r, `${a} → ${b}`).toBe(fine);
     }
@@ -252,8 +252,8 @@ describe("ordinary pages are not refused", () => {
 
 describe("what the agent was told is what counts", () => {
   it("keeps refusing a changed element until it is read again", async () => {
-    const ir = await l.open(`<button id=b onclick="rec(this.textContent)">Delete Ada</button><script>setTimeout(() => { b.textContent = "Delete Bob" }, 200)</script>`);
-    await sleep(500);
+    const ir = await l.open(`<button id=b onclick="rec(this.textContent)">Delete Ada</button><script>change = () => { b.textContent = "Delete Bob" }</script>`);
+    await l.change();
     const id = refFor(ir, "Delete Ada");
     await l.session.check();
     for (let i = 0; i < 2; i++) await expect(l.session.perform({ id, action: "click" })).rejects.toThrow("something else now");
@@ -264,8 +264,8 @@ describe("what the agent was told is what counts", () => {
     expect(log()).toBe("Delete Bob");
   }, T);
   it("does not lose the page's own change in a failed action", async () => {
-    const ir = await l.open(`<button disabled>Off</button><button>Dead</button><p id=p>fine</p><script>setTimeout(() => { p.textContent = "Payment overdue" }, 200)</script>`);
-    await sleep(500);
+    const ir = await l.open(`<button disabled>Off</button><button>Dead</button><p id=p>fine</p><script>change = () => { p.textContent = "Payment overdue" }</script>`);
+    await l.change();
     await expect(act(ir, "Off")).rejects.toThrow("disabled");
     expect((await act(ir, "Dead")).earlier).toContain("Payment overdue");
   }, T);

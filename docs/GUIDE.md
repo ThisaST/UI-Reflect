@@ -364,7 +364,8 @@ run_steps { steps: [
 ### 4.5 Auditing a UI
 
 `check_ui` finds what can be measured: cut-off or overlapping text, covered,
-invisible or misaligned buttons, squashed images, low contrast, sideways scrolling, controls without a name. Because the IR is built from the accessibility tree, reading a snapshot surfaces
+invisible or misaligned buttons, squashed images, low contrast, tiny text,
+sideways scrolling, controls without a name. Because the IR is built from the accessibility tree, reading a snapshot surfaces
 real defects — the "check the UI" use:
 
 - an actionable line with a `#id` but **no `"name"`** → an unlabeled button/link/input
