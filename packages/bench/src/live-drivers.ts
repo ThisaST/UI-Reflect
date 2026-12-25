@@ -199,7 +199,10 @@ export class ArmBDriver implements ArmDriver {
         // A native <select> cannot be filled, and its options have no reference.
         // Playwright's own agent tools choose one by its text, so do the same.
         if (!/Element is not an <input>/.test(String(err))) throw err;
-        await loc.selectOption(action.text, { timeout: ACTION_TIMEOUT });
+        await loc.selectOption(action.text, { timeout: ACTION_TIMEOUT }).catch((e: unknown) => {
+          // Neither a field nor a dropdown: the first error says so.
+          throw /not a <select>/.test(String(e)) ? err : e;
+        });
       }
     }
   }

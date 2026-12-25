@@ -104,7 +104,12 @@ What it costs, how long it takes and how likely it is to settle the question:
 cd packages/bench && pnpm build
 node --experimental-strip-types bin/make-tasks.ts        # fresh answers, about 40 s, free
 node --experimental-strip-types bin/sweep-estimate.ts    # tokens, cost, hours, free
+node --experimental-strip-types bin/solvable.ts          # can each side do the tasks? a script plays the agent, free
 ```
+
+`solvable.ts` finds what a side would lose to our setup and not to its format. On 2026-12-25, over 97 tasks from
+all 27 families, UI-Reflect could do all of them and Playwright all but `widgets-windows`, a page made of framesets
+that its snapshot does not show.
 
 Then, with the key in the environment (never in a file), first 20 tasks and then all.
 The same command goes on where it stopped, whether a budget, a quota or a crash

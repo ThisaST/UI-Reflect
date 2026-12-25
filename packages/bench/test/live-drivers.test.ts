@@ -81,6 +81,8 @@ describe("ArmBDriver in a browser", () => {
     const { page, driver, yaml } = await open(`<select aria-label="Size"><option>Small<option>Large</select>`);
     await driver.execute({ kind: "type", target: ref(yaml, /combobox "Size"/), text: "Large" });
     expect(await page.locator("select").inputValue()).toBe("Large");
+    await driver.perceive();
+    await expect(driver.execute({ kind: "type", target: "e1", text: "x" })).rejects.toThrow(/not an <input>/);
     await page.close();
   }, 30_000);
 
