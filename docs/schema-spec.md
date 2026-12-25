@@ -113,8 +113,29 @@ Text format grammar (per line): `INDENT ROLE ["NAME"][: value][state flags][aff]
   (`impliedAff(role)`: btn/lnk/inp/chk/rad/sel/tab imply `c`/`f`, `inp` also `t`,
   `itm` implies `c`). Mirrors ARIA, which omits obvious affordances.
 - **off-viewport**: `[off]`. **bbox**: omitted (default snapshots carry none).
-- **Refs**: NO ids in the output — the ref is the 0-based line
-  index. `textLineIds(tree)` bridges line index → node id for `act`/`describe_element`.
+- **Refs**: with `refs: true`, ` #id` at the end of a line that can be acted on.
+  Without, the ref is the 0-based line index and `textLineIds(tree)` bridges it to
+  the node id (`text: "full"` only, which has one line per node).
+
+`text: "full"` (the library default) writes every node. **`text: "bare"` is what the
+MCP server sends**, and says each thing once (`src/layout.ts`):
+
+- A line without a role is page text. The texts of one sentence
+  are joined (bold or code in it, or punctuation at the seam); texts that
+  only stand side by side keep their own lines. Nameless inline wrappers (`strong`, `code`, `generic`, …) are not shown.
+- `- ` opens a list item, whose other parts line up under the first. An item with a
+  single childless element is that element's line. `itm` has a handle only with an
+  explicit affordance or as a `…×N more` fold.
+- A row's plain cells are one line, `row a | b`; an empty cell between two keeps its `|`.
+- Contents are left out when the name has the same words and signs and nothing in them
+  can be acted on or has a state. A structural name that only repeats its contents is
+  left out instead. `hdg lnk "X" #id` is a heading that is one link.
+- Lone punctuation between elements and empty, inert nodes are left out. `[s]` is not
+  shown on `lst`, `tbl`, `region`, `main` and `tree`, where it is a guess from the role.
+- Page text that reads like one of these lines, also after joining, is quoted as
+  `txt "…"`, so a page cannot forge a control or a handle.
+
+`text: "outline"` is `bare` with long text held back behind ` +<n>c #id`.
 
 Provide `serialize(tree)`, `parse(str)`, `serializeText(tree)`, `textLineIds(tree)`,
 and `measureTokens(str, tokenizer)` (wraps `tiktoken`, cl100k_base + o200k_base).

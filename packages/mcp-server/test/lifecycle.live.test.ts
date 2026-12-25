@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -32,8 +32,7 @@ const alive = (pid: number) => {
   }
 };
 
-async function server() {
-  const tmp = mkdtempSync(join(tmpdir(), "uir-life-"));
+async function server(tmp = mkdtempSync(join(tmpdir(), "uir-life-"))) {
   const p: ChildProcessWithoutNullStreams = spawn(process.execPath, [CLI], { env: { ...process.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp } });
   let err = "";
   p.stderr.on("data", (d) => (err += d));
@@ -46,11 +45,17 @@ async function server() {
   const profiles = () => readdirSync(tmp).filter((x) => x.startsWith("uir-profile-"));
   return {
     p,
+    tmp,
     profiles,
     gone: new Promise<void>((r) => p.on("exit", () => r())),
+    download: () => say({ id: 3, method: "tools/call", params: { name: "get_ui_snapshot", arguments: { url: `${site.origin}/file?fill=5000&ms=50000` } } }),
     busy: () => say({ id: 2, method: "tools/call", params: { name: "run_steps", arguments: { waitMs: 20_000, steps: [{ do: "open", text: `${site.origin}/s` }, { expect: ["never"] }] } } }),
   };
 }
+
+/** The browser processes of a server, found by its temp folder. */
+const browser = (of: { tmp: string }) =>
+  execFileSync("ps", ["-axww", "-o", "pid=,command="], { encoding: "utf8", maxBuffer: 1e8 }).split("\n").filter((l) => l.includes(of.tmp));
 
 describe("shutdown", () => {
   it.each<[string, (p: ChildProcessWithoutNullStreams) => void]>([
@@ -66,6 +71,43 @@ describe("shutdown", () => {
     // A browser that came back would make a new profile within a moment.
     await sleep(1000);
     expect(s.profiles()).toEqual([]);
+  }, T);
+
+  it.skipIf(process.platform === "win32").each([false, true])("leaves no browser behind when the server is killed (during a call: %s)", async (busy) => {
+    const s = await server();
+    const other = await server();
+    expect(browser(s)).not.toEqual([]);
+    if (busy) {
+      s.busy();
+      await sleep(500);
+    }
+    s.p.kill("SIGKILL");
+    await s.gone;
+    await expect.poll(() => browser(s), { timeout: 5000 }).toEqual([]);
+    // Only its own: a server that lives keeps its browser.
+    expect(browser(other)).not.toEqual([]);
+    other.p.stdin.end();
+    await other.gone;
+  }, T);
+
+  // On Linux Chrome quits with its server in spite of a download. One that hangs is left behind on both.
+  it.skipIf(process.platform === "win32").each(process.platform === "darwin" ? ["a download kept open", "hangs"] : ["hangs"])("stops at the next start the browser of a killed server that %s", async (why) => {
+    const killed = await server();
+    if (why === "hangs") process.kill(Number(browser(killed).find((l) => !l.includes("--type="))!.trim().split(" ")[0]), "SIGSTOP");
+    else {
+      killed.download();
+      await sleep(2500);
+    }
+    const old = browser(killed).map((l) => l.trim().split(" ")[0]);
+    killed.p.kill("SIGKILL");
+    await killed.gone;
+    await sleep(1000);
+    expect(browser(killed)).not.toEqual([]);
+    const next = await server(killed.tmp);
+    await expect.poll(() => browser(next).filter((l) => old.includes(l.trim().split(" ")[0])), { timeout: 5000 }).toEqual([]);
+    expect(browser(next)).not.toEqual([]);
+    next.p.stdin.end();
+    await next.gone;
   }, T);
 });
 

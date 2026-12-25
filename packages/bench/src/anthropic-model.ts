@@ -45,13 +45,15 @@ import type { AgentModel, ModelRequest, ModelStep } from "./task-runner.js";
 export type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
- * USD per 1M input/output tokens (Anthropic first-party list prices, cached
- * 2026-11). Claude Haiku 5.5's figures are its >100K-prompt tier, the higher of
+ * USD per 1M input/output tokens (Anthropic first-party list prices, read
+ * 2026-12-24). Claude Haiku 5.5's figures are its >100K-prompt tier, the higher of
  * its two — so the budget errs toward stopping early, never toward overspending.
  * `--price-in` / `--price-out` always override.
  */
 export const ANTHROPIC_PRICE_TABLE: Record<string, { input: number; output: number }> = {
+  "claude-opus-5-6": { input: 4, output: 20 },
   "claude-opus-5-5": { input: 4, output: 20 },
+  "claude-sonnet-5-6": { input: 2, output: 10 },
   "claude-sonnet-5-5": { input: 2, output: 10 },
   "claude-haiku-5-5": { input: 0.5, output: 2.5 },
   "claude-fable-5-2": { input: 8, output: 40 },
@@ -191,7 +193,10 @@ export function classifyError(err: unknown): Error {
     if (err instanceof Anthropic.RateLimitError) {
       return new Error(`Anthropic API quota exhausted (429 after retries): ${detail}`);
     }
-    if (err instanceof Anthropic.BadRequestError || err instanceof Anthropic.NotFoundError) {
+    if (err instanceof Anthropic.NotFoundError) {
+      return new Error(`Anthropic model setup: not found (404): ${detail}`);
+    }
+    if (err instanceof Anthropic.BadRequestError) {
       return new Error(`Anthropic API rejected the request (${err.status}): ${detail}`);
     }
     return new Error(`Anthropic API ${err.status ?? "error"}: ${detail}`);

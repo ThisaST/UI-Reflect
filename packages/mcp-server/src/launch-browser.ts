@@ -13,10 +13,11 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectCDP } from "@ui-reflect/reflect-web/node";
-import { alive, devToolsAddress, openProfile, type Profile, ProfileInUseError } from "./profile.js";
+import { alive, browserOf, devToolsAddress, openProfile, type Profile, ProfileInUseError } from "./profile.js";
 
 /** Prefix for the throwaway browser profile dirs we create. */
 const PROFILE_PREFIX = "uir-profile-";
@@ -24,7 +25,8 @@ const PROFILE_PREFIX = "uir-profile-";
 export const DOWNLOADS_PREFIX = "uir-downloads-";
 
 /**
- * Best-effort removal of stale managed-browser profile dirs left behind by prior
+ * Best-effort removal of stale managed-browser profile dirs (and of a browser that
+ * still uses one) left behind by prior
  * server processes that didn't shut down cleanly (on Windows, MCP clients often
  * kill the stub without our SIGTERM handler running). A folder carries the pid of
  * the server that made it and is left alone while that process lives, however old
@@ -47,6 +49,9 @@ export function sweepStaleProfiles(maxAgeMs = 10 * 60 * 1000): void {
     try {
       const pid = /^\d+(?=-)/.exec(name.slice(prefix.length))?.[0];
       if (pid && alive(Number(pid))) continue;
+      // Its server was killed. It should have quit then, but a running download keeps it.
+      const browser = pid && browserOf(dir);
+      if (browser) process.kill(browser, "SIGKILL");
       if (now - statSync(dir).mtimeMs < (pid ? maxAgeMs : Math.max(maxAgeMs, 24 * 60 * 60 * 1000))) continue;
       rmSync(dir, { recursive: true, force: true });
     } catch {
@@ -188,6 +193,9 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
     // Containers often have a tiny /dev/shm, which crashes tabs.
     process.platform === "linux" ? "--disable-dev-shm-usage" : "",
     "--remote-debugging-port=0",
+    // Never written to: Chrome quits when its other end closes, which happens
+    // however we end, also when we are killed and can run no code.
+    "--remote-debugging-pipe",
     "--hide-crash-restore-bubble",
     `--user-data-dir=${userDataDir}`,
     ...(process.env.UIR_CHROME_ARGS?.split(/\s+/) ?? []),
@@ -198,8 +206,9 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
   // keeps running, so `child.kill()` is unreliable — the PRIMARY shutdown path
   // is CDP `Browser.close` (see managed-browser.ts). `child.kill()` here is only
   // a best-effort backstop for the non-CDP error paths.
+  // Chrome expects the debugging pipe on descriptors 3 (it reads) and 4 (it writes).
   const child: ChildProcess = spawn(bin, args, {
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
     // Ctrl+C in a terminal goes to the whole group. Chrome would end at once,
     // before the logins are saved.
     detached: !!kept && process.platform !== "win32",
@@ -219,6 +228,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
     });
   });
   child.unref?.();
+  for (const end of child.stdio.slice(3) as (Socket | null)[]) end?.on("error", () => {}).unref();
 
   const close = async (now = false): Promise<void> => {
     // It was asked to close: let it finish writing the logins.

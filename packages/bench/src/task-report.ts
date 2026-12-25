@@ -13,6 +13,7 @@
 import type { ArmId } from "./arms.js";
 import { ARM_LABELS } from "./arms.js";
 import {
+  clusteredInterval,
   mean,
   median,
   pairedDifference,
@@ -143,6 +144,8 @@ export interface ArmTaskSummary {
   medianOutputTokens: number;
   medianSteps: number;
   totalUsd: number;
+  /** Arm B, if every episode has it: the same pages in Playwright's plain snapshot */
+  medianPlainPerceptionTokens?: number;
 }
 
 export function summarizeTasks(results: readonly TaskResult[]): ArmTaskSummary[] {
@@ -168,6 +171,9 @@ export function summarizeTasks(results: readonly TaskResult[]): ArmTaskSummary[]
       medianOutputTokens: median(rs.map((r) => r.outputTokens)),
       medianSteps: median(rs.map((r) => r.steps)),
       totalUsd: rs.reduce((s, r) => s + r.usd, 0),
+      ...(rs.every((r) => r.plainPerceptionTokens !== undefined)
+        ? { medianPlainPerceptionTokens: median(rs.map((r) => r.plainPerceptionTokens!)) }
+        : {}),
     });
   }
   return out;
@@ -187,24 +193,28 @@ export interface TaskGateVerdict {
    * from a real regression — i.e. the run is underpowered for the claim it makes.
    */
   underpowered?: boolean;
+  /** the interval that allows for families of tasks (present when tasks have families) */
+  clustered?: { low: number; high: number; families: number };
 }
 
 /**
  * Pair up per-task outcomes across arms. Only tasks with BOTH arms present are
  * paired — an unpaired task carries no information about the difference.
  */
-function pairsFrom(results: readonly TaskResult[]): { a: boolean; b: boolean }[] {
-  const byTask = new Map<string, { a?: boolean; b?: boolean }>();
+function pairsFrom(results: readonly TaskResult[]): { a: boolean; b: boolean; family: string }[] {
+  const byTask = new Map<string, { a?: boolean; b?: boolean; family?: string }>();
   for (const r of results) {
     if (r.arm !== "A" && r.arm !== "B") continue;
     const e = byTask.get(r.taskId) ?? {};
     if (r.arm === "A") e.a = r.success;
     else e.b = r.success;
+    if (r.family !== undefined) e.family = r.family;
     byTask.set(r.taskId, e);
   }
-  const out: { a: boolean; b: boolean }[] = [];
-  for (const { a, b } of byTask.values()) {
-    if (a !== undefined && b !== undefined) out.push({ a, b });
+  const out: { a: boolean; b: boolean; family: string }[] = [];
+  for (const [id, { a, b, family }] of byTask) {
+    // A task without a family is one of its own.
+    if (a !== undefined && b !== undefined) out.push({ a, b, family: family ?? id });
   }
   return out;
 }
@@ -225,7 +235,10 @@ export function taskGate(
   const B = summaries.find((s) => s.arm === "B");
   if (!A || !B) throw new Error("taskGate needs both Arm A and Arm B results");
 
-  const tokenReductionPct = pctReduction(B.medianPerceptionTokens, A.medianPerceptionTokens);
+  // Arm B acts on Playwright's longer form, with references. The gate counts
+  // against the plain one, so that the references do not make our saving larger.
+  const plain = B.medianPlainPerceptionTokens;
+  const tokenReductionPct = pctReduction(plain ?? B.medianPerceptionTokens, A.medianPerceptionTokens);
   const tokenPass = tokenReductionPct >= TASK_TOKEN_GATE_THRESHOLD;
 
   const pairs = results ? pairsFrom(results) : [];
@@ -237,10 +250,18 @@ export function taskGate(
 
   // The point estimate can clear the margin while the interval still admits a
   // large regression. Say so rather than letting the PASS stand unqualified.
-  const underpowered = paired ? paired.low < -SUCCESS_GATE_MARGIN : undefined;
+  // With families, the wider of the two intervals decides.
+  const clustered = results?.some((r) => r.family !== undefined) ? clusteredInterval(pairs) : undefined;
+  const underpowered = paired
+    ? Math.min(paired.low, clustered?.low ?? 1) < -SUCCESS_GATE_MARGIN
+    : undefined;
 
   let detail =
-    `token: ${tokenReductionPct.toFixed(1)}% median perception-token reduction vs B ` +
+    `token: ${tokenReductionPct.toFixed(1)}% median perception-token reduction vs B${
+      plain === undefined
+        ? ""
+        : `'s pages without references (${pctReduction(B.medianPerceptionTokens, A.medianPerceptionTokens).toFixed(1)}% vs what B read)`
+    } ` +
     `(gate ≥${TASK_TOKEN_GATE_THRESHOLD}%) → ${tokenPass ? "PASS" : "FAIL"}; ` +
     `success: A ${pct(A.prop.p)} vs B ${pct(B.prop.p)} (Δ ${(successDelta * 100).toFixed(1)} pts, ` +
     `gate ≥ -3 pts) → ${successPass ? "PASS" : "FAIL"}`;
@@ -249,6 +270,11 @@ export function taskGate(
       `; paired 95% CI on Δ [${(paired.low * 100).toFixed(1)}, ${(paired.high * 100).toFixed(1)}] pts, ` +
       `McNemar exact p=${paired.p.toFixed(3)} (n=${paired.table.n} pairs, ` +
       `${paired.table.onlyA} A-only / ${paired.table.onlyB} B-only wins)`;
+    if (clustered) {
+      detail +=
+        `; allowing for ${clustered.families} task families ` +
+        `[${(clustered.low * 100).toFixed(1)}, ${(clustered.high * 100).toFixed(1)}] pts`;
+    }
     if (underpowered) {
       detail += ` — UNDERPOWERED: the interval still admits a regression worse than the 3-point margin`;
     }
@@ -262,6 +288,7 @@ export function taskGate(
     detail,
     ...(paired ? { paired } : {}),
     ...(underpowered !== undefined ? { underpowered } : {}),
+    ...(clustered ? { clustered } : {}),
   };
 }
 
@@ -296,6 +323,16 @@ export function renderTaskMarkdown(results: readonly TaskResult[], meta: TaskBen
     );
   }
 
+  const plain = summaries.find((s) => s.arm === "B")?.medianPlainPerceptionTokens;
+  if (plain !== undefined) {
+    lines.push(
+      "",
+      "Arm B read Playwright's `ariaSnapshot({ mode: \"ai\" })`, which gives elements a reference to act on. The same pages in " +
+        `its plain \`ariaSnapshot()\`, without references, come to **${Math.round(plain)}** tokens for the median task. ` +
+        "The gate uses this smaller number.",
+    );
+  }
+
   const hasAB = summaries.some((s) => s.arm === "A") && summaries.some((s) => s.arm === "B");
   if (hasAB) {
     const g = taskGate(summaries, results);
@@ -317,13 +354,20 @@ export function renderTaskMarkdown(results: readonly TaskResult[], meta: TaskBen
         `- difference (A − B): **${(g.paired.diff * 100).toFixed(1)} pts**, 95% CI ` +
           `**[${(g.paired.low * 100).toFixed(1)}, ${(g.paired.high * 100).toFixed(1)}]** (Newcombe paired score interval)`,
         `- McNemar exact two-sided p = **${g.paired.p.toFixed(3)}** on ${t.onlyA + t.onlyB} discordant pair(s)`,
+        ...(g.clustered
+          ? [
+              `- the tasks come from ${g.clustered.families} families that tend to pass or fail together; an interval ` +
+                `that allows for this is **[${(g.clustered.low * 100).toFixed(1)}, ${(g.clustered.high * 100).toFixed(1)}]** ` +
+                `(cluster bootstrap). The wider of the two decides whether the run is underpowered`,
+            ]
+          : []),
         "",
       );
       if (g.underpowered) {
         const need = pairedHalfWidthAt(t.n);
         lines.push(
-          `> ⚠️ **Underpowered for the 3-point claim.** The paired interval reaches ` +
-            `${(g.paired.low * 100).toFixed(1)} pts, so this run cannot rule out a regression ` +
+          `> ⚠️ **Underpowered for the 3-point claim.** The interval reaches ` +
+            `${(Math.min(g.paired.low, g.clustered?.low ?? 1) * 100).toFixed(1)} pts, so this run cannot rule out a regression ` +
             `larger than the gate's 3-point margin. At n=${t.n} pairs the achievable half-width is ` +
             `~${(need * 100).toFixed(0)} pts. "Within 3 points" is a claim this sample size cannot ` +
             `support — the gate's success half should be read as "no evidence of a difference", ` +
@@ -351,6 +395,29 @@ export function renderTaskMarkdown(results: readonly TaskResult[], meta: TaskBen
         "",
       );
     }
+  }
+
+  // Where the right answer is known, check the judge against it.
+  const known = results.filter((r) => r.answerMatch !== undefined);
+  if (known.length > 0) {
+    const lenient = known.filter((r) => r.success && !r.answerMatch);
+    const strict = known.filter((r) => !r.success && r.answerMatch);
+    const ids = (rs: readonly TaskResult[]): string =>
+      rs.length ? ` (${rs.slice(0, 20).map((r) => `${r.taskId}-${r.arm}`).join(", ")}${rs.length > 20 ? ", …" : ""})` : "";
+    const rate = (arm: ArmId): string => {
+      const rs = known.filter((r) => r.arm === arm);
+      return `${arm} ${rs.filter((r) => r.answerMatch).length}/${rs.length}`;
+    };
+    lines.push(
+      "## Judge check",
+      "",
+      `${known.length} episodes have a known answer. Counting only whether the final answer contains it, with no ` +
+        `judge: ${[...new Set(known.map((r) => r.arm))].sort().map(rate).join(", ")}.`,
+      "",
+      `- judge passed an answer without the known text: ${lenient.length}${ids(lenient)}`,
+      `- judge failed an answer that has it (often: the page was not visited): ${strict.length}${ids(strict)}`,
+      "",
+    );
   }
 
   // Failure taxonomy — where the losses actually came from.

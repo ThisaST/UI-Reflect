@@ -292,9 +292,12 @@ describe("what the agent was told is what counts", () => {
     }
   }, T);
   it("reads a role alone as a role, and any line of a snapshot as an element", async () => {
-    const ir = await l.open(`<div role=dialog aria-label=Hi><button>x</button></div><label>Qty <input type=number value=1></label><select aria-label=S><option>L</select><ol><li>one</li></ol><table><tr><td>a</td><td>b</td></tr></table><div tabindex=0 style="overflow:auto;height:20px"><p style="height:90px">tall</p></div>`);
+    const ir = await l.open(`<div role=dialog aria-label=Hi><button>x</button></div><label>Qty <input type=number value=1></label><select aria-label=S><option>L</select><ol><li>one</li></ol><table><tr><td>a</td><td>b</td></tr></table><div tabindex=0 style="overflow:auto;height:20px"><p style="height:90px">tall</p></div><h2><a href=#n>News</a></h2><p>Found <strong>3</strong> errors</p>`);
+    expect(ir).toMatch(/^ *- 1\. one$|^ *row a \| b$/m);
     for (const gone of ["dialog", "dlg", "dialog x1", 'Button "x"']) expect((await l.session.steps([{ gone: [gone] }], 0)).ok, gone).toBe(false);
     for (const line of ir.split("\n").map((x) => x.trim())) expect((await l.session.steps([{ expect: [line] }], 0)).ok, line).toBe(true);
+    const heading = ir.split("\n").find((x) => x.includes('hdg lnk "News"'))!.trim();
+    expect((await l.session.steps([{ do: "click", on: heading, url: "#n" }])).ok).toBe(true);
   }, T);
   it("does not call it a move when only a wrapper changed", async () => {
     const ir = await l.open(`<button onclick="w.tabIndex = 0">Go</button><div id=w><a href=#1>One</a><a href=#2>Two</a></div>`);

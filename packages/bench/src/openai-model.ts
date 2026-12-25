@@ -31,6 +31,10 @@ const OPENAI: ProviderSpec = {
   // account is out of credit (permanent — abort so the operator can top up).
   isQuotaExhausted: (status, body) =>
     (status === 429 || status === 402) && /insufficient_quota|billing|exceeded your current quota/i.test(body),
+  // `max_tokens` is deprecated and some models reject it; the new name works for
+  // all. After the gpt-4 line, models may insist on the default temperature.
+  tokenLimitField: "max_completion_tokens",
+  takesTemperature: (id) => /^gpt-4/.test(id),
 };
 
 /**
@@ -44,6 +48,11 @@ export const OPENAI_PRICE_TABLE: Record<string, { input: number; output: number 
   "gpt-4.1": { input: 2.5, output: 9.0 },
   "gpt-4o": { input: 3.0, output: 11.0 },
   "o4-mini": { input: 1.3, output: 5.0 },
+  // Exact list prices, read on 2026-12-24 (developers.openai.com/api/docs/pricing),
+  // for prompts up to 272K tokens.
+  "gpt-6-luna": { input: 0.1, output: 0.5 },
+  "gpt-6.1-terra": { input: 1.0, output: 5.0 },
+  "gpt-6.2-sol": { input: 2.0, output: 10.0 },
 };
 
 export interface OpenAIModelOptions extends Omit<OpenAICompatOptions, "budget"> {

@@ -61,6 +61,10 @@ export interface ProviderSpec {
    * (permanent, abort the sweep) rather than a transient rate limit (retry).
    */
   isQuotaExhausted(status: number, body: string): boolean;
+  /** Name of the completion-cap field (default `max_tokens`). */
+  tokenLimitField?: "max_tokens" | "max_completion_tokens";
+  /** Whether this model takes a temperature (default yes). Reasoning models often reject it. */
+  takesTemperature?(modelId: string): boolean;
 }
 
 export class OpenAICompatModel implements AgentModel {
@@ -104,12 +108,13 @@ export class OpenAICompatModel implements AgentModel {
     ].join("\n");
 
     const perceptionTok = measureTokens(request.perception, "o200k_base");
-    const localPromptTok = perceptionTok + measureTokens(request.system + user, "o200k_base");
+    const localPromptTok = measureTokens(request.system + user, "o200k_base"); // `user` has the perception in it
 
     // Hard cap: refuse a request whose worst case (full completion allowance)
     // would breach the budget. Checked BEFORE the request goes out.
     if (this.budget) {
-      const worstCase = costUsd(localPromptTok, this.maxTokens, this.pricePerMTokens);
+      // Other tokenizers can count up to about 1.35x o200k.
+      const worstCase = costUsd(Math.ceil(localPromptTok * 1.35), this.maxTokens, this.pricePerMTokens);
       this.budget.assertHeadroom(worstCase, `${this.id} step (~${localPromptTok} prompt tok)`);
     }
 
@@ -119,8 +124,8 @@ export class OpenAICompatModel implements AgentModel {
         { role: "system", content: request.system },
         { role: "user", content: user },
       ],
-      max_tokens: this.maxTokens,
-      temperature: this.temperature,
+      [this.spec.tokenLimitField ?? "max_tokens"]: this.maxTokens,
+      ...((this.spec.takesTemperature?.(this.id) ?? true) ? { temperature: this.temperature } : {}),
     });
 
     const data = await this.post(body);
@@ -130,12 +135,21 @@ export class OpenAICompatModel implements AgentModel {
 
     const promptTok = data.usage?.prompt_tokens ?? localPromptTok;
     const completionTok = data.usage?.completion_tokens ?? measureTokens(text, "o200k_base");
-
     this.budget?.record(
       costUsd(promptTok, completionTok, this.pricePerMTokens),
       promptTok,
       completionTok,
     );
+
+    // A local server with a small context window cuts the prompt without an
+    // error. The arm with the longer pages would lose for that alone. Tokenizers
+    // differ by far less than half, so this is a cut, not a different count.
+    if (promptTok < localPromptTok / 2) {
+      throw new Error(
+        `${this.spec.name} model setup: the server read ${promptTok} of about ${localPromptTok} prompt tokens. ` +
+          `Raise its context length (for Ollama: OLLAMA_CONTEXT_LENGTH).`,
+      );
+    }
 
     return {
       text,
@@ -171,7 +185,10 @@ export class OpenAICompatModel implements AgentModel {
         if (res.status === 401 || res.status === 403) {
           throw new Error(`${this.spec.name} API auth failed (${res.status}). Check ${this.spec.keyEnvVar}.`);
         }
-        if (res.status === 400 || res.status === 404) {
+        if (res.status === 404) {
+          throw new Error(`${this.spec.name} model setup: ${this.id} was not found (404): ${detail}`);
+        }
+        if (res.status === 400) {
           throw new Error(`${this.spec.name} API rejected the request (${res.status}): ${detail}`);
         }
         // Quota/credit exhaustion will not clear within retry backoff — surface
@@ -180,7 +197,13 @@ export class OpenAICompatModel implements AgentModel {
           throw new Error(`${this.spec.name} API quota exhausted (${res.status}): ${detail}`);
         }
 
-        lastErr = new Error(`${this.spec.name} API ${res.status}: ${detail}`);
+        // A rate limit that outlasts the retries will not clear within the
+        // episode either: worded so that the sweep stops and can be resumed.
+        lastErr = new Error(
+          res.status === 429
+            ? `${this.spec.name} API quota exhausted (429 after retries): ${detail}`
+            : `${this.spec.name} API ${res.status}: ${detail}`,
+        );
         const retryAfter = Number(res.headers.get("retry-after"));
         const backoff =
           Number.isFinite(retryAfter) && retryAfter > 0
@@ -190,7 +213,7 @@ export class OpenAICompatModel implements AgentModel {
       } catch (err) {
         if (
           err instanceof Error &&
-          /auth failed|rejected the request|quota exhausted|budget exhausted/.test(err.message)
+          /auth failed|model setup|rejected the request|quota exhausted|budget exhausted/.test(err.message)
         ) {
           throw err;
         }

@@ -262,6 +262,56 @@ export function pairedDifference(
 }
 
 /**
+ * A 95% interval on A − B that allows for tasks of one family passing or failing
+ * together: whole families are drawn with replacement (a cluster bootstrap),
+ * with a fixed seed so that a report can be rebuilt. Forty "open category X"
+ * tasks are not forty independent looks at the format.
+ *
+ * With few families or almost no disagreement it is too narrow (with none it has
+ * no width at all), so never use it alone: see how `taskGate` takes the wider of
+ * this and the Newcombe interval.
+ */
+export function clusteredInterval(
+  pairs: readonly { a: boolean; b: boolean; family: string }[],
+  draws = 10_000,
+): { low: number; high: number; families: number } {
+  const by = new Map<string, { d: number; n: number }>();
+  for (const p of pairs) {
+    const f = by.get(p.family) ?? { d: 0, n: 0 };
+    f.d += Number(p.a) - Number(p.b);
+    f.n += 1;
+    by.set(p.family, f);
+  }
+  const fams = [...by.values()];
+  if (fams.length === 0) return { low: -1, high: 1, families: 0 };
+  let seed = 20261224;
+  const rand = (): number => {
+    // mulberry32
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const diffs: number[] = [];
+  for (let i = 0; i < draws; i++) {
+    let d = 0;
+    let n = 0;
+    for (let j = 0; j < fams.length; j++) {
+      const f = fams[Math.floor(rand() * fams.length)]!;
+      d += f.d;
+      n += f.n;
+    }
+    diffs.push(d / n);
+  }
+  diffs.sort((x, y) => x - y);
+  return {
+    low: diffs[Math.floor(draws * 0.025)]!,
+    high: diffs[Math.ceil(draws * 0.975) - 1]!,
+    families: fams.length,
+  };
+}
+
+/**
  * Smallest true difference this many paired tasks could reliably detect, as a
  * sanity check on whether the sweep is even powered for the gate's ±3-point
  * margin. Returns the half-width of the paired interval under a worst-case

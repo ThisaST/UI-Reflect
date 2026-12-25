@@ -38,6 +38,13 @@ export interface Task {
   successRubric: string;
   /** optional cap; defaults to the harness max */
   maxSteps?: number;
+  /**
+   * The template this task was made from. Tasks of one family tend to pass or
+   * fail together, so the report also gives an interval that allows for that.
+   */
+  family?: string;
+  /** The known right answer, where there is one: checks the judge, never shown to the agent. */
+  answer?: string;
 }
 
 /** One turn's token accounting, with the perception payload split out. */
@@ -92,6 +99,8 @@ export interface TaskResult {
   judgeRationale: string;
   steps: number;
   perceptionInputTokens: number;
+  /** Arm B only: the same pages in Playwright's plain snapshot, without references */
+  plainPerceptionTokens?: number;
   otherInputTokens: number;
   outputTokens: number;
   wallClockMs: number;
@@ -104,6 +113,10 @@ export interface TaskResult {
    * applies to it) — the report surfaces the count so it can't hide.
    */
   judgeBlinded?: boolean;
+  /** the task's `family`, kept here so that a report needs only the results */
+  family?: string;
+  /** whether the final answer contains the task's known answer (only if it has one) */
+  answerMatch?: boolean;
   /** raw transcript for publication (redact API keys only) */
   transcript: string[];
 }
@@ -146,7 +159,7 @@ export function formatAction(a: LiveAction): string {
  * this keeps narrative sentences that happen to start with a verb from parsing
  * as actions.
  */
-const TARGET_RE = /^(#?[\w.~-]+|[A-Za-z]+\s+"[^"]*"|"[^"]+")$/;
+const TARGET_RE = /^((?:#|ref=)?[\w.~-]+|[A-Za-z]+\s+"[^"]*"|"[^"]+")$/;
 
 /** Parse ONE cleaned line into an action, or null. */
 function lineToAction(rawLine: string): LiveAction | null {
@@ -247,6 +260,13 @@ export interface ArmDriver {
    * that episode was graded on non-blinded evidence.
    */
   groundTruth?(): Promise<string>;
+  /**
+   * Arm B only: o200k tokens of the last perceived page in Playwright's plain
+   * `ariaSnapshot()`, which has no references and is much shorter. An agent
+   * cannot act on it reliably, but a saving should not be claimed against the
+   * longer form alone.
+   */
+  plainTokens?(): number | undefined;
 }
 
 /* ----------------------------------------------------------------------------
@@ -257,34 +277,34 @@ export interface ArmDriver {
 const ARM_PERCEPTION_DOC: Record<"A" | "B", { format: string; target: string }> = {
   A: {
     format: [
-      "The page is shown as a compact indented tree, one node per line:",
+      "The page is shown as a compact indented tree, one element per line:",
       '  role "name"[: value][flags]',
       "Role codes: btn=button lnk=link inp=text-input chk=checkbox rad=radio",
       "sel=dropdown hdg=heading txt=text img=image frm=form nav=navigation",
       "lst=list itm=list-item tbl=table doc=page-root. Flags: [x] checked,",
-      "[disabled], [+] expanded, [selected]. Actionable nodes end with a #id",
-      "handle, e.g. `inp \"Search\" #e12`.",
+      "[disabled], [+] expanded, [selected]. A line without a role is page text,",
+      "`- ` starts a list item, and `row a | b` is a table row with two cells.",
+      "What can be acted on ends with a #id handle: `inp \"Search\" #<id>`.",
     ].join("\n"),
     target: [
-      "<target> is the id WITHOUT the '#', e.g. `click e12`. Only ids present in",
-      "the LATEST perception are valid — ids change between snapshots, so never",
-      "reuse an id from an older snapshot. A line reading `…×N more #e17~more0`",
-      "stands for N collapsed list items: `click e17~more0` expands that list in",
-      "the next perception.",
+      "<target> is the id exactly as shown, WITHOUT the '#': a letter or two and a",
+      "number. Only ids present in the LATEST perception are valid, so never reuse",
+      "one from an older snapshot. A line reading `…×N more #<id>~more0` stands for",
+      "N collapsed list items: click that whole id, `~more0` included, to expand",
+      "the list in the next perception.",
     ].join("\n"),
   },
   B: {
     format: [
       "The page is shown as a Playwright ARIA snapshot: YAML where each line is",
-      '  - role "accessible name"',
+      '  - role "accessible name" [ref=e12]',
       "nested by indentation, with state like [checked] / [disabled] where relevant.",
     ].join("\n"),
     target: [
-      '<target> is `<role> "<accessible name>"`, e.g. `click link "Pricing"` or',
-      'type textbox "Search" :: shoes`. Use the role and a distinctive substring',
-      "of the name exactly as they appear in the snapshot. For an element with no",
-      'accessible name use an empty name, e.g. `click checkbox ""`: it targets the',
-      "first unnamed element of that role.",
+      "<target> is the value of the element's [ref=…], e.g. `click e12` or",
+      "`type e7 :: shoes`. Only references present in the LATEST perception are",
+      "valid, so never reuse one from an older snapshot. The options of a dropdown",
+      "have no reference: `type` the option's text into its combobox to choose it.",
     ].join("\n"),
   },
 };
@@ -347,6 +367,30 @@ export interface RunTaskDeps {
   log?: (line: string) => void;
 }
 
+/**
+ * Conditions of the account or the model server, not of the agent: out of
+ * quota or budget, a bad key, a missing model, a prompt that was cut. Recording
+ * them would fill the report with failures that say nothing about either arm.
+ */
+export const SWEEP_STOP_RE = /quota exhausted|budget exhausted|auth failed|model setup/;
+
+/** Lower case, no thousands separators or accents, single spaces. */
+const plain = (s: string): string =>
+  s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/(\d),(?=\d{3})/g, "$1")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+
+/** Does `text` contain `answer` as a whole word or number ("19" is not in "1912")? */
+export function containsAnswer(text: string, answer: string): boolean {
+  const a = plain(answer).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${a}(?![\\p{L}\\p{N}])`, "u").test(plain(text));
+}
+
 /** Extra format paragraph for Arm A in `outline` mode. */
 const OUTLINE_DOC = [
   "Long runs of page text are held back to save space: a node ending in",
@@ -364,7 +408,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  * (one lost browser once turned 21 later episodes into bogus failures).
  */
 const HARNESS_LOST_RE =
-  /WebSocket is not open|Target (page, context or browser )?(has been )?closed|browser has disconnected|Connection error|ECONNRESET|socket hang up/i;
+  /WebSocket is not open|Target (page, context or browser )?(has been )?closed|browser has disconnected|Connection error|fetch failed|ECONNRESET|socket hang up/i;
 
 function assertHarnessAlive(text: string): void {
   if (HARNESS_LOST_RE.test(text)) throw new Error(`harness lost: ${text.slice(0, 200)}`);
@@ -423,6 +467,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
   const history: string[] = [];
 
   let perceptionInputTokens = 0;
+  let plainPerceptionTokens = 0;
   let otherInputTokens = 0;
   let outputTokens = 0;
   let steps = 0;
@@ -445,9 +490,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
     try {
       stepRes = await deps.model.step({ system, perception, history });
     } catch (err) {
-      // Provider quota exhaustion is a harness-level condition, not an agent
-      // failure — propagate so the sweep aborts instead of recording junk.
-      if (err instanceof Error && /quota exhausted/.test(err.message)) throw err;
+      if (err instanceof Error && SWEEP_STOP_RE.test(err.message)) throw err;
       assertHarnessAlive(errMessage(err));
       // A model/API failure ends the episode; the judge sees what happened.
       const msg = `MODEL ERROR: ${errMessage(err)}`;
@@ -456,6 +499,10 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
       break;
     }
     perceptionInputTokens += stepRes.usage.perceptionInputTokens;
+    // Billed tokens, scaled by how much shorter the plain form of this page is.
+    const plain = deps.driver.plainTokens?.();
+    plainPerceptionTokens +=
+      stepRes.usage.perceptionInputTokens * (plain === undefined ? 1 : plain / measureTokens(perception, "o200k_base"));
     otherInputTokens += stepRes.usage.otherInputTokens;
     outputTokens += stepRes.usage.outputTokens;
     transcript.push(`model> ${stepRes.text}`);
@@ -544,7 +591,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
   try {
     judged = await deps.judge(task, evidence, judgePage);
   } catch (err) {
-    if (err instanceof Error && /quota exhausted|budget exhausted/.test(err.message)) throw err;
+    if (err instanceof Error && SWEEP_STOP_RE.test(err.message)) throw err;
     judged = { success: false, rationale: `judge error: ${errMessage(err)}` };
   }
   transcript.push(`JUDGE: ${judged.success ? "SUCCESS" : "FAILURE"} — ${judged.rationale}`);
@@ -560,11 +607,14 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
     judgeRationale: judged.rationale,
     steps,
     perceptionInputTokens,
+    ...(deps.driver.plainTokens ? { plainPerceptionTokens: Math.round(plainPerceptionTokens) } : {}),
     otherInputTokens,
     outputTokens,
     wallClockMs: Date.now() - t0,
     usd,
     ...(finalAnswer !== undefined ? { finalAnswer } : {}),
+    ...(task.family !== undefined ? { family: task.family } : {}),
+    ...(task.answer !== undefined ? { answerMatch: containsAnswer(finalAnswer ?? "", task.answer) } : {}),
     judgeBlinded,
     transcript,
   };

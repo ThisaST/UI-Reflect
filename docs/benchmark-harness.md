@@ -13,10 +13,17 @@ If either fails: stop feature work, publish the negative result, decide pivot (c
 | Arm | Perception | Notes |
 |---|---|---|
 | A (ours) | UI-Reflect IR via MCP | snapshot + diff after actions |
-| B (incumbent) | Playwright ARIA snapshot (`page.locator('body').ariaSnapshot()` / snapshot mode in Playwright MCP) | same agent loop |
+| B (incumbent) | Playwright ARIA snapshot. Token tables: `page.locator('body').ariaSnapshot()`. Task runs: `page.ariaSnapshot({ mode: "ai" })`, with element references | same agent loop |
 | C (baseline) | Raw CDP getFullAXTree JSON | context only, shows the easy win |
 
 Same model, same prompt template, same action space, same max-steps across arms. Only the perception payload differs.
+
+**Arm B in task runs, since 2026-12-25.** The agent acts by `[ref=…]`, as with Playwright's own agent tools, and
+chooses a dropdown option by typing its text. Before, it named an element by role and name and got the first match,
+so it could never reach the second of two links with the same name. The form with references is about 1.4 to 1.9
+times as long. So that this does not flatter our saving, each episode also counts the same pages in the plain
+snapshot, and the token gate uses that smaller number. Runs from before the change have no such count and cannot be
+resumed with the new setup. A page made of framesets gives an empty snapshot in this mode, which the agent is told.
 
 ## Task sources
 
@@ -81,6 +88,66 @@ Three honest options, in order of preference:
 
 The report flags any PASS whose paired interval still admits a regression worse
 than the margin as `UNDERPOWERED`, so this cannot be quietly glossed over.
+
+### The large sweep
+
+`packages/bench/tasks/sweep-tasks.json` holds more than 400 tasks for the literal
+3-point claim. None repeats the 50 tasks of `live-tasks.json`, whose failures shaped
+the fixes, so the set is held out. `bin/make-tasks.ts` makes it from the live sites:
+each answer is read from the page at that moment, and the order is a fixed shuffle,
+so any first part of it is a fair mix.
+
+What it costs, how long it takes and how likely it is to settle the question:
+[`sweep-estimate.md`](../packages/bench/report/sweep-estimate.md).
+
+```bash
+cd packages/bench && pnpm build
+node --experimental-strip-types bin/make-tasks.ts        # fresh answers, about 40 s, free
+node --experimental-strip-types bin/sweep-estimate.ts    # tokens, cost, hours, free
+node --experimental-strip-types bin/solvable.ts          # can each side do the tasks? a script plays the agent, free
+```
+
+`solvable.ts` finds what a side would lose to our setup and not to its format. On 2026-12-25, over 97 tasks from
+all 27 families, UI-Reflect could do all of them and Playwright all but `widgets-windows`, a page made of framesets
+that its snapshot does not show.
+
+Then, with the key in the environment (never in a file), first 20 tasks and then all.
+The same command goes on where it stopped, whether a budget, a quota or a crash
+stopped it; it refuses to mix two setups in one folder.
+
+```bash
+pnpm task-bench --provider anthropic --model claude-opus-5-6 --judge claude-opus-5-6 \
+  --tasks ../tasks/sweep-tasks.json --out report/sweep-claude --budget-usd 20 --resume --limit 20
+```
+
+A second model family uses the same tasks and the **same judge**, so that only the
+agent changes. `--provider openai`, or `compat` for any other OpenAI-compatible
+endpoint (Gemini here), with its price, without which the cap could not work:
+
+```bash
+pnpm task-bench --provider openai --model gpt-6.1-terra \
+  --judge-provider anthropic --judge claude-opus-5-6 \
+  --tasks ../tasks/sweep-tasks.json --out report/sweep-openai --budget-usd 20 --resume --limit 20
+
+pnpm task-bench --provider compat --model gemini-3.8-flash \
+  --base-url https://generativelanguage.googleapis.com/v1beta/openai --key-env GEMINI_API_KEY \
+  --price-in 1.5 --price-out 7.5 --judge-provider anthropic --judge claude-opus-5-6 \
+  --tasks ../tasks/sweep-tasks.json --out report/sweep-gemini --budget-usd 20 --resume --limit 20
+```
+
+A model on this machine needs no key: `--provider compat --base-url
+http://localhost:11434/v1`. Give the server a context that holds the longest page
+(`OLLAMA_CONTEXT_LENGTH`); the harness stops if a prompt was cut.
+
+How to read the result:
+
+- **Tasks of one family are alike.** Thirty "open category X" tasks are not thirty
+  independent looks at the format. The report gives a second interval that draws
+  whole families, and the wider of the two decides whether a run is `UNDERPOWERED`.
+- **The judge is checked.** Each task has a known answer. The report counts success
+  a second time by text match alone, and lists where the judge disagrees with it.
+- **What stops a sweep** (budget, quota, a bad key, a missing model, a prompt that
+  was cut, a dead browser) is never recorded as a failure of an arm.
 
 ### Judge blinding
 

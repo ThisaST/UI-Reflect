@@ -80,7 +80,7 @@ describe("saved logins", () => {
     await using(dir, async (s) => expect((await see(s, "/me")).ir).toContain(SIGNED_IN));
   }, T);
 
-  it.skipIf(process.platform === "win32")("are taken over from a server that was killed, whose browser still runs", async () => {
+  it.skipIf(process.platform === "win32")("are taken over from a server that was killed", async () => {
     const p = spawn(process.execPath, [CLI], { env: { ...process.env, UIR_PROFILE_DIR: dir } });
     let err = "";
     let out = "";
@@ -147,6 +147,23 @@ describe("saved logins", () => {
       p.kill("SIGKILL");
       await gone;
       await using(dir, async (s) => expect((await see(s, "/me")).ir, `killed after ${ms} ms`).toContain(SIGNED_IN));
+    }
+  }, T);
+
+  it.skipIf(process.platform === "win32")("are not opened while a browser that has no lock yet is starting on them", async () => {
+    // Stands in for Chrome in its first moment: started with the folder, nothing written to it.
+    const start = async (...args: string[]) => {
+      const p = spawn(process.execPath, ["-e", "console.log('up'); setInterval(() => {}, 1000)", "--", ...args]);
+      await new Promise((r) => p.stdout.once("data", r));
+      return { up: () => p.exitCode === null && p.signalCode === null, end: () => p.kill("SIGKILL") };
+    };
+    const [old, other, name] = [await start("--headless", `--user-data-dir=${dir}`), await start("--headless", `--user-data-dir=${dir}-other`), await start(`--about=--user-data-dir=${dir}`)];
+    try {
+      const profile = await openProfile(dir);
+      expect([old.up(), other.up(), name.up()]).toEqual([false, true, true]);
+      profile.release();
+    } finally {
+      for (const p of [old, other, name]) p.end();
     }
   }, T);
 

@@ -17,10 +17,13 @@ export const MAX_LINES = 60;
 /** Past this many it always is. */
 const HARD_LIMIT = 200;
 
+/** A list this short (in characters) is welcome even where the page is shorter still: it says what happened. */
+const SHORT = 600;
+
 /** Is the list of changes complete, and a better read than the page itself? */
 export function worthListing(changes: string, page: string): boolean {
   const lines = changes.split("\n").length;
-  return lines <= MAX_LINES ? changes.length < page.length : lines <= HARD_LIMIT && changes.length <= page.length / 4;
+  return lines <= MAX_LINES ? changes.length < Math.max(page.length, SHORT) : lines <= HARD_LIMIT && changes.length <= page.length / 4;
 }
 /** Texts alike for this long look alike on a line (80 characters are shown). */
 const SAME_START = 70;

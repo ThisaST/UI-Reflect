@@ -4,8 +4,8 @@
  *
  *   Arm A — UI-Reflect IR via the real ReflectSession (the same object the MCP
  *           server wraps): compact text snapshot, act-by-#id.
- *   Arm B — Playwright's ACTUAL `ariaSnapshot()` YAML, act by role+name via
- *           `getByRole` (the natural addressing an ARIA-snapshot agent has).
+ *   Arm B — Playwright's own `ariaSnapshot({ mode: "ai" })`, the form it makes
+ *           for agents: element references, act by `[ref=…]`.
  *
  * Arm C (raw AXTree) is a token-table strawman and has no task driver — the
  * go/no-go gate is A vs B.
@@ -16,6 +16,7 @@
 
 import { ReflectSession } from "@ui-reflect/mcp-server";
 import type { CDPTransport } from "@ui-reflect/reflect-web";
+import { measureTokens } from "@ui-reflect/schema";
 import type { ArmDriver, LiveAction } from "./task-runner.js";
 
 type ExecAction = Exclude<LiveAction, { kind: "done" }>;
@@ -127,26 +128,30 @@ export const GROUND_TRUTH_EXPR = `(() => {
 
 /** Minimal structural slice of a Playwright Locator. */
 export interface LiveLocator {
-  first(): LiveLocator;
+  ariaSnapshot(opts?: { timeout?: number }): Promise<string>;
   click(opts?: { timeout?: number }): Promise<void>;
   fill(text: string, opts?: { timeout?: number }): Promise<void>;
+  selectOption(label: string, opts?: { timeout?: number }): Promise<unknown>;
   press(key: string, opts?: { timeout?: number }): Promise<void>;
 }
 
 /** Minimal structural slice of a Playwright Page. */
 export interface LivePage {
   goto(url: string, opts?: { waitUntil?: "load" | "domcontentloaded"; timeout?: number }): Promise<unknown>;
-  locator(selector: string): { ariaSnapshot(): Promise<string> };
-  getByRole(role: string, opts?: { name?: string | RegExp; exact?: boolean }): LiveLocator;
-  getByText(text: string): LiveLocator;
+  ariaSnapshot(opts: { mode: "ai"; timeout?: number }): Promise<string>;
+  locator(selector: string): LiveLocator;
   mouse: { wheel(dx: number, dy: number): Promise<void> };
   evaluate(expression: string): Promise<unknown>;
 }
 
 const ACTION_TIMEOUT = 5000;
+const SNAPSHOT_TIMEOUT = 30_000;
+/** The plain snapshot is only counted. It never appears for a page made of framesets. */
+const PLAIN_TIMEOUT = 5000;
 
 export class ArmBDriver implements ArmDriver {
   readonly arm = "B" as const;
+  private plain: number | undefined;
 
   constructor(private readonly page: LivePage) {}
 
@@ -156,23 +161,18 @@ export class ArmBDriver implements ArmDriver {
   }
 
   async perceive(): Promise<string> {
-    return this.page.locator("body").ariaSnapshot();
+    // The plain snapshot goes first: taking one drops the references of the last "ai" one.
+    this.plain = await this.page
+      .locator("body")
+      .ariaSnapshot({ timeout: PLAIN_TIMEOUT })
+      .then((yaml) => measureTokens(yaml, "o200k_base"), () => undefined);
+    const yaml = await this.page.ariaSnapshot({ mode: "ai", timeout: SNAPSHOT_TIMEOUT });
+    return yaml.trim() === "" ? "(empty snapshot)" : yaml;
   }
 
-  /**
-   * `role "name"` → getByRole(role, { name }); `role ""` → the first element of
-   * that role with NO accessible name (ARIA snapshots print unnamed elements as
-   * a bare role, so that is the only handle the agent has); bare text falls
-   * back to getByText.
-   */
-  private resolve(target: string): LiveLocator {
-    const m = /^([A-Za-z]+)\s+"([\s\S]*)"\s*$/.exec(target.trim());
-    if (m) {
-      const role = m[1]!.toLowerCase();
-      if (m[2] === "") return this.page.getByRole(role, { name: /^$/ }).first();
-      return this.page.getByRole(role, { name: m[2]! }).first();
-    }
-    return this.page.getByText(target.trim().replace(/^"|"$/g, "")).first();
+  /** o200k tokens of the last perceived page without references (`ariaSnapshot()`). */
+  plainTokens(): number | undefined {
+    return this.plain;
   }
 
   async execute(action: ExecAction): Promise<void> {
@@ -185,13 +185,25 @@ export class ArmBDriver implements ArmDriver {
       // holds nothing back), but reject it explicitly rather than mis-route it.
       throw new Error("read is not available in this perception format");
     }
-    const loc = this.resolve(action.target);
+    const ref = /^(?:ref=)?((?:f\d+)?e\d+)$/.exec(action.target.trim())?.[1];
+    if (!ref) throw new Error(`not an element reference: ${action.target} (use the [ref=…] value, e.g. e12)`);
+    const loc = this.page.locator(`aria-ref=${ref}`);
     if (action.kind === "click") {
       await loc.click({ timeout: ACTION_TIMEOUT });
-    } else if (action.kind === "type") {
-      await loc.fill(action.text, { timeout: ACTION_TIMEOUT });
-    } else {
+    } else if (action.kind === "submit") {
       await loc.press("Enter", { timeout: ACTION_TIMEOUT });
+    } else {
+      try {
+        await loc.fill(action.text, { timeout: ACTION_TIMEOUT });
+      } catch (err) {
+        // A native <select> cannot be filled, and its options have no reference.
+        // Playwright's own agent tools choose one by its text, so do the same.
+        if (!/Element is not an <input>/.test(String(err))) throw err;
+        await loc.selectOption(action.text, { timeout: ACTION_TIMEOUT }).catch((e: unknown) => {
+          // Neither a field nor a dropdown: the first error says so.
+          throw /not a <select>/.test(String(e)) ? err : e;
+        });
+      }
     }
   }
 

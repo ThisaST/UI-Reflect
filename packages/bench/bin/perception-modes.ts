@@ -5,7 +5,7 @@
  * This is the experiment behind the layered-perception design:
  *
  *   full     legacy `txt "…"` wrapper on every prose node
- *   bare     same prose, no wrapper — lossless
+ *   bare     same prose, no wrapper
  *   outline  prose withheld, containers marked ` +<n>c #id` and expanded on
  *            demand via describe_element
  *
@@ -86,7 +86,9 @@ async function agentPath(
   session: ReflectSession,
   url: string,
 ): Promise<{ agent: number; expanded: number; hidden: number }> {
-  let ir = (await session.snapshot({ url })).ir;
+  await session.snapshot({ url });
+  await new Promise((r) => setTimeout(r, SETTLE_MS));
+  let ir = (await session.snapshot({})).ir;
   const agent = measureTokens(ir, "o200k_base");
   const hidden = [...ir.matchAll(/…×(\d+) more/g)].reduce((a, m) => a + Number(m[1]), 0);
   for (let round = 0; ; round++) {
@@ -102,6 +104,9 @@ async function agentPath(
   if (unexpandable) throw new Error(`sentinel with no handle: ${unexpandable[0].trim()}`);
   return { agent, expanded: measureTokens(ir, "o200k_base"), hidden };
 }
+
+/** Late scripts, for every column alike: Open Library more than doubles after its load event. */
+const SETTLE_MS = 2000;
 
 /** A page read before it rendered is a few tokens; re-read it, else fail the row. */
 async function rendered(read: () => ReturnType<typeof reflectArm>): ReturnType<typeof reflectArm> {
@@ -138,11 +143,11 @@ async function main(): Promise<void> {
     for (const m of MODES) {
       // refs on for every mode: this is what an agent actually receives, and
       // it is conservative — Playwright's ARIA snapshot carries no refs at all.
-      const r = await rendered(() => reflectArm(cdp.transport, url, { text: m, refs: true }));
+      const r = await rendered(() => reflectArm(cdp.transport, url, { text: m, refs: true, settleMs: SETTLE_MS }));
       if (r.error) error = r.error;
       modes[m] = r.tokens.o200k;
     }
-    const nr = await rendered(() => reflectArm(cdp.transport, url, { text: "bare", refs: false }));
+    const nr = await rendered(() => reflectArm(cdp.transport, url, { text: "bare", refs: false, settleMs: SETTLE_MS }));
     if (nr.error) error = nr.error;
     modes["bare-norefs"] = nr.tokens.o200k;
     try {
@@ -154,7 +159,7 @@ async function main(): Promise<void> {
       error = `agent path: ${(err as Error).message}`;
     }
     // ARIA captured last, on the same URL, minutes at most after Arm A.
-    const b = await ariaSnapshotArm(page as never, url);
+    const b = await ariaSnapshotArm(page as never, url, SETTLE_MS);
     if (b.error) error = `aria: ${b.error}`;
     rows.push({ url, aria: b.tokens.o200k, modes, hidden, ...(error ? { error } : {}) });
     console.log(
@@ -178,6 +183,7 @@ async function main(): Promise<void> {
     `- date: ${new Date().toISOString().slice(0, 10)}`,
     `- pages: ${valid.length} of ${rows.length} live (o200k_base tokenizer)${rows.length > valid.length ? `; errored: ${rows.filter((r) => !valid.includes(r)).map((r) => r.url).join(", ")}` : ""}`,
     "- Arm B is the REAL `page.locator('body').ariaSnapshot()` — the incumbent — captured live in the same loop as ours",
+    `- every column reads the page ${SETTLE_MS / 1000} s after its load event; until 2026-12-25 Playwright's read at once and ours after 0.8 s`,
     "- `full`/`bare`/`outline` measured WITH ` #id` refs; `bare-norefs` without (like-for-like encoding, no handles either side)",
     "- `agent` = get_ui_snapshot exactly as served (ReflectSession: `bare` + refs, long sibling runs collapsed to `…×N more #id`)",
     "- `expanded` = the same after acting on every `…×N more` sentinel: every list item present (ARIA never folds lists)",
@@ -190,12 +196,12 @@ async function main(): Promise<void> {
     "|---|---:|---:|---|",
   ];
   const info: Record<string, string> = {
-    "bare-norefs": "complete, no handles (not what an agent receives)",
-    full: "complete (legacy encoding)",
-    bare: "complete (lossless re-encoding)",
+    "bare-norefs": "long lists folded, texts clipped at 80 characters; no handles (not what an agent receives)",
+    full: "the same with handles (legacy encoding)",
+    bare: "the same as `full`, shorter encoding",
     outline: "prose deferred, retrievable by id",
     agent: "**what an agent receives**; long lists folded, expandable by id",
-    expanded: "agent snapshot with every list expanded (equal information)",
+    expanded: "agent snapshot with every list expanded; texts clipped at 80 characters",
   };
   for (const m of COLUMNS) {
     const xs = redOf(m);

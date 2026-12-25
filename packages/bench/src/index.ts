@@ -33,6 +33,7 @@ export {
   mcnemarExactP,
   pairedDifference,
   pairedHalfWidthAt,
+  clusteredInterval,
 } from "./stats.js";
 
 export type { ReportMeta, TokenSummary } from "./report.js";
@@ -64,6 +65,8 @@ export {
   formatAction,
   buildSystemPrompt,
   MAX_STEPS_CAP,
+  SWEEP_STOP_RE,
+  containsAnswer,
 } from "./task-runner.js";
 
 export type { OllamaModelOptions } from "./ollama-model.js";
@@ -82,6 +85,9 @@ export {
 
 export type { AnthropicModelOptions, ClaudeEffort, MessagesClient } from "./anthropic-model.js";
 export { AnthropicModel, ANTHROPIC_PRICE_TABLE, classifyError } from "./anthropic-model.js";
+
+export type { MakeModelOptions, ProviderName } from "./providers.js";
+export { makeModel, PROVIDERS } from "./providers.js";
 
 export type { BudgetSnapshot } from "./budget.js";
 export { BudgetGuard, costUsd } from "./budget.js";
@@ -103,3 +109,4 @@ export {
   rejectedTargetSteps,
   failureTaxonomy,
 } from "./task-report.js";
+export { openLists } from "./open-lists.js";
