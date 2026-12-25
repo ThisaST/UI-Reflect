@@ -172,11 +172,40 @@ export function browserOf(dir: string): number | undefined {
 }
 
 /**
+ * Every browser process started with this profile folder. One that is only just
+ * starting has no lock yet; missed, it would write its own address into the folder
+ * and quit, and the next server would connect to it. Not known on Windows.
+ */
+export function browsersOn(dir: string): number[] {
+  if (process.platform === "win32") return [];
+  const found: number[] = [];
+  const look = (pid: number, command: string) => {
+    if (pid !== process.pid && `${command.trim()} `.includes(` --user-data-dir=${dir} `) && !command.includes(" --type=")) found.push(pid);
+  };
+  try {
+    if (process.platform === "linux") {
+      for (const pid of readdirSync("/proc").filter((f) => /^\d+$/.test(f))) look(Number(pid), readText(`/proc/${pid}/cmdline`).replaceAll("\0", " "));
+    } else {
+      const all = execFileSync("ps", ["-axww", "-o", "pid=,command="], { encoding: "utf8", maxBuffer: 1e8 });
+      for (const line of all.split("\n")) {
+        const m = /^\s*(\d+) (.*)$/.exec(line);
+        if (m) look(Number(m[1]), m[2]!);
+      }
+    }
+  } catch {
+    // no process list here: the lock has to do
+  }
+  const holder = browserOf(dir);
+  return holder && !found.includes(holder) ? [...found, holder] : found;
+}
+
+/**
  * The browser of a server that was killed closes by itself, but it may still be at
- * it, and a running download keeps it. It holds the profile until it has gone.
+ * it, or still starting, and a running download keeps it. It holds the profile
+ * until it has gone.
  */
 async function closeOrphan(dir: string, mine: () => boolean): Promise<void> {
-  let pid = browserOf(dir);
+  const pids = browsersOn(dir);
   const at = devToolsAddress(dir);
   // The address has the browser's own random id in it, so nothing else answers.
   const conn = at && (await Promise.race([connectCDP({ host: "127.0.0.1", ...at }).catch(() => undefined), sleep(2000).then(() => undefined)]));
@@ -184,25 +213,27 @@ async function closeOrphan(dir: string, mine: () => boolean): Promise<void> {
     const t = conn.transport;
     const inTime = <T>(work: Promise<T>, ms: number) => Promise.race([work.catch(() => undefined), sleep(ms).then(() => undefined)]);
     const info = await inTime(t.send<{ processInfo: { type: string; id: number }[] }>("SystemInfo.getProcessInfo"), 1000);
-    pid ??= info?.processInfo.find((p) => p.type === "browser")?.id;
+    const pid = info?.processInfo.find((p) => p.type === "browser")?.id;
+    if (pid && !pids.length) pids.push(pid);
     // Killed while it started, it never got the logins; what it has is not worth keeping.
     if (readText(join(dir, RESTORED_FILE)) === at.target) await inTime(saveSession(dir, t, mine), 1000);
     await inTime(t.send("Browser.close"), 1000);
     await conn.close().catch(() => {});
-    if (!pid && process.platform === "win32") throw new ProfileInUseError();
+    if (!pids.length && process.platform === "win32") throw new ProfileInUseError();
   }
-  if (!pid) return;
+  const left = () => pids.filter(alive);
   // The connection ends at once, the process perhaps not.
-  for (let i = 0; alive(pid) && i < 40; i++) await sleep(50);
-  if (!alive(pid)) return;
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch {
-    // ended just now
+  for (let i = 0; left().length && i < 40; i++) await sleep(50);
+  for (const pid of left()) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // ended just now
+    }
   }
   // It may go on looking alive until its parent takes note. If it really is,
   // Chrome refuses to start a second one, and says so.
-  for (let i = 0; alive(pid) && i < 10; i++) await sleep(50);
+  for (let i = 0; left().length && i < 10; i++) await sleep(50);
 }
 
 interface Cookie {

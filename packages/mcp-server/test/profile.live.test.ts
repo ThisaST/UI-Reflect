@@ -150,6 +150,23 @@ describe("saved logins", () => {
     }
   }, T);
 
+  it.skipIf(process.platform === "win32")("are not opened while a browser that has no lock yet is starting on them", async () => {
+    // Stands in for Chrome in its first moment: started with the folder, nothing written to it.
+    const start = async (...args: string[]) => {
+      const p = spawn(process.execPath, ["-e", "console.log('up'); setInterval(() => {}, 1000)", "--", ...args]);
+      await new Promise((r) => p.stdout.once("data", r));
+      return { up: () => p.exitCode === null && p.signalCode === null, end: () => p.kill("SIGKILL") };
+    };
+    const [old, other, name] = [await start("--headless", `--user-data-dir=${dir}`), await start("--headless", `--user-data-dir=${dir}-other`), await start(`--about=--user-data-dir=${dir}`)];
+    try {
+      const profile = await openProfile(dir);
+      expect([old.up(), other.up(), name.up()]).toEqual([false, true, true]);
+      profile.release();
+    } finally {
+      for (const p of [old, other, name]) p.end();
+    }
+  }, T);
+
   it("come from our file, not from what Chrome brings back after a crash", async () => {
     const cookie = (name: string, value: string, more = {}) => ({ name, value, domain: "a.test", path: "/", secure: false, httpOnly: true, session: true, ...more });
     const chrome = [cookie("replaced", "old"), cookie("signedout", "old"), cookie("dated", "2", { session: false }), cookie("both", "old", { session: false })];
