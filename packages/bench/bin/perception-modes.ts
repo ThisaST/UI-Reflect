@@ -196,12 +196,12 @@ async function main(): Promise<void> {
     "|---|---:|---:|---|",
   ];
   const info: Record<string, string> = {
-    "bare-norefs": "long lists folded, texts clipped at 80 characters; no handles (not what an agent receives)",
+    "bare-norefs": "long lists folded, texts clipped at 200 characters; no handles (not what an agent receives)",
     full: "the same with handles (legacy encoding)",
     bare: "the same as `full`, shorter encoding",
     outline: "prose deferred, retrievable by id",
     agent: "**what an agent receives**; long lists folded, expandable by id",
-    expanded: "agent snapshot with every list expanded; texts clipped at 80 characters",
+    expanded: "agent snapshot with every list expanded; texts clipped at 200 characters",
   };
   for (const m of COLUMNS) {
     const xs = redOf(m);

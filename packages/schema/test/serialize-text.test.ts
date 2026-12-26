@@ -61,11 +61,11 @@ describe("serializeText — name quoting & escaping", () => {
     expect(serializeText(t)).toBe('hdg "Say \\"hi\\""');
   });
 
-  it("truncates the name to 80 chars", () => {
-    const t = tree([{ id: "root", role: "hdg", name: "z".repeat(200) }]);
+  it("truncates the name to 200 chars", () => {
+    const t = tree([{ id: "root", role: "hdg", name: "z".repeat(300) }]);
     const line = serializeText(t);
     const inner = line.slice('hdg "'.length, -1);
-    expect(inner.length).toBe(80);
+    expect(inner.length).toBe(200);
     expect(inner.endsWith("…")).toBe(true);
   });
 

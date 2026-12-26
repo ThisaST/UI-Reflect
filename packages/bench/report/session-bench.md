@@ -28,7 +28,7 @@ separately by `task-bench` and is **not** established by these numbers.
 
 ## Environment
 
-- run started: 2026-12-25T22:11:26.816Z
+- run started: 2026-12-26T05:29:09.630Z
 - browser: Chrome/159.0.8154.113
 - node: v26.8.1
 - tokenizer: o200k_base
@@ -44,18 +44,18 @@ separately by `task-bench` and is **not** established by these numbers.
 | Strategy | Session total (median) | min–max | vs ARIA |
 |---|---:|---:|---:|
 | Playwright ARIA | 12900 | 12900–12900 | — |
-| `bare` | 1792 | 1792–1792 | 86.1% |
-| `outline` | 1792 | 1792–1792 | 86.1% |
-| `diff` | 1792 | 1792–1792 | 86.1% |
+| `bare` | 1843 | 1843–1843 | 85.7% |
+| `outline` | 1843 | 1843–1843 | 85.7% |
+| `diff` | 1843 | 1843–1843 | 85.7% |
 
 Per-step detail (last repetition):
 
 | Step | ARIA | `bare` | `outline` | `diff` | notes |
 |---|---:|---:|---:|---:|---|
-| initial load | 4657 | 375 | 375 | 375 *(full re-read)* |  |
-| open Travel category | 3238 | 381 | 381 | 381 *(full re-read)* | diff: reset: navigated |
-| open a product | 1767 | 655 | 655 | 655 *(full re-read)* | diff: reset: navigated |
-| breadcrumb back to Travel | 3238 | 381 | 381 | 381 *(full re-read)* | diff: reset: navigated |
+| initial load | 4657 | 382 | 382 | 382 *(full re-read)* |  |
+| open Travel category | 3238 | 388 | 388 | 388 *(full re-read)* | diff: reset: navigated |
+| open a product | 1767 | 685 | 685 | 685 *(full re-read)* | diff: reset: navigated |
+| breadcrumb back to Travel | 3238 | 388 | 388 | 388 *(full re-read)* | diff: reset: navigated |
 
 ### `quotes-paginate` — Quote listing: page forward three times
 
@@ -64,18 +64,18 @@ Per-step detail (last repetition):
 | Strategy | Session total (median) | min–max | vs ARIA |
 |---|---:|---:|---:|
 | Playwright ARIA | 5921 | 5921–5921 | — |
-| `bare` | 3565 | 3565–3565 | 39.8% |
-| `outline` | 2527 | 2527–2527 | 57.3% |
-| `diff` | 3565 | 3565–3565 | 39.8% |
+| `bare` | 3774 | 3774–3774 | 36.3% |
+| `outline` | 2530 | 2530–2530 | 57.3% |
+| `diff` | 3774 | 3774–3774 | 36.3% |
 
 Per-step detail (last repetition):
 
 | Step | ARIA | `bare` | `outline` | `diff` | notes |
 |---|---:|---:|---:|---:|---|
-| initial load | 1434 | 936 | 670 | 936 *(full re-read)* |  |
-| next page (1→2) | 1999 | 1036 | 767 | 1036 *(full re-read)* | diff: reset: navigated |
-| next page (2→3) | 1221 | 761 | 501 | 761 *(full re-read)* | diff: reset: navigated |
-| next page (3→4) | 1267 | 832 | 589 | 832 *(full re-read)* | diff: reset: navigated |
+| initial load | 1434 | 956 | 671 | 956 *(full re-read)* |  |
+| next page (1→2) | 1999 | 1130 | 768 | 1130 *(full re-read)* | diff: reset: navigated |
+| next page (2→3) | 1221 | 842 | 502 | 842 *(full re-read)* | diff: reset: navigated |
+| next page (3→4) | 1267 | 846 | 589 | 846 *(full re-read)* | diff: reset: navigated |
 
 ### `form-fill` — Web form: three fields then submit
 
@@ -144,29 +144,29 @@ Per-step detail (last repetition):
 
 | Strategy | Session total (median) | min–max | vs ARIA |
 |---|---:|---:|---:|
-| Playwright ARIA | 182608 | 182608–182608 | — |
-| `bare` | 53849 | 53849–53849 | 70.5% |
-| `outline` | 42922 | 42922–42922 | 76.5% |
-| `diff` | 53849 | 53849–53849 | 70.5% |
+| Playwright ARIA | 182608 | 182456–182608 | — |
+| `bare` | 59879 | 59879–59879 | 67.2% |
+| `outline` | 42488 | 42488–42488 | 76.7% |
+| `diff` | 59879 | 59879–59879 | 67.2% |
 
 Per-step detail (last repetition):
 
 | Step | ARIA | `bare` | `outline` | `diff` | notes |
 |---|---:|---:|---:|---:|---|
-| initial load | 96914 | 22138 | 16149 | 22138 *(full re-read)* |  |
-| follow link to Turing machine | 46327 | 20518 | 17744 | 20518 *(full re-read)* | diff: reset: navigated |
-| follow link to Algorithm | 39367 | 11193 | 9029 | 11193 *(full re-read)* | diff: reset: navigated |
+| initial load | 96914 | 24792 | 16033 | 24792 *(full re-read)* |  |
+| follow link to Turing machine | 46327 | 22893 | 17626 | 22893 *(full re-read)* | diff: reset: navigated |
+| follow link to Algorithm | 39367 | 12194 | 8829 | 12194 *(full re-read)* | diff: reset: navigated |
 
 ## Summary by archetype
 
 | Flow | Archetype | ARIA | `bare` | `outline` | `diff` | best |
 |---|---|---:|---:|---:|---:|---|
-| `storefront-browse` | cross-page navigation | 12900 | 1792 | 1792 | 1792 | **`bare`** (86.1%) |
-| `quotes-paginate` | cross-page navigation | 5921 | 3565 | 2527 | 3565 | **`outline`** (57.3%) |
+| `storefront-browse` | cross-page navigation | 12900 | 1843 | 1843 | 1843 | **`bare`** (85.7%) |
+| `quotes-paginate` | cross-page navigation | 5921 | 3774 | 2530 | 3774 | **`outline`** (57.3%) |
 | `form-fill` | same-page mutation | 1257 | 1114 | 1114 | 358 | **`diff`** (71.5%) |
 | `incremental-dom` | same-page mutation | 725 | 610 | 610 | 323 | **`diff`** (55.4%) |
 | `checkbox-toggle` | same-page mutation | 440 | 363 | 363 | 158 | **`diff`** (64.1%) |
-| `wiki-read` | text-heavy read | 182608 | 53849 | 42922 | 53849 | **`outline`** (76.5%) |
+| `wiki-read` | text-heavy read | 182608 | 59879 | 42488 | 59879 | **`outline`** (76.7%) |
 
 > There is deliberately no single headline average across flows. The
 > archetypes behave differently on purpose — cross-page navigation resets the

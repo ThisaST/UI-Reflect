@@ -18,7 +18,7 @@
 interface UINode {
   id: string;              // "e1", "e21"; persists while the element does. Root is "root".
   role: Role;              // short ARIA-aligned code, see table
-  name?: string;           // accessible name, trimmed, max 80 chars (truncate with …)
+  name?: string;           // accessible name, trimmed, max 200 chars (truncate with …)
   bbox?: [number, number, number, number]; // x,y,w,h — integers 0–1000, viewport-normalized
   state?: Partial<{
     chk: boolean | "mixed"; // checked
@@ -62,7 +62,7 @@ Only emit `aff` when the node is actionable — pure text/images omit it.
    A pressable `generic`/`grp`/`txt` without a name whose only child is a text takes that text as its name.
 3. Drop invisible nodes (zero-area bbox or `aria-hidden`) EXCEPT when they hold form state.
 4. Deduplicate repeated siblings: for lists >10 visually-identical items, emit the first 3 fully plus `{id, role:"itm", name:"…×47 more"}` sentinel. The full list stays fetchable via `describe_element`.
-5. `name` truncation at 80 chars; `val` at 40. Full text via `describe_element`.
+5. `name` truncation at 200 chars; `val` at 40. Full text via `describe_element`.
 6. **Text-fragment / echo drop (reflector-side).** Drop pure layout fragments
    (`InlineTextBox`, `LineBreak`) outright, and drop a `StaticText`/`text` **leaf**
    whose accessible name exactly equals its parent's name (e.g. heading "Docs" →
@@ -106,7 +106,7 @@ wire).** An indentation-based, ARIA-YAML-style format that is **one-way** (no
 Text format grammar (per line): `INDENT ROLE ["NAME"][: value][state flags][aff][off]`
 
 - **Indent**: 2 spaces per tree depth (root at depth 0). Hierarchy replaces `ch`.
-- **ROLE**: the short code. **NAME**: double-quoted (escape `"`), 80-char truncation.
+- **ROLE**: the short code. **NAME**: double-quoted (escape `"`), 200-char truncation.
 - **value**: `: <val>` after the name (40-char truncation), e.g. `inp "Email": ada@example.com`.
 - **state flags**: `[x]` checked / `[-]` mixed / `[disabled]` / `[+]` expanded / `[selected]`.
 - **aff**: emitted `[<letters>]` ONLY for affordances the role does NOT imply

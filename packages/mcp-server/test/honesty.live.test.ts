@@ -151,7 +151,7 @@ describe("dialogs", () => {
 
 describe("the change report", () => {
   it("shows a change beyond what a line has room for", async () => {
-    const ir = await l.open(`<button onclick="p.textContent = p.textContent.replace('pending', 'FAILED')">Go</button><p id=p>${"word ".repeat(20)}pending</p>${"<p>other text</p>".repeat(9)}`);
+    const ir = await l.open(`<button onclick="p.textContent = p.textContent.replace('pending', 'FAILED')">Go</button><p id=p>${"word ".repeat(45)}pending</p>${"<p>other text</p>".repeat(9)}`);
     expect((await act(ir, "Go")).changes).toMatch(/^[~+] …word.*FAILED$/m);
   }, T);
   it("shows an element that moved to another list, and a toggled button", async () => {

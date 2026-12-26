@@ -12,7 +12,7 @@ registerHooks({
   load(url, context, next) {
     const r = next(url, context);
     if (!url.endsWith("/schema/dist/serialize.js")) return r;
-    const source = String(r.source).replace("NAME_MAX = 80", "NAME_MAX = 1e9");
+    const source = String(r.source).replace(/NAME_MAX = \d+/, "NAME_MAX = 1e9");
     lifted = source.includes("NAME_MAX = 1e9");
     return { ...r, source };
   },

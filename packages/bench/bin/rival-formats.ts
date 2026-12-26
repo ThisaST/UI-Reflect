@@ -114,7 +114,7 @@ const md = [
   "- All formats read the same open tab of one headless Chrome, 1280 × 900, within seconds.",
   "- In brackets: how many of the different words visible on the page also occur in the text. It says nothing about structure, states or handles.",
   "- `bu.state()` cuts the page to 3,000 characters unless told otherwise; the agent then reads on with a larger limit or its own script.",
-  "- UI-Reflect \"as served\" folds long lists to one line that can be opened; \"lists open\" has every item. Both clip a text after 80 characters; \"nothing clipped\" does not, which no setting offers today.",
+  "- UI-Reflect \"as served\" folds long lists to one line that can be opened; \"lists open\" has every item. Both clip a text after 200 characters; \"nothing clipped\" does not, which no setting offers today.",
   ...rows.filter((r) => r.error).map((r) => `- Not counted: ${r.url} (${r.error})`),
   "",
   "## Our saving, median over the pages",

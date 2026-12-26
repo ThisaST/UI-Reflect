@@ -57,6 +57,13 @@ describe("layout: each thing is said once", () => {
   });
 });
 
+describe("layout: long texts", () => {
+  it("shows a text whole up to 200 characters and cuts a longer one there", () => {
+    const [whole, long] = ["a ".repeat(99) + "bc", "a ".repeat(100) + "bc"];
+    expect(lines(page(txt(whole), txt(long)))).toEqual([whole, long.slice(0, 199) + "…"]);
+  });
+});
+
 describe("layout: lists and tables", () => {
   it("marks an item with a dash and lines its other parts up under the first", () => {
     const item: Spec = { role: "itm", aff: ["c"], ch: [lnk("Shirt", txt("Size M")), txt("$5")] };

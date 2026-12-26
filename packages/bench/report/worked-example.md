@@ -1,6 +1,6 @@
 # Worked example — a full agent session, costed step by step
 
-- date: 2026-12-25
+- date: 2026-12-26
 - tokenizer: `o200k_base`; no model calls (perception payloads only)
 - `A-diff` charges a RESET diff as a full snapshot, because that is what it costs
 
@@ -10,13 +10,13 @@ Start: `http://books.toscrape.com/` · **cross-page**: the diff baseline resets 
 
 | Step | Playwright ARIA | A `bare` | A `outline` | A `diff` | note |
 |---|---:|---:|---:|---:|---|
-| initial page load | 4657 | 375 | 375 | 375 *(reset → full read)* |  |
-| open the Travel category | 3238 | 381 | 381 | 381 *(reset → full read)* |  |
-| open the first book | 1767 | 655 | 655 | 655 *(reset → full read)* |  |
-| follow the breadcrumb back to Travel | 3238 | 381 | 381 | 381 *(reset → full read)* |  |
-| **session total** | **12900** | **1792** | **1792** | **1792** | |
+| initial page load | 4657 | 382 | 382 | 382 *(reset → full read)* |  |
+| open the Travel category | 3238 | 388 | 388 | 388 *(reset → full read)* |  |
+| open the first book | 1767 | 685 | 685 | 685 *(reset → full read)* |  |
+| follow the breadcrumb back to Travel | 3238 | 388 | 388 | 388 *(reset → full read)* |  |
+| **session total** | **12900** | **1843** | **1843** | **1843** | |
 
-Reduction vs Playwright ARIA over the whole session: `bare` **86.1%**, `outline` **86.1%**, `diff` **86.1%**.
+Reduction vs Playwright ARIA over the whole session: `bare` **85.7%**, `outline` **85.7%**, `diff` **85.7%**.
 
 ## form-fill — Form completion: fill four fields on one page (same-page mutation)
 

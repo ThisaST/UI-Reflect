@@ -19,13 +19,13 @@ measure. All task runs below used the older one, so repeat the 20-task trial fir
 
 ## What speaks against it
 
-- No model has used the shorter format yet. A script that plays the agent can still do all 97 tasks
-  we tried. On single pages the saving is now 51.0%, 49.1% with lists open (before: 31.4% and 25.4%).
-- **browser-use's page text still beats ours.** On the same 18 open tabs ours is level as served
-  but 17.5% longer with lists open, while theirs keeps all visible words (median). Against
-  Stagehand's we are 57.9% shorter ([measurement](../packages/bench/report/rival-formats.md)).
-- Our snapshot clips texts at 80 characters. With nothing clipped the saving against Playwright
-  is 45.4%.
+- No model has used the shorter format yet. A script that plays the agent can still do all 70 tasks
+  we tried. On single pages the saving is now 50.5%, 46.3% with lists open (before: 31.4% and 25.4%).
+- **browser-use's page text still beats ours.** On the same 18 open tabs ours is 9.0% longer as served
+  and 21.2% longer with lists open, and theirs keeps all visible words (median). Against
+  Stagehand's we are 56.4% shorter ([measurement](../packages/bench/report/rival-formats.md)).
+- Our snapshot clips texts at 200 characters. With nothing clipped the saving against Playwright
+  is 45.7%.
 - **In the runs so far, our Playwright arm was weaker than Playwright.** It took the first element with a
   given role and name, so it could not reach the second of two links with the same name. That cost it a
   task in both 50-task runs (`webscraper-tablets-first`) and one in the 20-task trial. Fixed on 2026-12-25:

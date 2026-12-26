@@ -105,20 +105,20 @@ describe("the results post", () => {
     const row = (start: string): string[] => rival.find((l) => l.startsWith(`| ${start}`))!.split("|").map((c) => c.trim());
     const [bu, sh, aria] = [row("browser-use, nothing cut"), row("Stagehand"), row(`Playwright ARIA snapshot | ${/Playwright ARIA snapshot \| ([\d.]+)%/.exec(rival.join("\n"))![1]}`)];
     const abs = (x: string): string => x.replace("-", "");
-    expect([bu[2]![0] === "-", bu[4]![0], bu[6]![0]]).toEqual([false, "-", "-"]); // ours is longer, except as served
-    says(`ours with lists open is ${abs(bu[4]!)} longer`, `With nothing clipped, ours is ${abs(bu[6]!)} longer`, `the two are level (ours is ${bu[2]} shorter)`, `(median ${bu[8]})`,
+    expect([bu[2]![0], bu[4]![0], bu[6]![0]]).toEqual(["-", "-", "-"]); // ours is longer
+    says(`ours with lists open is ${abs(bu[4]!)} longer`, `With nothing clipped, ours is ${abs(bu[6]!)} longer`, `ours is still ${abs(bu[2]!)} longer`, `(median ${bu[8]})`,
       `Ours takes ${sh[4]} fewer tokens with lists open and ${sh[6]} fewer with nothing clipped, and is smaller on ${sh[5]!.replace("of", "of the")} pages`,
       `With nothing clipped, the saving is ${aria[6]}`);
     const drafts = read("docs/drafts/pitches.md").replace(/\s+/g, " ");
     expect(drafts).toContain(`| ${sh[2]} shorter | ${sh[4]} shorter | ${sh[6]} shorter |`);
-    expect(drafts).toContain(`| ${bu[2]} shorter | ${abs(bu[4]!)} **longer** | ${abs(bu[6]!)} **longer** |`);
+    expect(drafts).toContain(`| ${abs(bu[2]!)} **longer** | ${abs(bu[4]!)} **longer** | ${abs(bu[6]!)} **longer** |`);
     const pages = rival.filter((l) => /^\| [a-z.-]+\.[a-z]+/.test(l) && !l.startsWith("| browser-use")).map((l) => l.split("|").map((c) => c.trim()));
     expect(pages).toHaveLength(18);
     // Cut by default: its text keeps fewer words than the whole.
     const share = (c: string): number => Number(/\((\d+)%/.exec(c)![1]);
     expect(drafts).toContain(`${pages.filter((p) => share(p[6]!) < share(p[7]!)).length} were over the default`);
     const page = read("docs/go-no-go.md").replace(/\s+/g, " ");
-    expect(page).toContain(`ours is level as served but ${abs(bu[4]!)} longer with lists open`);
+    expect(page).toContain(`ours is ${abs(bu[2]!)} longer as served and ${abs(bu[4]!)} longer with lists open`);
     expect(page).toContain(`we are ${sh[4]} shorter`);
   });
 
