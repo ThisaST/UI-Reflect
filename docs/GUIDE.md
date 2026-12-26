@@ -11,8 +11,8 @@ use it** (as an MCP server or a library).
 
 > **Status:** measurements, including the ones that went against us, are kept in
 > one place: the [README](../README.md#packages). In short, a snapshot as an agent
-> receives it is 51.0% smaller than Playwright's ARIA snapshot at the median of
-> 18 live pages (our own gate is 30%), and 49.1% with every list written out.
+> receives it is 50.5% smaller than Playwright's ARIA snapshot at the median of
+> 18 live pages (our own gate is 30%), and 46.3% with every list written out.
 
 ---
 
@@ -52,7 +52,7 @@ Every time an AI agent looks at a screen it pays a token tax:
 | Screenshot | thousands of tokens/view | pixel parsing, no element addressing |
 | Raw DOM/HTML | ~4.8× an ARIA snapshot | verbose tags, classes, styles |
 | Playwright ARIA snapshot | current best-in-class | still not maximally compressed |
-| **UI-Reflect compact IR** | **51.0% below ARIA** (median, N=18 live pages) | the perception layer this project builds |
+| **UI-Reflect compact IR** | **50.5% below ARIA** (median, N=18 live pages) | the perception layer this project builds |
 
 UI-Reflect is a **perception / reflection layer**, not an authoring format
 (A2UI, AG-UI, and MCP Apps own authoring). It reads an existing UI's accessibility
@@ -132,7 +132,7 @@ when default):
 interface UINode {
   id: string;            // e.g. "e21"; never names a different element, may disappear
   role: string;          // short code (see table) or a full ARIA role
-  name?: string;         // accessible name, ≤80 chars
+  name?: string;         // accessible name, ≤200 chars
   bbox?: [x,y,w,h];      // 0–1000 viewport ints — spatial mode only
   state?: { chk?, dis?, exp?, sel?, val? };  // only non-default state
   aff?: ("c"|"t"|"s"|"f"|"h")[];             // affordances, only when actionable
@@ -177,7 +177,7 @@ AX parent context.
 3. **Invisible drop** — drop zero-area nodes, *except* ones holding form state.
 4. **Sibling dedup** — for a run of >10 identical siblings, keep 3 + a
    `…×N more` sentinel (act on its id to list them all).
-5. **Truncation** — names to 80 chars, values to 40.
+5. **Truncation** — names to 200 chars, values to 40.
 6. **Text-fragment / echo drop** (reflector) — drop `InlineTextBox`/`LineBreak`
    fragments and a `StaticText` leaf whose name equals its parent's (a heading and
    its own text node). ARIA snapshots do the same.

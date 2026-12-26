@@ -21,8 +21,8 @@ The same 18 open tabs, read by all formats, no model ([every page](../../package
 
 | | Ours as served | Ours, lists open | Ours, nothing clipped |
 |---|---:|---:|---:|
-| against Stagehand 4.5.0 `page.snapshot()` | 60.5% shorter | 57.9% shorter | 55.4% shorter |
-| against browser-use `bu.state()` with nothing cut | 0.3% shorter | 17.5% **longer** | 22.9% **longer** |
+| against Stagehand 4.5.0 `page.snapshot()` | 58.0% shorter | 56.4% shorter | 55.4% shorter |
+| against browser-use `bu.state()` with nothing cut | 9.0% **longer** | 21.2% **longer** | 23.5% **longer** |
 
 So:
 
@@ -56,7 +56,7 @@ rules: a regression test that fails without the change, and no edits to the syst
 > as `…×89 more`, with an id the model can use to open the rest. Cut the middle only if it is still too long.
 >
 > I read 18 public pages with `bu.state()` from main. 12 were over the default `max`. The Hacker News front page
-> is 2,265 tokens in full and 1,107 after the cut, and about half of its visible words are gone, from the middle of
+> is 2,235 tokens in full and 1,108 after the cut, and about half of its visible words are gone, from the middle of
 > the list. Folding would say how many rows are missing and give a handle to open them. It has a cost: if the
 > answer is in the folded part, the agent needs one more step.
 >
@@ -81,7 +81,7 @@ on outside pull requests starts only after a team member approves.
 > It would touch only the evals.
 >
 > Why it may interest you: I read 18 live pages in the same tab with `page.snapshot()` from 4.5.0 and with mine.
-> Mine takes 58% fewer tokens at the median with every list item shown, and 55% fewer when no text is clipped
+> Mine takes 56% fewer tokens at the median with every list item shown, and 55% fewer when no text is clipped
 > either. Mine is shorter on all 18 pages. That is page text only. I have not run tasks against
 > Stagehand, so I claim nothing about success, and I would rather see it on your tasks than mine.
 >

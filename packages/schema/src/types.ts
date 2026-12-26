@@ -77,7 +77,7 @@ export interface UINode {
   id: string;
   /** short role code, or a full ARIA role string for anything uncoded */
   role: Role;
-  /** accessible name, trimmed, max 80 chars (truncated with …) */
+  /** accessible name, trimmed, max 200 chars (truncated with …) */
   name?: string;
   /** x, y, w, h — integers 0–1000, viewport-normalized */
   bbox?: BBox;

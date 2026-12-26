@@ -10,7 +10,7 @@
  *   - txt "Your cart is empty"
  */
 
-import { sentinelParent, serializeNode, type UINode, type UITree } from "@ui-reflect/schema";
+import { NAME_MAX, sentinelParent, serializeNode, type UINode, type UITree } from "@ui-reflect/schema";
 
 /** Past this many lines a full page is the better read, unless it is far longer. */
 export const MAX_LINES = 60;
@@ -25,8 +25,8 @@ export function worthListing(changes: string, page: string): boolean {
   const lines = changes.split("\n").length;
   return lines <= MAX_LINES ? changes.length < Math.max(page.length, SHORT) : lines <= HARD_LIMIT && changes.length <= page.length / 4;
 }
-/** Texts alike for this long look alike on a line (80 characters are shown). */
-const SAME_START = 70;
+/** Texts alike for this long look alike on a line (`NAME_MAX` characters are shown). */
+const SAME_START = NAME_MAX - 10;
 /** Similar new or removed siblings written out before they are counted instead. */
 const MAX_SIBLINGS = 10;
 

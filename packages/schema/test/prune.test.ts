@@ -204,11 +204,11 @@ describe("prune — text clamp (rule 5)", () => {
   it("truncates overlong names", () => {
     const t = tree([
       { id: "root", role: "doc", ch: ["a"] },
-      { id: "a", role: "hdg", name: "z".repeat(200) },
+      { id: "a", role: "hdg", name: "z".repeat(300) },
     ]);
     const out = prune(t);
     const a = out.nodes.find((n) => n.id === "a")!;
-    expect(a.name!.length).toBe(80);
+    expect(a.name!.length).toBe(200);
   });
 });
 

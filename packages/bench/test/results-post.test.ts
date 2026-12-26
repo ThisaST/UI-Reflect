@@ -105,24 +105,40 @@ describe("the results post", () => {
     const row = (start: string): string[] => rival.find((l) => l.startsWith(`| ${start}`))!.split("|").map((c) => c.trim());
     const [bu, sh, aria] = [row("browser-use, nothing cut"), row("Stagehand"), row(`Playwright ARIA snapshot | ${/Playwright ARIA snapshot \| ([\d.]+)%/.exec(rival.join("\n"))![1]}`)];
     const abs = (x: string): string => x.replace("-", "");
-    expect([bu[2]![0] === "-", bu[4]![0], bu[6]![0]]).toEqual([false, "-", "-"]); // ours is longer, except as served
-    says(`ours with lists open is ${abs(bu[4]!)} longer`, `With nothing clipped, ours is ${abs(bu[6]!)} longer`, `the two are level (ours is ${bu[2]} shorter)`, `(median ${bu[8]})`,
+    expect([bu[2]![0], bu[4]![0], bu[6]![0]]).toEqual(["-", "-", "-"]); // ours is longer
+    says(`ours with lists open is ${abs(bu[4]!)} longer`, `With nothing clipped, ours is ${abs(bu[6]!)} longer`, `ours is still ${abs(bu[2]!)} longer`, `(median ${bu[8]})`,
       `Ours takes ${sh[4]} fewer tokens with lists open and ${sh[6]} fewer with nothing clipped, and is smaller on ${sh[5]!.replace("of", "of the")} pages`,
       `With nothing clipped, the saving is ${aria[6]}`);
     const drafts = read("docs/drafts/pitches.md").replace(/\s+/g, " ");
     expect(drafts).toContain(`| ${sh[2]} shorter | ${sh[4]} shorter | ${sh[6]} shorter |`);
-    expect(drafts).toContain(`| ${bu[2]} shorter | ${abs(bu[4]!)} **longer** | ${abs(bu[6]!)} **longer** |`);
+    expect(drafts).toContain(`| ${abs(bu[2]!)} **longer** | ${abs(bu[4]!)} **longer** | ${abs(bu[6]!)} **longer** |`);
     const pages = rival.filter((l) => /^\| [a-z.-]+\.[a-z]+/.test(l) && !l.startsWith("| browser-use")).map((l) => l.split("|").map((c) => c.trim()));
     expect(pages).toHaveLength(18);
     // Cut by default: its text keeps fewer words than the whole.
     const share = (c: string): number => Number(/\((\d+)%/.exec(c)![1]);
     expect(drafts).toContain(`${pages.filter((p) => share(p[6]!) < share(p[7]!)).length} were over the default`);
     const page = read("docs/go-no-go.md").replace(/\s+/g, " ");
-    expect(page).toContain(`ours is level as served but ${abs(bu[4]!)} longer with lists open`);
+    expect(page).toContain(`ours is ${abs(bu[2]!)} longer as served and ${abs(bu[4]!)} longer with lists open`);
     expect(page).toContain(`we are ${sh[4]} shorter`);
   });
 
+  it("gives the trial of the shorter format as recorded", () => {
+    const { a, b } = sweep("trial-opus-5-6-short");
+    const wins = (rs: TaskResult[]): string => `${rs.filter((r) => r.success).length} of ${rs.length}`;
+    const plain = b.reduce((s, r) => s + r.plainPerceptionTokens!, 0);
+    const saved = pct(pctReduction(plain, total(a, "perceptionInputTokens")));
+    says(`they passed ${wins(a)} with it and ${wins(b)} with Playwright's, for ${saved} fewer page tokens`);
+    const page = read("docs/go-no-go.md").replace(/\s+/g, " ");
+    const k = (x: number): string => `${Math.round(x / 1000)},000`.replace(/^(\d)(\d{3}),/, "$1,$2,");
+    expect(page).toContain(`with ${k(total(a, "perceptionInputTokens"))} page tokens against ${k(total(b, "perceptionInputTokens"))}, or ${k(plain)} without references (${saved} fewer)`);
+    const before = sweep("trial-opus-5-6-refs").a;
+    const same = a.map((r, i) => i).filter((i) => a[i]!.steps === before[i]!.steps);
+    const less = (ids: number[]): string => pct(pctReduction(total(ids.map((i) => before[i]!), "perceptionInputTokens"), total(ids.map((i) => a[i]!), "perceptionInputTokens")));
+    expect(page).toContain(`read ${less(a.map((_, i) => i))} less than the day before`);
+    expect(page).toContain(`on the other ${same.length} tasks it is ${less(same)}`);
+  });
+
   it("names the size of the task set that is ready", () => {
-    says(`(${(JSON.parse(read("packages/bench/tasks/sweep-tasks.json")) as unknown[]).length}, none used before)`);
+    says(`(${(JSON.parse(read("packages/bench/tasks/sweep-tasks.json")) as unknown[]).length}, held out: only a trial of the first 20 has run)`);
   });
 });

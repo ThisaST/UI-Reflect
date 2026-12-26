@@ -15,7 +15,7 @@
  *
  *   - INDENT  : 2 spaces per tree depth (root at depth 0).
  *   - ROLE    : the short role code as-is (`btn`, `lnk`, `hdg`, …).
- *   - NAME    : ` "…"` only when present; 80-char truncation; embedded `"` -> `\"`.
+ *   - NAME    : ` "…"` only when present; 200-char truncation; embedded `"` -> `\"`.
  *   - state   : value  -> `: <val>` appended to the name (ARIA-style), 40-char
  *               truncation; checked true -> ` [x]`; checked "mixed" -> ` [-]`;
  *               disabled -> ` [disabled]`; expanded true -> ` [+]`;

@@ -6,7 +6,7 @@
 interface UINode {
   id: string;              // within-snapshot ref: "e1", "e21". Root is "root".
   role: Role;              // short ARIA-aligned code, see table
-  name?: string;           // accessible name, trimmed, max 80 chars (truncate with …)
+  name?: string;           // accessible name, trimmed, max 200 chars (truncate with …)
   bbox?: [number, number, number, number]; // x,y,w,h — integers 0–1000, viewport-normalized
   state?: Partial<{
     chk: boolean | "mixed"; // checked
@@ -49,7 +49,7 @@ Only emit `aff` when the node is actionable — pure text/images omit it.
 2. Drop nodes with role `generic`/`none` that have no name, no affordances, and exactly ≤1 child — reparent the child (wrapper collapse). Apply recursively.
 3. Drop invisible nodes (zero-area bbox or `aria-hidden`) EXCEPT when they hold form state.
 4. Deduplicate repeated siblings: for lists >10 visually-identical items, emit the first 3 fully plus `{id, role:"itm", name:"…×47 more"}` sentinel. The full list stays fetchable via `describe_element`.
-5. `name` truncation at 80 chars; `val` at 40. Full text via `describe_element`.
+5. `name` truncation at 200 chars; `val` at 40. Full text via `describe_element`.
 
 ## Serialization
 

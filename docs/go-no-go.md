@@ -9,7 +9,7 @@ The numbers are explained in [the results post](results-post.md).*
 
 The token saving against Playwright is real on whole tasks. That it costs no task success
 is likely but unproven. The format is shorter since 2026-12-26 and is what the sweep should
-measure. All task runs below used the older one, so repeat the 20-task trial first (about $8).
+measure. A 20-task trial with it went well (20 of 20). Both 50-task runs used the older one.
 
 | Criterion | Evidence | Met? |
 |---|---|---|
@@ -19,13 +19,12 @@ measure. All task runs below used the older one, so repeat the 20-task trial fir
 
 ## What speaks against it
 
-- No model has used the shorter format yet. A script that plays the agent can still do all 97 tasks
-  we tried. On single pages the saving is now 51.0%, 49.1% with lists open (before: 31.4% and 25.4%).
-- **browser-use's page text still beats ours.** On the same 18 open tabs ours is level as served
-  but 17.5% longer with lists open, while theirs keeps all visible words (median). Against
-  Stagehand's we are 57.9% shorter ([measurement](../packages/bench/report/rival-formats.md)).
-- Our snapshot clips texts at 80 characters. With nothing clipped the saving against Playwright
-  is 45.4%.
+- Only 20 tasks have been run with the shorter format. On single pages the saving is now 50.5%, 46.3% with lists open (before: 31.4% and 25.4%).
+- **browser-use's page text still beats ours.** On the same 18 open tabs ours is 9.0% longer as served
+  and 21.2% longer with lists open, and theirs keeps all visible words (median). Against
+  Stagehand's we are 56.4% shorter ([measurement](../packages/bench/report/rival-formats.md)).
+- Our snapshot clips texts at 200 characters. With nothing clipped the saving against Playwright
+  is 45.7%.
 - **In the runs so far, our Playwright arm was weaker than Playwright.** It took the first element with a
   given role and name, so it could not reach the second of two links with the same name. That cost it a
   task in both 50-task runs (`webscraper-tablets-first`) and one in the 20-task trial. Fixed on 2026-12-25:
@@ -39,16 +38,19 @@ measure. All task runs below used the older one, so repeat the 20-task trial fir
 
 ## What would decide it
 
-Two 20-task trials on 2026-12-25, the same tasks, Claude Opus 5.6. In
+Three 20-task trials of the same tasks, Claude Opus 5.6. On 2026-12-25, in
 [the first](../packages/bench/report/trial-opus-5-6/task-success.md) Playwright passed 18, and one of its two
 losses was our setup's fault. In [the second](../packages/bench/report/trial-opus-5-6-refs/task-success.md), with
 element references, it passed 19. UI-Reflect passed 20 both times. In the second it read 335,000 page tokens in
 total, against 1,321,000 for Playwright, or 773,000 if its pages are counted without references (56.7% fewer).
-The remaining loss is a page made of framesets, which Playwright's snapshot does not show. Twenty tasks prove
-nothing about success.
+The remaining loss is a page made of framesets, which Playwright's snapshot does not show.
+[The third](../packages/bench/report/trial-opus-5-6-short/task-success.md), on 2026-12-26, used the shorter format:
+again 20 against 19, with 249,000 page tokens against 1,311,000, or 767,000 without references (67.5% fewer).
+Our side read 25.7% less than the day before. Part of that is four wasted first steps that a corrected example in
+our prompt removed; on the other 16 tasks it is 20.9%. Twenty tasks prove nothing about success.
 
 The held-out sweep: 427 tasks, about $204 and 3.7 hours on Claude Opus 5.6, or $115 on Sonnet 5.6
-([estimate](../packages/bench/report/sweep-estimate.md), give or take 50%; the second trial's rate gives about $170). It was $158 before
+([estimate](../packages/bench/report/sweep-estimate.md), give or take 50%; the third trial's rate gives about $161). It was $158 before
 Playwright's side read the longer snapshot with references; the token gate still counts against
 the shorter one. The estimate assumes our older format, so our side should cost a little less. Fix the rule before
 it runs, using the wider of the report's two intervals:

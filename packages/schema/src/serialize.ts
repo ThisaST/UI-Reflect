@@ -13,7 +13,7 @@
 import type { UINode, UIState, UITree } from "./types.js";
 
 /** Field limits (also applied by the pruner; enforced here defensively). */
-export const NAME_MAX = 80;
+export const NAME_MAX = 200;
 export const VAL_MAX = 40;
 
 /** Truncate to `max` chars, appending … when cut. */

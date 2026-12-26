@@ -16,7 +16,7 @@ advantage is layering, not encoding — so this project added layering.
 | Mode | Prose | Use |
 |---|---|---|
 | `full` | `txt "…"` wrapper on every text node | legacy; parsers that expect it |
-| `bare` | text content alone, and each thing said once | **default** — cheaper, same words and controls as `full` (both clip a text after 80 characters) |
+| `bare` | text content alone, and each thing said once | **default** — cheaper, same words and controls as `full` (both clip a text after 200 characters) |
 | `outline` | deferred behind ` +<n>c #id` markers | navigation-heavy work on text-heavy pages |
 
 `bare` is a pure win: a text node carries no state, affordance, or ref, so the
@@ -33,19 +33,20 @@ below.
 ## What the measurements actually showed
 
 Measured on 18 live pages, `o200k_base`, reproducible via
-`pnpm --filter @ui-reflect/bench perception-modes`. Re-measured 2026-12-25 with
+`pnpm --filter @ui-reflect/bench perception-modes`. Re-measured 2026-12-26 with
 Playwright's snapshot captured in the same loop, and with two new columns taken
 through `ReflectSession` (the object behind `get_ui_snapshot`):
 
 | Comparison (vs Playwright ARIA) | Median |
 |---|---:|
-| `get_ui_snapshot` as served: `bare`, `#id` handles, long lists folded | **51.0%** |
-| the same with every folded list expanded (texts still clipped at 80 characters) | **49.1%** |
-| `outline`, with handles | **55.6%** |
-| `bare` without handles (encoding only; not what an agent receives) | 61.7% |
+| `get_ui_snapshot` as served: `bare`, `#id` handles, long lists folded | **50.5%** |
+| the same with every folded list expanded (texts still clipped at 200 characters) | **46.3%** |
+| `outline`, with handles | **53.2%** |
+| `bare` without handles (encoding only; not what an agent receives) | 61.3% |
 
 The first row is the one that counts for an agent. It was 31.4%, and 25.4% with lists
-expanded, on 2026-12-22, before `bare` began to say each thing once. The last row is the comparison the earlier 40.8% headline used: it left
+expanded, on 2026-12-22, before `bare` began to say each thing once. Texts were clipped at 80 characters until 2026-12-26, which
+kept 77% of the visible words as served instead of 96%, for about half a point more saving. The last row is the comparison the earlier 40.8% headline used: it left
 out the handles an agent needs to act at all.
 
 Against `agent-browser` (measured 2026-08 with the old no-handles method, not
@@ -121,9 +122,9 @@ the docs had long claimed was "the biggest multi-turn saver" without evidence.
 
 | | Playwright ARIA | ours `bare` | ours `diff` |
 |---|---:|---:|---:|
-| session total | 12,900 | **1,792** | 1,792 |
+| session total | 12,900 | **1,843** | 1,843 |
 
-**86.1% cheaper over the session.** `diff` matches `bare` and beats it nowhere:
+**85.7% cheaper over the session.** `diff` matches `bare` and beats it nowhere:
 every step is a new document, so the diff baseline resets and each "diff" is
 really a full read. The report labels each one *(reset → full read)* rather than
 quietly banking it as a saving.

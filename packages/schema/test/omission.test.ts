@@ -56,8 +56,8 @@ describe("field omission (no default ever serialized)", () => {
     expect(toWire({ id: "e1", role: "btn", off: 1 }).off).toBe(1);
   });
 
-  it("truncates name to 80 and val to 40", () => {
-    const longName = "x".repeat(200);
+  it("truncates name to 200 and val to 40", () => {
+    const longName = "x".repeat(300);
     const longVal = "y".repeat(200);
     const w = toWire({
       id: "e1",
@@ -65,7 +65,7 @@ describe("field omission (no default ever serialized)", () => {
       name: longName,
       state: { val: longVal },
     });
-    expect((w.name as string).length).toBe(80);
+    expect((w.name as string).length).toBe(200);
     expect((w.name as string).endsWith("…")).toBe(true);
     expect((w.state as { val: string }).val.length).toBe(40);
   });
