@@ -13,6 +13,7 @@
  *                            its own (most rows and list items) goes by the text in it
  *   row "*Ada*Admin*"        a row's or item's texts in page order: * also stands for
  *                            what lies between two cells, words never run on into the next
+ *   row "Ada | Admin*"       cells side by side, as the snapshot prints them
  *   any words                text that appears anywhere, as whole words
  *   row "*" x25              exactly 25 of them (checks only)
  */
@@ -101,10 +102,14 @@ function parsePart(src: string): Part {
   const m = /^([A-Za-z]+|\*(?=\s*["[:]))?\s*(?:"((?:[^"\\]|\\.)*)")?\s*(?::\s*(?:"((?:[^"\\]|\\.)*)"|([^[]*?)))?\s*((?:\[[^\]]*\]\s*)*)(?:#([a-z]+\d+))?$/.exec(s);
   const structured = m && (m[2] !== undefined || m[5] || m[3] !== undefined || (m[1] && bareRole(m[1])));
   if (!structured) return { words: s, flags: [] };
+  // "[HR One]" and "Draft [Old]" are texts; "[disabled]" is a state. With a role,
+  // quotes or an id it is meant as a state, and a typo in one must not pass for text.
+  const states = [...(m[5] ?? "").matchAll(/\[([^\]]*)\]/g)].map((f) => f[1]!.trim());
+  if (states.some((f) => !(f in FLAGS)) && m[2] === undefined && m[3] === undefined && !m[6] && (!m[1] || (states.every((f) => !(f in FLAGS)) && !roleCode(m[1])))) return { words: s, flags: [] };
   const any = m[1] === "*";
   const role = any ? undefined : m[1] && roleCode(m[1]);
   if (m[1] && !any && !role) throw new ActionError(`unknown role before the quotes; use one as the snapshot writes it (btn, lnk, inp, sel, row, …), or the quoted name alone`);
-  const flags = [...(m[5] ?? "").matchAll(/\[([^\]]*)\]/g)].map((f) => f[1]!.trim()).filter((f) => !/^([ctsfh]+|off)$/.test(f)); // what it can do, not how it is
+  const flags = states.filter((f) => !/^([ctsfh]+|off)$/.test(f)); // what it can do, not how it is
   for (const f of flags) if (!(f in FLAGS)) throw new ActionError(`unknown state in brackets; use one of: ${Object.keys(FLAGS).join(", ")}`);
   const value = m[3] !== undefined ? unescape(m[3]) : m[4]?.trim() || undefined;
   return { id: m[6], role, name: m[2] === undefined ? undefined : unescape(m[2]), value, flags };
@@ -201,6 +206,27 @@ function fitsAcross(texts: string[], name: string, flags: string): boolean {
   return new RegExp(`(?:^|\0)${esc.join(".*")}(?:\0|$)`, `su${flags}`).test(texts.join("\0"));
 }
 
+/** The cells of a row: `\0` between two of them, `\x01` between texts that share one. */
+function cellsOf(row: UINode, byId: ReadonlyMap<string, UINode>): string {
+  const cells = (row.ch ?? []).flatMap((id) => {
+    const c = byId.get(id);
+    if (!c) return [];
+    const texts = [...(c.name ? [norm(c.name)] : []), ...textsIn(c, byId)];
+    return [texts.reduce((a, t) => a + (a === "" || /^[,.;:!?)\]]/.test(t) || /[([]$/.test(a) ? "" : "\x01") + t, "")];
+  });
+  return cells.join("\0").replace(/\s*\|\s*/g, "\0");
+}
+
+/** A nameless row the way a snapshot prints it and a pattern takes it. */
+export const rowText = (row: UINode, byId: ReadonlyMap<string, UINode>): string =>
+  norm(cellsOf(row, byId).replace(/^\0+|\0+$/g, "").replace(/\x01/g, " ").replace(/\0/g, " | "));
+
+/** `Ada | Admin*`: whole cells side by side, anywhere in the row. */
+function fitsCells(row: UINode, name: string, flags: string, byId: ReadonlyMap<string, UINode>): boolean {
+  const esc = norm(name).replace(/\s*\|\s*/g, "\0").split(/[*…]/).map((p) => p.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "[ \x01]"));
+  return new RegExp(`(?:^|[\0\x01])${esc.join(".*")}(?:[\0\x01]|$)`, `su${flags}`).test(cellsOf(row, byId));
+}
+
 type How = "literal" | "exact" | "ignoreCase";
 
 function fits(n: UINode, p: Part, how: How, within: (n: UINode) => UINode[], byId: ReadonlyMap<string, UINode>): boolean {
@@ -213,7 +239,8 @@ function fits(n: UINode, p: Part, how: How, within: (n: UINode) => UINode[], byI
     const re = how === "literal" ? { test: (s: string) => s === norm(p.name!) } : glob(p.name, f);
     const own = norm(n.name ?? "");
     const inside = () => within(n).some((c) => re.test(norm(c.name ?? ""))) || (how !== "literal" && ENTRY.has(n.role) && fitsAcross(textsIn(n, byId), p.name!, f));
-    if (!re.test(own) && !(own === "" && p.role !== undefined && inside())) return false;
+    const cells = () => how !== "literal" && p.role === "row" && n.role === "row" && p.name!.includes("|") && fitsCells(n, p.name!, f, byId);
+    if (!re.test(own) && !(own === "" && p.role !== undefined && inside()) && !cells()) return false;
   }
   if (p.value !== undefined && !glob(p.value, f).test(norm(n.state?.val ?? ""))) return false;
   return p.flags.every((x) => FLAGS[x]!(n));

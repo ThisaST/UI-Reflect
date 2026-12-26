@@ -1,9 +1,9 @@
-import type { UINode, UITree } from "@ui-reflect/schema";
+import { serializeText, type UINode, type UITree } from "@ui-reflect/schema";
 import { describe, expect, it } from "vitest";
 import { describeChanges } from "../src/effect.js";
 import { ActionError } from "../src/errors.js";
 import { parseKeys } from "../src/keys.js";
-import { findAll, findOne, holds, parsePattern } from "../src/match.js";
+import { findAll, findOne, holds, isGone, parsePattern } from "../src/match.js";
 
 const tree = (...nodes: UINode[]): UITree => ({ v: 1, root: "root", nodes });
 const say = (a: UITree, b: UITree) => describeChanges(a, b, b);
@@ -67,6 +67,64 @@ describe("matching", () => {
     );
     expect(findOne(rows, 'row "Bob" > btn "Edit"')).toMatchObject({ id: "e6" });
     expect(holds(rows, 'row "Eve"')).toBe(false);
+  });
+  describe("a row written with | as the snapshot prints it", () => {
+    const row = (id: string, name: string | undefined, ...cells: (string | UINode)[]): UINode[] => {
+      const kids = cells.map((c, i): UINode => (typeof c === "string" ? { id: `${id}c${i}`, role: "cel", ...(c ? { name: c } : {}) } : c));
+      return [{ id, role: "row", ...(name ? { name } : {}), ch: kids.map((k) => k.id) }, ...kids];
+    };
+    const edit = (id: string): UINode => ({ id, role: "btn", name: "Edit", aff: ["c"] });
+    const rows = tree(
+      { id: "root", role: "doc", ch: ["a", "b", "c", "d", "e"] },
+      ...row("a", undefined, "Dept 2", "Sick leave", "4", "4", "5.0"),
+      ...row("b", undefined, "Dept 2", "Casual leave", "4", "", "15.0"),
+      ...row("c", "Dept 3 Sick leave 1", "Dept 3", "Sick leave", "1"),
+      ...row("d", undefined, "", "Ada", "Engineering", edit("d9")),
+      ...row("e", undefined, "Bob", "R&D | Labs", edit("e9")),
+    );
+    const found = (p: string) => findAll(rows, parsePattern(p)).map((n) => n.id);
+    it.each([
+      ['row "Dept 2 | Sick leave | 4 | 4 | 5.0"', ["a"]],
+      ['row "Dept 2 | Sick leave*"', ["a"]],
+      ['row "dept 2 | sick leave*"', ["a"]],
+      ['row "Dept 2|Sick leave|*"', ["a"]],
+      ['row "Dept 2 | * | 15.0"', ["b"]],
+      ['row "*| Sick leave*"', ["a", "c"]],
+      ['row "Dept 2 | Casual leave | 4 | | 15.0"', ["b"]],
+      ['row "Dept 3 | Sick leave | 1"', ["c"]],
+      ['row "Ada | Engineering" > btn "Edit"', ["d9"]],
+      ['row "Ada | Engineering | *"', ["d"]],
+      ['row "Bob | R&D | Labs"', ["e"]],
+      // Other cells, another order, or half a cell.
+      ['row "Dept 2 | Annual leave*"', []],
+      ['row "Sick leave | Dept 2*"', []],
+      ['row "Dept 2 | Sick"', []],
+      ['row "Dept 2 | 4*"', []],
+      ['row "2 | Sick leave*"', []],
+      ['row "Dept 2 | Sick leave | 4 | 4 | 5"', []],
+      ['row "Dept 2 | Casual leave | 4 | 15.0"', []],
+    ])("%s", (p, want) => expect(found(p)).toEqual(want));
+    it("takes every line the snapshot prints for a row", () => {
+      const lines = serializeText(rows, { refs: true, text: "bare" }).split("\n").map((l) => /^\s*row (.* \| .*)$/.exec(l)?.[1]).filter((l) => l !== undefined);
+      expect(lines).toHaveLength(3);
+      for (const l of lines) expect(holds(rows, `row "${l}"`), l).toBe(true);
+    });
+    it("does not call a row gone that is there", () => {
+      expect(isGone(rows, 'row "Dept 2 | Sick leave*"')).toBe(false);
+      expect(isGone(rows, 'row "Dept 2 | Annual leave*"')).toBe(true);
+    });
+  });
+  it("takes brackets that are no state for text", () => {
+    const t = tree({ id: "root", role: "doc", ch: ["e1", "e2", "e3"] }, { id: "e1", role: "txt", name: "[HR One]" }, { id: "e2", role: "txt", name: "Draft [Old]" }, { id: "e3", role: "btn", name: "Save", aff: ["c"], state: { dis: true } });
+    expect(holds(t, "[HR One]")).toBe(true);
+    expect(holds(t, "[HR Two]")).toBe(false);
+    expect(isGone(t, "[HR One]")).toBe(false);
+    expect(holds(t, "Draft [Old]")).toBe(true);
+    // "[c]" is what a button can do in a snapshot; alone it must not fit every element.
+    expect(holds(t, "[c]")).toBe(false);
+    expect(findOne(t, "[disabled]")).toMatchObject({ id: "e3" });
+    // A typo must not make `gone` pass.
+    for (const p of ['btn "Save" [disabld]', "btn [disabld]", "buton [disabled]", "[disabld] #e3"]) expect(() => isGone(t, p), p).toThrow(ActionError);
   });
   it("finds text that looks like structure", () => {
     const t = tree({ id: "root", role: "doc", ch: ["e1", "e2"] }, { id: "e1", role: "txt", name: "Go to Home > Shop" }, { id: "e2", role: "txt", name: "Milk x2" });

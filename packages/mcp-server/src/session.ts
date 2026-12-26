@@ -22,7 +22,7 @@ import { describeChanges, worthListing } from "./effect.js";
 import type { Downloads } from "./downloads.js";
 import { ActionError, BlockedUrlError, UnknownElementError, UnresponsiveError } from "./errors.js";
 import * as js from "./in-page.js";
-import { findAll, findOne, holds, isGone, parsePattern, SeveralError, tellApart } from "./match.js";
+import { findAll, findOne, holds, isGone, parsePattern, rowText, SeveralError, tellApart } from "./match.js";
 import { PageDriver } from "./page-driver.js";
 import { SnapshotStore, type ResetReason } from "./snapshot-store.js";
 
@@ -957,11 +957,18 @@ export class ReflectSession {
     const last = parsePattern(src).parts.at(-1)!;
     if (!tree) return [];
     const words = (last.name ?? last.words ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1);
+    const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+    // Most rows have no name of their own: "row" alone would say nothing.
+    const named = (n: UINode): UINode => {
+      const name = last.role === "row" && n.role === "row" && !n.name ? rowText(n, byId) : "";
+      return name ? { ...n, name } : n;
+    };
     const score = (n: UINode) => {
       const text = `${n.name ?? ""} ${n.state?.val ?? ""}`.toLowerCase();
       return words.filter((w) => text.includes(w)).length * 2 + (last.role && n.role === last.role ? 1 : 0);
     };
     const best = tree.nodes
+      .map(named)
       .map((n) => ({ n, s: score(n) }))
       .filter((x) => x.s > 0 && x.n.id !== tree.root)
       .sort((a, b) => b.s - a.s)
