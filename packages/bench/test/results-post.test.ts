@@ -122,7 +122,23 @@ describe("the results post", () => {
     expect(page).toContain(`we are ${sh[4]} shorter`);
   });
 
+  it("gives the trial of the shorter format as recorded", () => {
+    const { a, b } = sweep("trial-opus-5-6-short");
+    const wins = (rs: TaskResult[]): string => `${rs.filter((r) => r.success).length} of ${rs.length}`;
+    const plain = b.reduce((s, r) => s + r.plainPerceptionTokens!, 0);
+    const saved = pct(pctReduction(plain, total(a, "perceptionInputTokens")));
+    says(`they passed ${wins(a)} with it and ${wins(b)} with Playwright's, for ${saved} fewer page tokens`);
+    const page = read("docs/go-no-go.md").replace(/\s+/g, " ");
+    const k = (x: number): string => `${Math.round(x / 1000)},000`.replace(/^(\d)(\d{3}),/, "$1,$2,");
+    expect(page).toContain(`with ${k(total(a, "perceptionInputTokens"))} page tokens against ${k(total(b, "perceptionInputTokens"))}, or ${k(plain)} without references (${saved} fewer)`);
+    const before = sweep("trial-opus-5-6-refs").a;
+    const same = a.map((r, i) => i).filter((i) => a[i]!.steps === before[i]!.steps);
+    const less = (ids: number[]): string => pct(pctReduction(total(ids.map((i) => before[i]!), "perceptionInputTokens"), total(ids.map((i) => a[i]!), "perceptionInputTokens")));
+    expect(page).toContain(`read ${less(a.map((_, i) => i))} less than the day before`);
+    expect(page).toContain(`on the other ${same.length} tasks it is ${less(same)}`);
+  });
+
   it("names the size of the task set that is ready", () => {
-    says(`(${(JSON.parse(read("packages/bench/tasks/sweep-tasks.json")) as unknown[]).length}, none used before)`);
+    says(`(${(JSON.parse(read("packages/bench/tasks/sweep-tasks.json")) as unknown[]).length}, held out: only a trial of the first 20 has run)`);
   });
 });

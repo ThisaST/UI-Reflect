@@ -126,10 +126,11 @@ points. It shows that the harness works and nothing about which format is better
 ## What we do not know
 
 - Whether success is within 3 points. That takes 400 to 800 new tasks. The task set
-  (427, none used before) and the harness are ready; the run has not been paid for.
+  (427, held out: only a trial of the first 20 has run) and the harness are ready; the run has not been paid for.
 - Whether it holds for other model families. The only other one so far is the pilot.
-- Whether agents work as well with the shorter format. A script that plays the agent can still
-  do all 70 tasks we tried it on, but no model has used it yet.
+- Whether agents work as well with the shorter format. In a trial of 20 new tasks with Claude Opus 5.6
+  they passed 20 of 20 with it and 19 of 20 with Playwright's, for 67.5% fewer page tokens. That is
+  far too few tasks to tell the two apart.
 
 We chose the pages and wrote the tasks. Everything needed to check or repeat this is in
 the repository, failed runs included.
