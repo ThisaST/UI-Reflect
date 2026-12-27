@@ -3,9 +3,16 @@
 *2026-12-26. The criteria are from [the plan, §6](development-plan.md#6-success-criteria).
 The numbers are explained in [the results post](results-post.md).*
 
-**Decision: open.** To be filled in by the project owner: ☐ go ☐ no-go ☐ the large sweep first. Date:
+**Decision: go.** ☑ go ☐ no-go ☐ the large sweep first. Date: 2026-12-27.
 
-## Recommendation: run the large sweep, then decide
+This is the project owner's judgement. **It does not mean the gate was passed.** Only criterion 1
+below is met: success within 3 points is not proven, and adoption has not started. The large sweep
+was not run before deciding. Until a held-out sweep settles it, the wording for task success is
+"no difference detected", not "within 3 points".
+
+The rest of this page is the summary the decision was made on, unchanged.
+
+## Recommendation before the decision: run the large sweep, then decide
 
 The token saving against Playwright is real on whole tasks. That it costs no task success
 is likely but unproven. The format is shorter since 2026-12-26 and is what the sweep should
