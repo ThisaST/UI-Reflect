@@ -109,8 +109,8 @@ that the page looks right.
 ## Run it
 
 ```bash
+npx -y @ui-reflect/mcp-server            # from npm
 node packages/mcp-server/dist/cli.js     # from a built checkout
-npx -y @ui-reflect/mcp-server            # once published
 ```
 
 It starts its own headless Chrome, and starts it again if it dies.
@@ -132,10 +132,10 @@ By default the browser starts signed out every time. To stay signed in, sign in
 once by hand, in a visible browser, so that no agent handles the password:
 
 ```bash
-UIR_PROFILE_DIR=~/.ui-reflect/work node packages/mcp-server/dist/cli.js login https://app.example.com
+UIR_PROFILE_DIR=~/.ui-reflect/work npx -y @ui-reflect/mcp-server login https://app.example.com
 ```
 
-(Once published: `npx -y @ui-reflect/mcp-server login <url>`.)
+(From a built checkout: `node packages/mcp-server/dist/cli.js login <url>`.)
 
 Then give the MCP server the same `UIR_PROFILE_DIR`. Cookies, local storage and
 the like are kept. Cookies that a site means to end with the browser are kept for
