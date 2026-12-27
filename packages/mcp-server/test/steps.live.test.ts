@@ -30,6 +30,15 @@ describe("run_steps", () => {
     expect(r).toMatchObject({ ok: false, ran: 0, failed: { step: 1 } });
     expect(r.failed!.closest!.join()).toContain("0 items");
   }, T);
+  it("knows table rows by the line the snapshot prints, and shows rows when none fits", async () => {
+    await l.open(`<table><tr><th>Team</th><th>Type</th><th>Days</th></tr><tr><td>Dept 2</td><td>Sick leave</td><td>5.0</td></tr><tr><td>Dept 3</td><td>Sick leave</td><td><b>1.0</b></td></tr></table>`);
+    const page = await l.session.snapshot();
+    expect(JSON.stringify(page)).toContain("row Dept 2 | Sick leave | 5.0");
+    expect((await l.session.steps([{ expect: ['row "Dept 2 | Sick leave*"', 'row "Dept 3 | Sick leave | 1.0"'] }], 300)).ok).toBe(true);
+    const r = await l.session.steps([{ expect: ['row "Dept 2 | Sick leave | 6.0"'] }], 200);
+    expect(r.ok).toBe(false);
+    expect(r.failed!.closest![0]).toBe('row "Dept 2 | Sick leave | 5.0"');
+  }, T);
   it("does not take 13 items for 3 items, and flags checks that were already true", async () => {
     await l.open(`<p>13 items</p><button>Go</button>`);
     expect((await l.session.steps([{ expect: ["3 items"] }], 200)).ok).toBe(false);
