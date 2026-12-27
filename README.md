@@ -83,8 +83,8 @@ and [`docs/perception-modes.md`](docs/perception-modes.md).
 The MCP server exposes seven tools to any MCP client (Claude Code/Desktop, MCP
 Inspector). It **launches its own headless browser** — no manual browser step.
 
-1. Register it with your MCP client. Once `@ui-reflect/mcp-server` is on npm
-   (not published yet; see [`RELEASING.md`](RELEASING.md)):
+1. Register it with your MCP client, from
+   [npm](https://www.npmjs.com/package/@ui-reflect/mcp-server) (needs Node 24 or later):
    ```json
    { "mcpServers": { "ui-reflect": { "command": "npx", "args": ["-y", "@ui-reflect/mcp-server"] } } }
    ```
@@ -166,7 +166,7 @@ real API budgets.
 - ✅ **P3** — an MCP client drives a live page using only the IR tools (snapshot → act → diff)
 - 🟡 **P4 (GO/NO-GO)** — token half **above the gate**: 50.5% median vs real ARIA for `get_ui_snapshot` as served, 46.3% with every folded list expanded; 53.2% for `outline` (N=18 live pages, re-measured 2026-12-26; the old 40.8% left out the `#id` handles); per-task in the sweeps agents saw ~75% fewer perception tokens, on a different page mix; 50-task success sweeps on **Claude Opus 5.5** (agent and judge, effort medium): run 1 A 45/50 vs B 46/50 (Δ −2.0 pts, CI [−12.5, +8.1]; [report](packages/bench/report/claude-opus-5-5/task-success.md)); after fixing the three issues run 1 exposed, run 2 **A 50/50 vs B 47/50** (Δ +6.0 pts, paired 95% CI [−1.3, +16.2], McNemar p=0.25) at **−75.4% median perception tokens** and $4.64 vs $12.16 agent spend ([report](packages/bench/report/claude-opus-5-5-r2/task-success.md)). Run 2's interval clears the −3-point margin, but on the same 50 tasks whose failures shaped the fixes, so it is not yet a clean claim (see caveats). **`outline` mode** (Arm A only, 2026-12-17, with a `read <id>` action for held-back text): **50/50**, but total perception tokens over the sweep are the same as `bare` (1.018M vs 1.020M) and spend is $4.73 vs $4.64 ([report](packages/bench/report/claude-opus-5-5-outline/task-success.md)). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
   **Decision (2026-12-27): go, as the owner's judgement, not because the gate was passed.** Task success within 3 points is still unproven: [`docs/go-no-go.md`](docs/go-no-go.md)
-- ⚪ **P5** — open-source publish (after P4 holds at headline scale; negative results published too)
+- 🟡 **P5** — open-source publish: 0.1.0 is on npm since 2026-12-27; announcing it waits for P4 to hold at headline scale (negative results published too)
 
 Caveats kept honest:
 
