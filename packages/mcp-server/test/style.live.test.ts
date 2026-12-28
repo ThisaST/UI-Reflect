@@ -98,7 +98,8 @@ describe("an element", () => {
   const BTN = `<style>.btn{color:#fff;background:#2563eb;border:0;border-radius:8px;height:40px;padding:0 16px;font:600 14px/20px Arial;transition:background-color 5s}.btn:hover{background:#1d4ed8}.btn:hover svg{fill:#f00}.card:hover .btn{opacity:.9}.btn:focus-visible{outline:2px solid #f0f;outline-offset:2px}.btn:active{background:#000}.btn:disabled{opacity:.5}</style><div class=card><button class=btn id=b><svg width=9 height=9 fill="#fff"><path d="M0 0h9v9z"/></svg>Go</button></div>`;
   it("tells its look and every state, also what is in it and what a parent's hover does", async () => {
     const out = await ofElement(BTN);
-    expect(lines(out, "text")).toEqual(["Arial 14/20 600, #ffffff, contrast 5.1:1"]);
+    // Linux has no Arial and draws another font, which the answer then says.
+    expect(lines(out, "text")).toEqual([expect.stringMatching(/^Arial( \(drawn as "Liberation Sans"\))? 14\/20 600, #ffffff, contrast 5\.1:1$/)]);
     expect(lines(out, "background")).toEqual(["#2563eb"]);
     expect(lines(out, "radius")).toEqual(["8"]);
     expect(lines(out, "padding")).toEqual(["0 16"]);
@@ -159,7 +160,8 @@ describe("an element, told truly", () => {
   }, T);
   it("does not take what moves by itself for an effect of the state", async () => {
     const script = await ofElement(`<button id=b>Go</button><script>let n=0;setInterval(()=>{b.style.background="rgb("+(n=(n+1)%256)+" 0 0)"},5)</script>`);
-    expect(lines(script, "hover")).toEqual(["no change in it"]);
+    // The second is for a machine without a mouse.
+    expect(lines(script, "hover")).toEqual([expect.stringMatching(/^no change (in it|seen, but this screen has no mouse and rules may ask for one)$/)]);
     expect(lines(script, "changes by itself")[0]).toContain("background");
     const animated = await ofElement(`<style>@keyframes p{to{background:#f00}}button{animation:p 20s infinite}button:hover{animation:none}</style><button>Go</button>`);
     expect(lines(animated, "hover")[0]).toContain("animation p → none");
@@ -225,7 +227,7 @@ describe("motion, told truly", () => {
 describe("odd pages", () => {
   it("says of a font what plain text is drawn in, not an emoji or what is in it", async () => {
     const out = await ofPage(`<p>\u{1F600}</p><p>on <code style="font-family:Courier">long code in here</code></p><p>Words</p>`);
-    expect(out).toMatch(/^font Arial: /m);
+    expect(out).toMatch(/^font Arial( \(drawn as "Liberation Sans"\))?: /m);
   }, T);
   it("keeps long shadows and curves short", async () => {
     const out = await ofPage(`<style>p{box-shadow:${Array.from({ length: 500 }, (_, i) => `${i}px 0 red`).join()};transition:opacity 1s linear(${Array.from({ length: 300 }, (_, i) => i / 299).join()})}</style><p>a</p>`);
