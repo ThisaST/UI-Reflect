@@ -1,5 +1,5 @@
 ---
-description: Find layout and contrast bugs without a screenshot, at several screen widths.
+description: Find layout and contrast bugs without a screenshot, on phones, tablets and desktop.
 ---
 
 # Check a page
@@ -34,6 +34,38 @@ same trouble in every row is one line, "and 33 more like it".
 
 With a dialog open, only the dialog is checked.
 
+## Phones and tablets
+
+```json
+{ "mobile": true }
+```
+
+looks at the page as a phone (360 and 390px), that phone on its side (844×390), a tablet (768px) and
+the desktop. The phones and the tablet have touch, no hover, dense pixels (unless the page has frames
+from another site, which Chrome then draws wrongly) and a mobile browser name, and everything is put
+back afterwards. Any of the `widths` under 768 is a phone too.
+
+There it also finds:
+
+- A page without a working viewport tag, which a phone draws at desktop width and shrinks
+- Fields with letters under 16px, which make an iPhone zoom in
+- Controls that CSS hides with `display`, `visibility` or `opacity` until the mouse is over them
+- Bars that together keep more than 40% of the screen covered while the page scrolls
+- With `touchTarget: 44`, everything a finger has to hit that is smaller than 44 × 44px
+
+With more than one size, `changes` lists the controls that only some of them show:
+
+```
+at 360, 390px, not at 768, 844×390, 1280px, in navigation: btn "Open menu" #e12
+at 768, 844×390, 1280px, not at 360, 390px, in navigation: lnk "Docs" #e4, lnk "Pricing" #e6
+at 768, 844×390, 1280px, not at 360, 390px: btn "Export" #e7
+```
+
+The first two lines are a menu that folds away. The third may be a button that phone users have lost:
+open the menu at that size to see. What also differs when the page is wide again is listed apart,
+because it may have nothing to do with the size. `browser` with `op: "resize"` and `width: 390` stays on a phone
+until you resize again, in that tab.
+
 ## What it does not find
 
 "None found" means that none of these were found, not that the page looks right.
@@ -41,6 +73,11 @@ With a dialog open, only the dialog is checked.
 - It checks the main page only, not inside iframes or shadow roots.
 - Contrast is skipped where the background is an image or a gradient.
 - Invisible buttons and covered text are only looked for on the part in view.
+- The page is not loaded again for each size. If a site picks its layout while loading, use `browser`
+  to `resize`, then `reload`, then check.
+- It is Chrome playing a phone, so bugs that only Safari has do not show.
+- Of what shows only on hover, it does not find plain tooltips, menus moved off the screen or folded
+  to no height, or what a script shows.
 - **It can raise a false alarm** about overlaps with a floating bar or an open sheet, and it can miss
   actions cut off in a table that scrolls sideways.
 

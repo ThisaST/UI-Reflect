@@ -4,7 +4,7 @@ description: The seven tools of the UI-Reflect MCP server and everything they ta
 
 # Tools
 
-Seven tools. Their definitions together cost an agent about 1,500 tokens. A field marked `?` is
+Seven tools. Their definitions together cost an agent about 1,700 tokens. A field marked `?` is
 optional.
 
 ## `get_ui_snapshot`
@@ -74,9 +74,12 @@ Finds [visual bugs](/guide/checking).
 
 | Field | Type | |
 |---|---|---|
-| `widths?` | number[] | Up to 6 screen widths, 200 to 4000 |
+| `mobile?` | boolean | Two phones, a phone on its side, a tablet and the desktop |
+| `widths?` | number[] | Up to 6 screen widths, 200 to 4000. Under 768 is a phone |
+| `touchTarget?` | number | On phones and tablets, also report touch targets under this many px, 24 to 100 |
 
-Returns `issues`, one per line.
+Returns `issues`, one per line, and with several sizes `changes`: the controls that only some of them
+show.
 
 ## `describe_element`
 
@@ -107,6 +110,6 @@ is a full snapshot. The last 10 versions are kept.
 | `back` `forward` `reload` | | |
 | `tabs` | | Lists the open tabs |
 | `select_tab` `close_tab` | `n` | Number of the tab in the list |
-| `resize` | `width?` `height?` `dark?` | Window size (200 to 4000), dark mode |
+| `resize` | `width?` `height?` `dark?` | Window size (200 to 4000), dark mode. A `width` under 768 is a phone with touch; `width: 768` with `height: 1024` is a tablet |
 | `problems` | | Console errors, failed requests and downloads so far |
 | `screenshot` | `id?` | One element, or the window |

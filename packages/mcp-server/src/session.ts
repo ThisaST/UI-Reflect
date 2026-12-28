@@ -24,6 +24,8 @@ import { ActionError, BlockedUrlError, UnknownElementError, UnresponsiveError } 
 import * as js from "./in-page.js";
 import { findAll, findOne, holds, isGone, parsePattern, rowText, SeveralError, tellApart } from "./match.js";
 import { PageDriver } from "./page-driver.js";
+import { DESKTOP, MOBILE, screenName, screenOf, type Screen } from "./screens.js";
+import { whatChanges, type Shown } from "./size-changes.js";
 import { SnapshotStore, type ResetReason } from "./snapshot-store.js";
 
 export { OptionError, UnknownElementError } from "./errors.js";
@@ -62,6 +64,63 @@ export interface SnapshotEnvelope {
   /** Files downloaded since the last result. */
   events?: string[];
   /** Something the server did on its own, such as restarting the browser. */
+  note?: string;
+}
+
+export interface CheckArgs {
+  widths?: number[];
+  /** Phones, a phone on its side and a tablet, next to the desktop. */
+  mobile?: boolean;
+  /** Report what a finger has to hit and is smaller than this. */
+  touchTarget?: number;
+}
+
+/** A problem as the agent reads it, and what makes it the same one on another screen. */
+export interface Finding {
+  key: string;
+  line: string;
+}
+
+const ID = / #([a-z]+\d+)/g;
+
+/**
+ * One line for the same trouble on several screens, from narrow to wide, with
+ * the numbers of the narrowest. Some sites build their page anew for each size,
+ * so an element that is not there at all on a screen may be there as another one:
+ * then its text and the numbers have to agree too, or it may be a different one.
+ */
+export function oncePerTrouble(screens: { name: string; lines: Finding[]; ids: Set<string> }[]): { line: string; at: string[] }[] {
+  const found = new Map<string, { line: string; at: string[]; like: string; ids: string[] }>();
+  for (const { name, lines, ids: here } of screens) {
+    // Two on one screen that are called the same are still two: the first is
+    // held against the first elsewhere, the second against the second.
+    const times = new Map<string, number>();
+    for (const { key: called, line } of new Map(lines.map((l) => [l.line, l])).values()) {
+      const nth = (times.get(called) ?? 0) + 1;
+      times.set(called, nth);
+      const key = nth > 1 ? `${called} (${nth})` : called;
+      const ids = [...key.matchAll(ID)].map((m) => m[1]!);
+      const like = line.replace(ID, "");
+      const same = found.get(key);
+      const twin = same ?? (like.includes('"') ? [...found.values()] : []).find((f) => f.like === like && f.ids.length > 0 && !f.at.includes(name) && !f.ids.some((id) => here.has(id)));
+      if (!twin) {
+        found.set(key, { line, at: [name], like, ids });
+        continue;
+      }
+      if (!twin.at.includes(name)) twin.at.push(name);
+      // The wider one is the one that is still there afterwards.
+      if (!same) Object.assign(twin, { line, ids });
+    }
+  }
+  return [...found.values()];
+}
+
+export interface CheckEnvelope {
+  trust: typeof TRUST;
+  v: number;
+  issues: string;
+  /** Controls that some sizes show and others do not. Page data. */
+  changes?: string;
   note?: string;
 }
 
@@ -389,6 +448,8 @@ export class ReflectSession {
   private async read(args: SnapshotArgs = {}): Promise<Read> {
     if (args.url) this.checkUrl(args.url);
     let d = await this.page(args.url !== undefined);
+    // It hung while it was shown on another screen: put that right first.
+    if (d.adrift) await d.restoreSize();
     if (args.url && this.tab && !this.tab.ours) {
       // Attached to a person's browser: leave the page they have open alone.
       this.use(await this.tabs!.open());
@@ -981,33 +1042,70 @@ export class ReflectSession {
 
   // ---- layout check -----------------------------------------------------------------
 
-  /** Find visual bugs, optionally at several screen widths. */
-  async check(widths: number[] = []): Promise<{ trust: typeof TRUST; v: number; issues: string; note?: string }> {
+  /** Find visual bugs, optionally on several screens, and what changes between those. */
+  async check({ widths = [], mobile = false, touchTarget }: CheckArgs = {}): Promise<CheckEnvelope> {
     const d = await this.page();
-    const found = new Map<string, number[]>();
-    const sizes = widths.length ? [...new Set(widths)] : [0];
-    try {
-      for (const w of sizes) {
-        if (w) await d.resize(w, w < 768 ? 812 : 900);
-        await d.settle(d.mark());
-        await this.read();
-        const lines = [...(await this.issues(d)), ...unnamedControls(this.full!.tree)];
-        for (const l of lines) found.set(l, [...(found.get(l) ?? []), w]);
-      }
-    } finally {
-      if (widths.length) await d.restoreSize();
+    const now: Screen = d.screen ?? (await d.evaluate<Screen>("({ width: innerWidth, height: innerHeight })")) ?? DESKTOP;
+    const screens = this.screens(widths, mobile, now);
+    if (touchTarget !== undefined && !(screens.length ? screens : [now]).some((s) => s.device)) {
+      throw new ActionError("touchTarget is for touch screens: add mobile:true, or a width under 768");
     }
+    const seen: { name: string; screen: Screen; lines: Finding[]; shown: Shown }[] = [];
+    // What follows a # is a place on the page, or with a / in it an address of its own.
+    const address = () => d.evaluate<string>("location.hash.includes('/') ? location.href : location.href.split('#')[0]");
+    const from = await address();
+    const elsewhere: string[] = [];
+    let changes = "";
+    const look = async (screen: Screen | undefined) => {
+      if (screen) await d.resize(screen, true);
+      await d.settle(d.mark());
+      await this.read();
+      return this.full!.tree;
+    };
+    try {
+      for (const screen of screens.length ? screens : [undefined]) {
+        const tree = await look(screen);
+        const at = screen ?? now;
+        const lines = [...(await this.issues(d, at, touchTarget)), ...unnamedControls(tree).map((line) => ({ key: line, line }))];
+        if ((await address()) !== from) elsewhere.push(screenName(at));
+        seen.push({ name: screenName(at), screen: at, lines, shown: { name: screenName(at), tree } });
+      }
+      const sizes = seen.map((s) => s.shown).reverse();
+      // Only what is the same on a second look at the widest is due to the size.
+      if (sizes.length > 1 && whatChanges(sizes)) changes = whatChanges(sizes, await look(screens[0]));
+    } finally {
+      if (screens.length) await d.restoreSize();
+    }
+    if (screens.length) await d.settle(d.mark());
     // The answer lists problems, not the page, so it is not a reading of it.
     const told = this.told;
     const tree = await this.capture({});
     this.told = told ?? this.told;
-    const out = [...found].map(([l, at]) => (widths.length && at.length < sizes.length ? `at ${at.join(", ")}px: ${l}` : l));
-    return { trust: TRUST, v: tree.v, issues: out.length ? out.join("\n") : "none found", ...this.takeNote() };
+    const strayed = screens.length > 0 && (await address()) !== from;
+    if (elsewhere.length || strayed) {
+      this.notes.push(`the page went to another address while its sizes were tried${elsewhere.length ? `, so what is said of ${elsewhere.reverse().join(", ")}px is about that one` : ""}${strayed ? "; it is still there" : ""}`);
+    }
+
+    seen.reverse(); // from narrow to wide
+    const found = oncePerTrouble(seen.map((s) => ({ name: s.name, lines: s.lines, ids: new Set(s.shown.tree.nodes.map((n) => n.id)) })));
+    const out = found.map(({ line, at }) => (at.length < seen.length ? `at ${at.join(", ")}px: ${line}` : line));
+    return { trust: TRUST, v: tree.v, issues: out.length ? out.join("\n") : "none found", ...(changes ? { changes } : {}), ...this.takeNote() };
   }
 
-  private async issues(d: PageDriver): Promise<string[]> {
-    const found = await d.evaluate<RawFindings>(`(${CHECK_UI})()`);
+  /** The screens to look at, each once, the widest first: coming back to it at the end is a second look. None: the page as it is. */
+  private screens(widths: number[], mobile: boolean, now: Screen): Screen[] {
+    const wide = now.device || now.width < 1024 ? DESKTOP : now;
+    const all = [...(mobile ? [...MOBILE, ...(widths.some((w) => w >= 1024) ? [] : [wide])] : []), ...widths.map((w) => screenOf(w))];
+    // Of two with one name the first counts, so the tablet and not a window as wide.
+    return [...new Map(all.reverse().map((s) => [screenName(s), s])).values()].sort((a, b) => b.width - a.width);
+  }
+
+  private async issues(d: PageDriver, screen: Screen, touchTarget: number | undefined): Promise<Finding[]> {
+    const { width, height, device } = screen;
+    const found = await d.evaluate<RawFindings>(`(${CHECK_UI})(${device ? JSON.stringify({ width, height, device, touchTarget }) : "null"})`);
     if (!found) return [];
+    const blind = "style sheets from another site cannot be read here, so controls shown only on hover may be missed";
+    if (found.unread && !this.notes.includes(blind)) this.notes.push(blind);
     const idOf = new Map([...this.full!.backendIds].map(([id, b]) => [b, id]));
     const handles = await Promise.all(
       found.names.map(async (_n, i) => {
@@ -1023,7 +1121,11 @@ export class ReflectSession {
     );
     // Written by the page, so quoted; the ids are ours.
     const name = (i: number) => `${found.names[i]!.css}${found.names[i]!.text ? ` ${JSON.stringify(found.names[i]!.text)}` : ""}${handles[i]}`;
-    return found.issues.map((x) => x.at.length ? `${x.kind}: ${x.at.map(name).join(" and ")} (${x.detail})` : `${x.kind}: ${x.detail}`);
+    return found.issues.map((x) => {
+      const what = `${x.kind}: ${x.at.map(name).join(" and ")}`;
+      // The numbers differ from screen to screen, the trouble does not.
+      return x.at.length ? { key: what, line: `${what} (${x.detail})` } : { key: what + x.detail.replace(/\d+/g, ""), line: what + x.detail };
+    });
   }
 
   // ---- the browser itself --------------------------------------------------------------
@@ -1075,7 +1177,11 @@ export class ReflectSession {
     if (!this.full) await this.read();
     const before = this.moment(d);
     if (dark !== undefined) await d.t.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
-    if (width !== undefined) d.keepSize(await d.resize(width, height ?? (width < 768 ? 812 : 900)));
+    if (width !== undefined) {
+      const screen = screenOf(width, height);
+      await d.resize(screen);
+      d.keepSize(screen);
+    }
     return this.effect(before);
   }
 

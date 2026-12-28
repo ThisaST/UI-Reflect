@@ -23,12 +23,12 @@ such as "Inbox (3)" may change).
 | `get_ui_snapshot` | Read the page, or open `url` first. Iframes are included, cross-site ones too |
 | `act` | One action with real mouse or keyboard input: click, dblclick, rightclick, hover, type, key, submit, scroll, drag, upload. Waits for the page to react and returns **what changed**, so no second call is needed |
 | `run_steps` | Several actions and checks in one call. Stops at the first that fails and says why |
-| `check_ui` | Finds visual bugs without a screenshot, at any screen widths |
+| `check_ui` | Finds visual bugs without a screenshot, on phones, tablets and any screen widths |
 | `describe_element` | Full detail for one id, with the component and source file on a dev build |
 | `get_ui_diff` | What changed since an earlier version, for changes `act` did not cause |
 | `browser` | back, forward, reload, tabs, resize, dark mode, console problems, screenshot |
 
-All seven definitions together cost an agent about 1,500 tokens.
+All seven definitions together cost an agent about 1,700 tokens.
 
 ### `act` answers with the effect
 
@@ -82,6 +82,12 @@ It also finds text cut off by the button around it, controls that lie beyond an
 edge nobody can scroll to, invisible or misaligned buttons, squashed images, an
 open menu painted under the page, a box lying over the text or icon of the one next
 to it, a panel that scrolls sideways for one field or line of text, and letters under 9px. With a dialog open, only the dialog is checked.
+
+`mobile: true` looks at two phones, a phone on its side, a tablet and the desktop,
+with touch and no hover. There it also finds a missing viewport tag, fields that
+make an iPhone zoom in, controls shown only on hover and bars that fill the
+screen, and `touchTarget: 44` adds touch targets under 44px. `changes` then lists
+the controls that only some sizes show, such as an "Export" button lost on phones.
 The same trouble in every row is one line, "and 33 more like it".
 
 Elements are named by tag, id and class so they can be found in the source.

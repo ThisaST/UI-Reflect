@@ -14,6 +14,7 @@ import type { CDPTransport } from "@ui-reflect/reflect-web";
 import { ActionError, OptionError, UnresponsiveError } from "./errors.js";
 import * as js from "./in-page.js";
 import { parseKeys } from "./keys.js";
+import { PIXELS, type Screen } from "./screens.js";
 
 /** How long to wait for a button that is disabled, moving or covered. */
 const PATIENCE_MS = 800;
@@ -192,11 +193,15 @@ export class PageDriver {
     const frameOf = new Map<string, string>();
     const arrived = (sid: string) => void this.requests.delete(documents.get(frameOf.get(sid) ?? "") ?? "");
     on<{ sessionId: string; targetInfo: { type: string; targetId: string } }>("Target.attachedToTarget", (p) => {
-      if (p.targetInfo.type === "iframe") frameOf.set(p.sessionId, p.targetInfo.targetId);
+      if (p.targetInfo.type !== "iframe") return;
+      frameOf.set(p.sessionId, p.targetInfo.targetId);
+      this.foreign.add(p.sessionId);
+      if (this.device) for (const sent of this.persona!(p.sessionId)) sent.catch(() => {});
     });
     on<{ sessionId: string }>("Target.detachedFromTarget", (p) => {
       arrived(p.sessionId);
       frameOf.delete(p.sessionId);
+      this.foreign.delete(p.sessionId);
     });
 
     on<{ requestId: string; type?: string; frameId?: string; request: { url: string; method: string } }>("Network.requestWillBeSent", (p) => {
@@ -720,22 +725,73 @@ export class PageDriver {
     return true;
   }
 
-  private size: { width: number; height: number } | undefined;
+  /** The size asked for with `browser`, to come back to. */
+  private size: Screen | undefined;
+  /** What the page is shown on right now. */
+  private device: Screen["device"];
+  /** A change of screen that was not answered: nobody knows what the page is shown on. */
+  adrift = false;
+  private persona: ((sessionId?: string) => Promise<unknown>[]) | undefined;
+  /** Sessions of frames from another site; what is emulated does not reach them by itself. */
+  private readonly foreign = new Set<string>();
 
-  /** Emulate a screen size until {@link restoreSize}. */
-  async resize(width: number, height: number): Promise<{ width: number; height: number }> {
-    await this.t.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: width < 768 });
-    return { width, height };
+  /** The emulated screen that stays, if one was asked for. */
+  get screen(): Screen | undefined {
+    return this.size;
+  }
+
+  /**
+   * Emulate a screen until {@link restoreSize}. `dense` adds a phone's fine
+   * pixels. Chrome then draws frames from another site several times too narrow
+   * and misses clicks in them, so that is only for a look, and not with such frames.
+   */
+  async resize({ width, height, device }: Screen, dense = false): Promise<void> {
+    await this.show(device, "Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: device && dense && !this.foreign.size ? PIXELS[device] : 0,
+      mobile: device !== undefined,
+      ...(device ? { screenWidth: width, screenHeight: height, screenOrientation: width > height ? { type: "landscapePrimary", angle: 90 } : { type: "portraitPrimary", angle: 0 } } : {}),
+    });
   }
 
   /** Make a size the one to come back to. */
-  keepSize(size: { width: number; height: number }): void {
+  keepSize(size: Screen): void {
     this.size = size;
   }
 
   async restoreSize(): Promise<void> {
-    if (this.size) await this.resize(this.size.width, this.size.height);
-    else await this.t.send("Emulation.clearDeviceMetricsOverride");
+    if (this.size) await this.resize(this.size);
+    else await this.show(undefined, "Emulation.clearDeviceMetricsOverride", {});
+  }
+
+  private async show(device: Screen["device"], method: string, metrics: Record<string, unknown>): Promise<void> {
+    if (this.adrift || device !== this.device) await this.prepare(device);
+    const persona = this.adrift || device !== this.device ? this.persona! : () => [];
+    this.adrift = true;
+    // All at once: a page that is stuck still gets every one of them when it is back.
+    await Promise.all([...persona(), ...[...this.foreign].flatMap((sid) => persona(sid).map((p) => p.catch(() => {}))), this.t.send(method, metrics)]);
+    this.device = device;
+    this.adrift = false;
+    // The page hears of its new size with the next frame it draws, which on a
+    // busy machine is later than the answer. One that draws none is not waited for.
+    await this.evaluate("new Promise((r) => { setTimeout(r, 1000); requestAnimationFrame(() => requestAnimationFrame(() => r())); })").catch(() => {});
+  }
+
+  /** Touch instead of a mouse (so no hover), and the browser name that goes with it. */
+  private async prepare(device: Screen["device"]): Promise<void> {
+    const version = device && ((await this.t.send<{ product: string }>("Browser.getVersion")).product.match(/\d+/)?.[0] ?? "150");
+    const name = device
+      ? {
+          userAgent: `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version}.0.0.0 ${device === "phone" ? "Mobile " : ""}Safari/537.36`,
+          platform: "Linux armv81",
+          userAgentMetadata: { platform: "Android", platformVersion: "10", architecture: "", model: "", mobile: device === "phone" },
+        }
+      : { userAgent: "" };
+    this.persona = (sid) => [
+      this.t.send("Emulation.setTouchEmulationEnabled", device ? { enabled: true, maxTouchPoints: 5 } : { enabled: false }, sid),
+      this.t.send("Emulation.setUserAgentOverride", name, sid),
+    ];
   }
 
   /** The handle of the object an expression of ours evaluates to. */

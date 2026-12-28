@@ -49,6 +49,7 @@ export async function startFixtureServer(extra: Record<string, string> = {}): Pr
     }
     if (u.pathname === "/login") return void res.writeHead(302, { "set-cookie": ["sess=ada; HttpOnly; SameSite=Lax", "theme=dark; Max-Age=9999"], location: "/me" }).end();
     if (u.pathname === "/me") return void html(page(id, `<p>Cookies: ${(req.headers.cookie ?? "none").split("; ").sort().join(" ")}</p><p id=ls></p><script>ls.textContent = "Stored: " + localStorage.who; localStorage.who = "ada"</script>`));
+    if (u.pathname === "/far.css") return void res.writeHead(200, { "content-type": "text/css" }).end("p{margin:0}");
     if (u.pathname === "/fail") return void res.writeHead(500).end("no");
     if (u.pathname === "/inner") return void html(page(id, `<button onclick="rec('hit')">Go</button>`));
     if (u.pathname === "/done") {

@@ -13,6 +13,8 @@ export interface RawFindings {
   issues: RawIssue[];
   /** One per element, in the order `RawIssue.at` counts them. */
   names: { css: string; text: string }[];
+  /** Style sheets of other sites that the page may not read, on a phone or tablet. */
+  unread: number;
 }
 
 /** One finding from the page: which element(s), and measurements only. */
@@ -23,8 +25,12 @@ export interface RawIssue {
   at: number[];
 }
 
-/** Runs in the isolated world. Leaves the elements in `__uirIssues`. */
-export const CHECK_UI = `function(){
+/**
+ * Runs in the isolated world. Leaves the elements in `__uirIssues`.
+ * `screen` is the phone or tablet being emulated, or null: its size, its
+ * `device`, and as `touchTarget` the size a finger should get, if asked for.
+ */
+export const CHECK_UI = `function(screen){
   const issues = [], els = [];
   const ref = (e) => { let i = els.indexOf(e); if (i < 0) i = els.push(e) - 1; return i; };
   // Every row of a list has the same trouble: say it once. No kind may drown the others.
@@ -295,7 +301,19 @@ export const CHECK_UI = `function(){
   for (const list of low.values()) add("low contrast", list[0].d + (list.length > 1 ? " (and " + (list.length - 1) + " more like it)" : ""), list[0].e);
 
   // 8. Targets too small for a finger, unless they sit in running text.
-  for (const { e, r } of controls) {
+  const finger = screen && screen.touchTarget;
+  // An invisible ::before or ::after often makes the part that can be hit larger.
+  const grown = (e, r) => { let w = r.width, h = r.height;
+    for (const p of ["::before", "::after"]) { const s = getComputedStyle(e, p); if (s.content !== "none" && s.position === "absolute" && s.pointerEvents !== "none" && s.visibility === "visible" && s.display !== "none") { w = Math.max(w, parseFloat(s.width) || 0); h = Math.max(h, parseFloat(s.height) || 0); } }
+    return [w, h]; };
+  // The smallest of its kind speaks for the others.
+  if (finger) for (const { e, r } of [...controls].sort((a, b) => Math.min(a.r.width, a.r.height) - Math.min(b.r.width, b.r.height))) {
+    if (e.matches(":disabled,[aria-disabled=true]") || (style(e).display === "inline" && ownText(e.parentElement).length)) continue;
+    const big = ([w, h]) => w >= finger - 0.5 && h >= finger - 0.5, size = grown(e, r);
+    if (big(size) || (e.labels && [...e.labels].some((l) => { const b = l.getBoundingClientRect(); return big([b.width, b.height]); }))) continue;
+    addOnce("finger" + e.localName + (e.getAttribute("class") || e.getAttribute("role") || ""), "touch target under " + px(finger), px(size[0]) + " × " + px(size[1]), e);
+  }
+  else for (const { e, r } of controls) {
     if (r.width >= 24 && r.height >= 24) continue;
     // A line of words is easy enough to hit; this is about icons and dots.
     const inText = r.width > 40 && ownText(e).length > 0 || (style(e).display === "inline" && ownText(e.parentElement).length > 0);
@@ -305,13 +323,96 @@ export const CHECK_UI = `function(){
     if (near) add("small target", px(r.width) + " × " + px(r.height) + " with another control right next to it", e);
     else if (r.width < 12 && r.height < 12) add("small target", px(r.width) + " × " + px(r.height), e);
   }
+  // 9. What only goes wrong on a phone or tablet.
+  let unread = 0;
+  if (screen) {
+    // Without the tag a phone takes the page for a desktop one and shows it tiny.
+    const laidOut = vw <= screen.width + 1, tags = document.querySelectorAll("meta[name=viewport i]"), tag = tags.length ? tags[tags.length - 1].content : "";
+    if (!laidOut) add("not laid out for this screen", (tags.length ? "its viewport tag has it" : "without a viewport tag it is") + " drawn " + px(vw) + " wide and shrunk to fit " + px(screen.width) + ", so sizes here are not what a finger or an eye gets");
+    // Safari on an iPhone zooms in on a field with small letters, and stays there.
+    if (laidOut && screen.device === "phone" && !/maximum-scale\\s*=\\s*(1(\\.0*)?|0?\\.\\d+)\\s*(,|;|$)/i.test(tag))
+      for (const e of all) if (e.matches("input:not([type=hidden],[type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=reset],[type=file],[type=image],[type=color]),select,textarea") && shown(e) && !srOnly(e) && !e.matches(":disabled,[readonly]") && parseFloat(style(e).fontSize) < 15.9)
+        addOnce("zoom", "field makes an iPhone zoom in", px(parseFloat(style(e).fontSize)) + " letters, 16px would not", e);
+
+    // Controls that wait for a mouse to come by.
+    const split = (list) => { const out = [""]; let deep = 0; for (const c of list) { if (c === "(" || c === "[") deep++; if (c === ")" || c === "]") deep--; if (c === "," && !deep) out.push(""); else out[out.length - 1] += c; } return out.map((x) => x.trim()); };
+    const MOUSE = /\\((any-)?hover(\\s*:\\s*hover)?\\)|\\((any-)?pointer\\s*:\\s*fine\\)/g, FINGER = /\\((any-)?hover\\s*:\\s*none\\)|\\((any-)?pointer\\s*:\\s*coarse\\)/g, STATE = /(^|[^\\\\]):(hover|focus-within|focus-visible|focus|active)(?![\\w-])/g;
+    const shows = [], opens = [];
+    const walk = (rules, outer, mouse) => { for (const r of rules) {
+      let sels = outer, only = mouse;
+      if (r.media) { const m = r.media.mediaText; if (m && !matchMedia(m.replace(MOUSE, "(min-width: 0px)").replace(FINGER, "(max-width: 0px)")).matches) { if (!matchMedia(m).matches) continue; } else if (m && !matchMedia(m).matches) only = true; }
+      if (r instanceof CSSSupportsRule && !CSS.supports(r.conditionText)) continue;
+      if (r.selectorText) sels = split(r.selectorText).flatMap((x) => (outer.length ? outer : [""]).map((o) => x.includes("&") ? x.replaceAll("&", o ? ":is(" + o + ")" : ":root") : o ? o + " " + x : x));
+      const d = r.style, sets = d && { display: d.display && d.display !== "none", visibility: d.visibility === "visible", opacity: d.opacity && parseFloat(d.opacity) !== 0 };
+      if (sets && (sets.display || sets.visibility || sets.opacity)) for (const x of sels) {
+        if (/::|:before|:after|:not\\([^)]*:(hover|focus)/.test(x)) continue;
+        const hover = /(^|[^\\\\]):hover/.test(x), loose = x.replace(STATE, "$1:is(*)");
+        // Its own hover: then it is seen by other means, such as fading in.
+        if (hover) { if (!/(^|[^\\\\]):hover[^\\s>+~]*$/.test(x)) shows.push({ sets, loose, only }); }
+        // Bootstrap's .btn.disabled at 65% opens nothing.
+        else opens.push({ sets: { ...sets, opacity: sets.opacity && parseFloat(d.opacity) >= 0.9 }, raw: x, loose, focus: loose !== x && !/(^|[^\\\\]):focus[^\\s>+~]*$/.test(x) });
+      }
+      if (r.styleSheet) { let inner; try { inner = r.styleSheet.cssRules; } catch { unread++; } if (inner) walk(inner, [], only); }
+      if (r.cssRules) walk(r.cssRules, sels, only); } };
+    for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) { if (sheet.disabled) continue; let rules; try { rules = sheet.cssRules; } catch { unread++; continue; } walk([{ media: sheet.media, cssRules: rules }], [], false); }
+    const is = (e, sel) => { try { return e.matches(sel); } catch { return false; } };
+    // Would it match if something were open? Then a script or a tick shows it,
+    // such as "li.open > ul". Only what is called like a state counts, or an
+    // attribute that is there with another value: ".sidebar .btn" is a rule for
+    // another place. What a control says of itself does not count either: nobody
+    // ticks a box they cannot see.
+    const OPEN = /(^|[-_])(open|opened|show|shown|active|expanded|focus|focused|toggled|visible|hover|hovered)$|^(in|on)$/i;
+    const opened = (e, sel) => {
+      let deep = 0, own = 0; for (let i = 0; i < sel.length; i++) { const c = sel[i]; if (c === "(" || c === "[") deep++; else if (c === ")" || c === "]") deep--; else if (!deep && /[\\s>+~]/.test(c)) own = i + 1; }
+      const self = e.matches(CONTROL); let any = false;
+      const rest = sel.replace(/\\.((?:\\\\.|[\\w-]|[^\\x00-\\x7f])+)|\\[\\s*([\\w-]+)[^\\]]*\\]|:(?:checked|target|popover-open|open)(?![\\w-])/g, (t, cls, attr, at) => {
+        const before = sel.slice(own, at), itself = self && at >= own && before.split("(").length === before.split(")").length;
+        const state = cls !== undefined ? OPEN.test(cls) : itself ? false : attr === undefined || OPEN.test(attr) || (!/theme|mode|color|colour|^dir$|^lang$|^type$/i.test(attr) && !!e.closest("[" + attr + "]"));
+        if (state) any = true; return state ? ":is(*)" : t; });
+      return any && /[\\w-]/.test(rest.replace(/:is\\(\\*\\)/g, "")) && is(e, rest); };
+    if (shows.length) for (const e of all) {
+      const s = style(e), needs = [s.display === "none" && "display", s.visibility === "hidden" && "visibility", parseFloat(s.opacity) === 0 && "opacity"].filter(Boolean), home = e.parentElement;
+      if (!needs.length || !front(e) || e.closest("[aria-hidden=true],[inert],svg") || moving(e) || !(e.matches(CONTROL) || e.querySelector(CONTROL)) || !seen(home) || srOnly(home)) continue;
+      const by = needs.map((n) => shows.filter((x) => x.sets[n] && is(e, x.loose)));
+      if (by.some((list) => !list.length)) continue;
+      // Is there another way: a button that opens it, a class a script sets?
+      const near = [...home.querySelectorAll("button,summary,input,[role=button],[tabindex],a[href^='#']")].filter((o) => !e.contains(o) && seen(o));
+      if ((!e.matches(CONTROL) && near.some((o) => o.matches("[aria-expanded=false],[aria-haspopup]:not([aria-haspopup=false]),summary"))) || (e.id && document.querySelector('[aria-controls="' + CSS.escape(e.id) + '"]'))) continue;
+      if (opens.some((x) => needs.some((n) => x.sets[n]) && (x.focus ? near.length && is(e, x.loose) : !is(e, x.raw) && opened(e, x.raw)))) continue;
+      // A rule for mice only never applies; a plain one also takes a tap for a hover.
+      addOnce("hover" + e.localName + (e.getAttribute("class") || ""), "shown only on hover", by.some((list) => list.every((x) => x.only)) ? "never on a touch screen" : "a touch screen shows it after a tap next to it, if at all", e);
+    }
+
+    // Bars that stay while the page scrolls under them, together. Scroll and see:
+    // it is all put back before the page gets to run, so it does not notice.
+    const H = screen.height, painted = (e) => rgba(style(e).backgroundColor)[3] > 0.5 || style(e).backgroundImage !== "none";
+    const roll = [document.scrollingElement, ...all.filter((e) => /auto|scroll/.test(style(e).overflowY) && e.clientWidth >= vw * 0.8 && e.clientHeight >= H * 0.5)].find((e) => e && e.scrollHeight > e.clientHeight + 4);
+    const stays = laidOut && roll ? all.filter((e) => { const s = style(e); return (s.position === "fixed" || (s.position === "sticky" && (s.top !== "auto" || s.bottom !== "auto"))) && shown(e) && ![...modals, ...popups].some((p) => p.contains(e) || e.contains(p)); })
+      .flatMap((e) => (painted(e) ? [e] : [...e.querySelectorAll("*")].slice(0, 60).filter((o) => painted(o) && seen(o))).map((box) => ({ e, box }))) : [];
+    if (stays.length) {
+      const was = roll.scrollTop, room = roll.scrollHeight - roll.clientHeight, looks = [];
+      for (const part of [0.1, 0.5, 0.9]) { roll.scrollTo({ top: room * part, behavior: "instant" });
+        const bars = [];
+        for (const { e, box } of stays) { const r = box.getBoundingClientRect(), l = Math.max(0, r.left), w = Math.min(vw, r.right) - l, t = Math.max(0, r.top), b = Math.min(H, r.bottom);
+          if (w < vw * 0.5 || b - t <= 8 || b - t >= H * 0.97) continue;
+          // In front there, and not a backdrop or what waits behind the page?
+          let hit = 0; for (const k of [0.1, 0.3, 0.5, 0.7, 0.9]) { const h = document.elementFromPoint(l + w / 2, t + (b - t) * k); if (h && stays.some((o) => o.e.contains(h))) hit++; }
+          if (hit >= 3) bars.push({ e, t, b }); }
+        let covered = 0, down = 0; for (const x of bars.sort((a, b) => a.t - b.t)) { covered += Math.max(0, x.b - Math.max(x.t, down)); down = Math.max(down, x.b); }
+        looks.push({ covered, bars }); }
+      roll.scrollTo({ top: was, behavior: "instant" });
+      // In the middle of the three: a hero goes, a footer comes, a bar stays.
+      const { covered, bars } = looks.sort((a, b) => a.covered - b.covered)[1];
+      if (covered > H * 0.4) add("bars take up the screen", px(covered) + " of " + px(H) + " stay covered while the page scrolls", ...[...new Set(bars.sort((a, b) => b.b - b.t - a.b + a.t).map((x) => x.e))].slice(0, 3));
+    }
+  }
   for (const i of issues) if (i.more) i.detail += " (and " + i.more + " more like it)";
   for (const [kind, n] of counts) if (n > 12) issues.push({ kind, detail: (n - 12) + " more of these", at: [] });
   globalThis.__uirIssues = els;
   // Name each element the way its author would look for it in the code.
   const names = els.map((e) => { const text = (ownText(e).map((n) => n.data).join(" ") || e.getAttribute("aria-label") || e.getAttribute("alt") || (e.matches("button,a") && e.textContent) || "").replace(/\\s+/g, " ").trim();
     return { css: e.localName + (/^[\\w-]{1,60}$/.test(e.id) ? "#" + e.id : "") + [...e.classList].filter((c) => /^[\\w-]{1,80}$/.test(c)).slice(0, 2).map((c) => "." + c).join(""), text: text.slice(0, 40) + (text.length > 40 ? "…" : "") }; });
-  return { issues, names };
+  return { issues, names, unread };
 }`;
 
 /** One of the elements found by {@link CHECK_UI}, or an ancestor of it. */

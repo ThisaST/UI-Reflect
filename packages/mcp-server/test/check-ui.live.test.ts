@@ -9,7 +9,7 @@ const T = 25_000;
 const css = `<meta name=viewport content="width=device-width"><style>body{font:16px/1.4 sans-serif;margin:16px;background:#fff;color:#111}button{padding:8px 14px;height:40px}</style>`;
 const check = async (body: string, widths?: number[]) => {
   await l.open(css + body);
-  return (await l.session.check(widths)).issues;
+  return (await l.session.check({ widths })).issues;
 };
 const LONG = "A title that goes on for much longer than the two lines that the card has room for, so the rest of it is left out here";
 const png = (w: number, h: number) => `<script>{const c=document.createElement('canvas');c.width=${w};c.height=${h};c.getContext('2d').fillRect(0,0,9,9);pic.src=c.toDataURL()}</script>`;
