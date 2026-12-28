@@ -1,0 +1,44 @@
+:root {
+  --vp-font-family-base: "Figtree Variable", system-ui, sans-serif;
+  --vp-font-family-mono: "JetBrains Mono Variable", ui-monospace, Menlo, monospace;
+  --vp-c-brand-1: #0a4fe0;
+  --vp-c-brand-2: #0a45c4;
+  --vp-c-brand-3: #0a4fe0;
+  --vp-c-brand-soft: rgb(10 79 224 / 0.1);
+  --vp-c-text-2: #4a5160;
+  --vp-code-lang-color: #5a6170;
+  --uir-field: #0a4fe0;
+  --uir-mark: #ffc53d;
+}
+.dark {
+  --vp-c-brand-1: #8db1ff;
+  --vp-c-brand-2: #a9c4ff;
+  --vp-c-brand-3: #2a62e8;
+  --vp-c-brand-soft: rgb(141 177 255 / 0.16);
+  --vp-c-text-2: #b3b8c4;
+  --vp-code-lang-color: #a5abb8;
+  --uir-field: #0a2f86;
+}
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3 {
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.vp-doc td code {
+  overflow-wrap: anywhere;
+}
+/* The text format is read sign by sign: "]#" must not become one glyph. */
+code,
+pre,
+.text {
+  font-variant-ligatures: none;
+}
+/* Requests to an agent are prose, so they wrap. */
+.vp-doc .language-text pre code {
+  width: auto;
+  white-space: pre-wrap;
+}
+.vp-doc .language-text > span.lang {
+  display: none;
+}

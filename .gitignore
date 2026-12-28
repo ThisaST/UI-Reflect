@@ -13,5 +13,9 @@ packages/bench/.runs/
 packages/bench/report/*.local.*
 docs/demo/
 
+# documentation site build
+site/.vitepress/dist/
+site/.vitepress/cache/
+
 # release tarballs (scripts/pack.sh)
 /packs/
