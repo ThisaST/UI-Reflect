@@ -1,5 +1,7 @@
 # @ui-reflect/schema
 
+Documentation: [reflector.thisara.me](https://reflector.thisara.me/reference/library).
+
 The canonical node schema, compact serializer, structural pruner, snapshot
 diffing, token metering, and A2UI export for the UI-Reflect compact IR.
 

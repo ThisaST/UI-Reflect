@@ -2,6 +2,8 @@
 
 **A token-optimized UI reflection layer for AI agents.**
 
+**Documentation: [reflector.thisara.me](https://reflector.thisara.me)**
+
 UI-Reflect maps live web UIs into a compact intermediate representation (IR) so
 that AI agents perceive screens in fewer tokens — **50% fewer than Playwright's
 ARIA snapshot at the median of 18 live pages**, 46% with every list and text in
