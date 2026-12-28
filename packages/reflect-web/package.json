@@ -8,7 +8,7 @@
     "url": "git+https://github.com/ThisaST/UI-Reflect.git",
     "directory": "packages/reflect-web"
   },
-  "homepage": "https://github.com/ThisaST/UI-Reflect/tree/main/packages/reflect-web#readme",
+  "homepage": "https://reflector.thisara.me/reference/library",
   "bugs": {
     "url": "https://github.com/ThisaST/UI-Reflect/issues"
   },

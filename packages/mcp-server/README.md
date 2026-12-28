@@ -1,6 +1,7 @@
 # @ui-reflect/mcp-server
 
 An MCP server that lets an agent see, use and check a web UI as compact text.
+Documentation: [reflector.thisara.me](https://reflector.thisara.me).
 Full behaviour: [`docs/mcp-server.md`](../../docs/mcp-server.md).
 
 ```
