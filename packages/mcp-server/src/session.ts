@@ -26,6 +26,7 @@ import { findAll, findOne, holds, isGone, parsePattern, rowText, SeveralError, t
 import { PageDriver } from "./page-driver.js";
 import { DESKTOP, MOBILE, screenName, screenOf, type Screen } from "./screens.js";
 import { whatChanges, type Shown } from "./size-changes.js";
+import { readElement, readPage } from "./style-read.js";
 import { SnapshotStore, type ResetReason } from "./snapshot-store.js";
 
 export { OptionError, UnknownElementError } from "./errors.js";
@@ -1126,6 +1127,24 @@ export class ReflectSession {
       // The numbers differ from screen to screen, the trouble does not.
       return x.at.length ? { key: what, line: `${what} (${x.detail})` } : { key: what + x.detail.replace(/\d+/g, ""), line: what + x.detail };
     });
+  }
+
+  // ---- styles ------------------------------------------------------------------------
+
+  /** get_ui_style: how the page looks, or one element in all its states. */
+  async style(id?: string): Promise<{ trust: typeof TRUST; style: string; note?: string }> {
+    const d = await this.page();
+    if (d.adrift) await d.restoreSize();
+    await d.settle(d.mark());
+    if (id !== undefined) {
+      const text = await readElement(d, await d.resolve(this.known(id, "style"), `#${id.replace(/^#/, "")}`));
+      return { trust: TRUST, style: text, ...this.takeNote() };
+    }
+    // The answer tells of the looks, not of the page, so it makes no version to compare with.
+    await this.read();
+    const { text, notes } = await readPage(d, new Map([...this.full!.backendIds].map(([k, b]) => [b, k])));
+    this.notes.push(...notes);
+    return { trust: TRUST, style: text, ...this.takeNote() };
   }
 
   // ---- the browser itself --------------------------------------------------------------

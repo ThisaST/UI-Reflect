@@ -115,7 +115,9 @@ each usable line ending in a ` #id`), then **`act`**s with real mouse and keyboa
 input. Each action returns what changed on the page, or an error saying why it
 could not happen. **`run_steps`** does a whole flow with checks in one call, and
 **`check_ui`** finds visual bugs such as cut-off text or covered buttons without a
-screenshot. See the [server README](packages/mcp-server/README.md) for all seven.
+screenshot. Started with `--style`, it also has **`get_ui_style`**, which reads
+colours, fonts, spacing, hover and focus styles and animations as text. See the
+[server README](packages/mcp-server/README.md) for all of them.
 
 On 48 awkward widgets (moving buttons, hidden checkboxes, closed shadow roots,
 date fields, drags, new tabs) it completes all 48 with no silent failure.

@@ -20,6 +20,7 @@
  *   UIR_UPLOAD_DIR     folder uploads may come from (default: working directory)
  *   UIR_PROFILE_DIR    folder to keep logins in (default: signed out every time)
  *   UIR_DOWNLOAD_DIR   folder to keep downloads in (default: a temporary one)
+ *   UIR_STYLE          set to "1" to offer get_ui_style (or start with --style)
  *
  * `ui-reflect-mcp login <url>` opens a visible browser to sign in by hand; the
  * login is kept in UIR_PROFILE_DIR.
@@ -67,7 +68,7 @@ async function main(): Promise<void> {
     allowFile: process.env.UIR_ALLOW_FILE === "1",
     uploadDir: process.env.UIR_UPLOAD_DIR || undefined,
   });
-  const server = buildServer(session);
+  const server = buildServer(session, { style: process.argv.includes("--style") || process.env.UIR_STYLE === "1" });
 
   let shuttingDown = false;
   const shutdown = async () => {

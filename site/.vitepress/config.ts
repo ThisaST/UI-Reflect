@@ -47,6 +47,7 @@ export default defineConfig({
           { text: "Read a page", link: "/guide/reading" },
           { text: "Use a page", link: "/guide/acting" },
           { text: "Check a page", link: "/guide/checking" },
+          { text: "Read the styles", link: "/guide/styles" },
           { text: "Logins and files", link: "/guide/logins-and-files" },
           { text: "Security", link: "/guide/security" },
         ],

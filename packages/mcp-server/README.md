@@ -28,7 +28,8 @@ such as "Inbox (3)" may change).
 | `get_ui_diff` | What changed since an earlier version, for changes `act` did not cause |
 | `browser` | back, forward, reload, tabs, resize, dark mode, console problems, screenshot |
 
-All seven definitions together cost an agent about 1,700 tokens.
+All seven definitions together cost an agent about 1,700 tokens. An eighth,
+`get_ui_style`, is there only when asked for ([below](#get_ui_style)).
 
 ### `act` answers with the effect
 
@@ -97,6 +98,35 @@ looked for on the part of the page in view, because sections further down often
 wait at opacity 0 to fade in; covered text is only looked for there as well. "none found" means that none of these were found, not
 that the page looks right.
 
+### `get_ui_style`
+
+Off by default, as its definition costs 150 tokens on every request. Add it with
+`npx -y @ui-reflect/mcp-server --style` or `UIR_STYLE=1`.
+
+Without an id it sums up how the page looks: colours with their CSS variables,
+fonts and what is drawn where one is missing, spacing, radius, shadows, the looks
+of headings, buttons and fields, transitions and animations. Each comes with how
+often it is used, and an id where that is once or twice, so the odd one out shows:
+
+```
+text: #0f172a --foreground ×57, #64748b --muted-foreground ×38, #64758b ×1 in #e40
+button: #2563eb, text #ffffff, 14/20 500, radius 8, 40 high, padding 8 16 ×4
+button: #2563eb, text #ffffff, 14/20 500, radius 6, 38 high, padding 8 16 ×1 #e31
+```
+
+With an id it describes one element, and what changes on hover, focus, press and
+when disabled, without moving the mouse or the focus:
+
+```
+hover: contrast 5.1:1 → 6.7:1; background #2563eb → #1d4ed8
+focus: outline none → 2 solid #2563eb, 2 away
+disabled: opacity none → 50%
+transition: background-color 200ms ease
+```
+
+It does not see styles a script sets on hover, animations a library draws step
+by step, or what a hover changes elsewhere on the page.
+
 ## Security
 
 1. Every result with page content is wrapped in `{ trust: "untrusted-page-content", … }`.
@@ -132,6 +162,7 @@ It starts its own headless Chrome, and starts it again if it dies.
 | `UIR_UPLOAD_DIR` | Folder uploads may come from (default: the working directory) |
 | `UIR_PROFILE_DIR` | Keep logins in this folder. Not with `UIR_CHROME_PORT` |
 | `UIR_DOWNLOAD_DIR` | Keep downloads in this folder (default: a temporary one) |
+| `UIR_STYLE=1` | Offer `get_ui_style`. Same as starting with `--style` |
 
 ## Saved logins
 
