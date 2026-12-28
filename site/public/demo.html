@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex">
+<title>Invite teammates</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: #eef1f6; color: #10131a; }
+  main { max-width: 440px; margin: 48px auto; padding: 28px; background: #fff; border-radius: 14px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  p { margin: 0 0 20px; color: #4a5160; }
+  label { display: block; font-weight: 600; margin: 14px 0 4px; }
+  input:not([type=checkbox]), select { width: 100%; box-sizing: border-box; font: inherit; padding: 9px 11px; border: 1px solid #8a92a3; border-radius: 8px; background: #fff; }
+  .check { font-weight: 400; display: flex; gap: 8px; align-items: center; }
+  .check input { width: 20px; height: 20px; }
+  .row { display: flex; gap: 10px; margin-top: 20px; }
+  button { font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 8px; border: 1px solid #2445d8; background: #2445d8; color: #fff; }
+  button[type=button] { background: #fff; color: #2445d8; }
+  button:disabled { background: #e3e6ec; border-color: #e3e6ec; color: #5a6170; }
+  ul { padding: 0; margin: 20px 0 0; list-style: none; }
+  li { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-top: 1px solid #dde1e8; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Invite teammates</h1>
+  <p>They get an email with a link to join.</p>
+  <form id="form">
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="off">
+    <label for="role">Role</label>
+    <select id="role"><option>Member</option><option>Admin</option><option>Viewer</option></select>
+    <label class="check"><input id="note" type="checkbox"> Send a welcome note</label>
+    <div class="row"><button type="button" id="add">Add</button><button id="send" disabled>Send invites</button></div>
+  </form>
+  <ul id="list" aria-label="Recipients" hidden></ul>
+  <div role="status" id="status"></div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const refresh = () => { $("send").disabled = !$("list").children.length; $("list").hidden = !$("list").children.length; };
+  $("add").onclick = () => {
+    const email = $("email").value.trim();
+    if (!email.includes("@")) { $("status").textContent = "Enter an email address."; return; }
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = `${email}, ${$("role").value}`;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.onclick = () => { li.remove(); refresh(); };
+    li.append(text, remove);
+    $("list").append(li);
+    $("email").value = "";
+    $("status").textContent = "";
+    refresh();
+  };
+  $("form").onsubmit = (e) => {
+    e.preventDefault();
+    const n = $("list").children.length;
+    if (!n) return;
+    $("list").replaceChildren();
+    refresh();
+    $("status").textContent = `${n} ${n === 1 ? "invite" : "invites"} sent.`;
+  };
+</script>
+</body>
+</html>
