@@ -1076,6 +1076,7 @@ export class ReflectSession {
     } finally {
       if (screens.length) await d.restoreSize();
     }
+    if (screens.length) await d.settle(d.mark());
     // The answer lists problems, not the page, so it is not a reading of it.
     const told = this.told;
     const tree = await this.capture({});

@@ -773,6 +773,9 @@ export class PageDriver {
     await Promise.all([...persona(), ...[...this.foreign].flatMap((sid) => persona(sid).map((p) => p.catch(() => {}))), this.t.send(method, metrics)]);
     this.device = device;
     this.adrift = false;
+    // The page hears of its new size with the next frame it draws, which on a
+    // busy machine is later than the answer. One that draws none is not waited for.
+    await this.evaluate("new Promise((r) => { setTimeout(r, 1000); requestAnimationFrame(() => requestAnimationFrame(() => r())); })").catch(() => {});
   }
 
   /** Touch instead of a mouse (so no hover), and the browser name that goes with it. */

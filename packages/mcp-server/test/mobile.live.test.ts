@@ -4,7 +4,13 @@ import { live, type Live } from "./live.js";
 
 let l: Live;
 const pages: Record<string, string> = { "/pay": `<meta name=viewport content="width=device-width"><button style="width:200px;height:44px" onclick="rec('hit')">Pay now</button>` };
-beforeAll(async () => void (l = await live({}, pages)), 40_000);
+/** Does this machine have a mouse? A build server has none, and its desktop pages know. */
+let mouse: boolean;
+beforeAll(async () => {
+  l = await live({}, pages);
+  await l.open("<p>Page</p>");
+  mouse = await page<boolean>('matchMedia("(hover:hover)").matches');
+}, 40_000);
 afterAll(() => l?.stop());
 const T = 30_000;
 const TAG = `<meta name=viewport content="width=device-width,initial-scale=1">`;
@@ -26,7 +32,7 @@ describe("a phone", () => {
   it("has touch, no hover, dense pixels and its own name, and leaves nothing behind", async () => {
     await l.open(css + `<p>Page</p><script>const seen = []; const look = () => seen.push(${FACTS}); addEventListener("resize", look)</script>`);
     const before = await page(FACTS);
-    expect(before).toMatchObject({ hover: true, coarse: false, touch: 0, android: false });
+    expect(before).toMatchObject({ hover: mouse, coarse: false, touch: 0, android: false });
     await l.session.check({ mobile: true });
     const seen = await page<Record<string, unknown>[]>("seen");
     expect(seen).toContainEqual({ hover: false, coarse: true, dpr: 3, w: 390, h: 844, touch: 5, android: true, mobile: true, turned: "portrait-primary" });
@@ -44,7 +50,7 @@ describe("a phone", () => {
     expect(await page(`"ontouchstart" in window && ${FACTS}.mobile`)).toBe(true);
     expect(Buffer.from(await l.session.screenshot(), "base64").readUInt32BE(16), "a picture no larger than the page").toBe(390);
     await l.session.resize(1280, undefined, undefined);
-    expect(await page(FACTS)).toMatchObject({ hover: true, coarse: false, touch: 0, w: 1280, android: false });
+    expect(await page(FACTS)).toMatchObject({ hover: mouse, coarse: false, touch: 0, w: 1280, android: false });
   }, T);
   it("shows and presses what is in a frame from another site", async () => {
     const ir = async () => {
@@ -65,7 +71,7 @@ describe("a phone", () => {
     await l.session.check({ mobile: true });
     expect(await inFrame()).toMatchObject({ w: 296, hover: false, touch: 5, android: true });
     await l.session.resize(1280, undefined, undefined);
-    expect(await inFrame()).toMatchObject({ w: 296, hover: true, touch: 0, android: false });
+    expect(await inFrame()).toMatchObject({ w: 296, hover: mouse, touch: 0, android: false });
   }, T);
   it("is photographed where it is, with its bars, and not scrolled", async () => {
     await l.open(css + TALL);
@@ -84,7 +90,7 @@ describe("a phone", () => {
       await s.session.snapshot({});
       const t = (await s.browser.acquire()).list()[0]!.transport;
       const now = await t.send<{ result: { value: unknown } }>("Runtime.evaluate", { expression: FACTS, returnByValue: true });
-      expect(now.result.value).toMatchObject({ w: 1280, hover: true, touch: 0, dpr: 1, android: false });
+      expect(now.result.value).toMatchObject({ w: 1280, hover: mouse, touch: 0, dpr: 1, android: false });
     } finally {
       await s.stop();
     }
@@ -94,6 +100,18 @@ describe("a phone", () => {
     expect(r.note).toBe("the page went to another address while its sizes were tried, so what is said of 360, 390px is about that one; it is still there");
     const back = await check(`<script>addEventListener("resize", () => history.replaceState(null, "", innerWidth < 700 ? "#/m" : "#/d")); history.replaceState(null, "", "#/d")</script><p>Page</p>`, { mobile: true });
     expect(back.note).toBe("the page went to another address while its sizes were tried, so what is said of 360, 390px is about that one");
+  }, T);
+  it("is there for the page too by the time it is looked at", async () => {
+    await l.open(css + `<p>Page</p><script>let size = 1280; addEventListener("resize", () => size = innerWidth)</script>`);
+    const d = await (l.session as unknown as { page(): Promise<{ resize(s: object): Promise<void> }> }).page();
+    const heard: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      // Busy when the news comes, as on a slow machine.
+      await page("for (const t = performance.now(); performance.now() - t < 120; );");
+      await d.resize(i % 2 ? { width: 1280, height: 900 } : { width: 390, height: 844, device: "phone" });
+      heard.push(await page<number>("size"));
+    }
+    expect(heard).toEqual(Array.from({ length: 12 }, (_, i) => (i % 2 ? 1280 : 390)));
   }, T);
   it("still takes clicks and typing", async () => {
     const ir = await l.open(css + `<button onclick="rec('hit')">Go</button><input aria-label=Name onchange="rec(this.value)">`);
