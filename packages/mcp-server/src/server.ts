@@ -111,9 +111,15 @@ export function buildServer(session: ReflectSession): McpServer {
   server.tool(
     "check_ui",
     "Find visual bugs without a screenshot: sideways scrolling, cut-off, overflowing, covered, overlapping or tiny text, covered, overlapping, misaligned, invisible or unreachable controls, " +
-      "low contrast, broken or squashed images, small targets, unnamed controls. Give `widths` such as [375, 768, 1280] to test responsive layouts.",
-    { widths: z.array(z.number().int().min(200).max(4000)).max(6).optional() },
-    (args) => run(async () => json(await session.check(args.widths))),
+      "low contrast, broken or squashed images, small targets, unnamed controls. `mobile` checks phones, a phone on its side, a tablet and the desktop, " +
+      "with touch and no hover; or name `widths` such as [375, 1280]. With several sizes, `changes` lists the controls only some of them show: " +
+      "one that goes on a phone and is in no menu there is lost.",
+    {
+      widths: z.array(z.number().int().min(200).max(4000)).max(6).optional(),
+      mobile: z.boolean().optional(),
+      touchTarget: z.number().int().min(24).max(100).optional().describe("also report touch targets under this many px, such as 44"),
+    },
+    (args) => run(async () => json(await session.check(args))),
   );
 
   server.tool(
@@ -133,7 +139,7 @@ export function buildServer(session: ReflectSession): McpServer {
 
   server.tool(
     "browser",
-    "back, forward, reload; tabs (list), select_tab and close_tab with `n`; resize with width, height or dark; " +
+    "back, forward, reload; tabs (list), select_tab and close_tab with `n`; resize with width, height or dark (under 768 wide it is a phone; reload for sites that choose their layout on load); " +
       "problems (console errors, failed requests and downloads so far); screenshot (of `id`, or the window) for what text cannot show.",
     {
       op: z.enum(["back", "forward", "reload", "tabs", "select_tab", "close_tab", "resize", "problems", "screenshot"]),

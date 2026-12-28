@@ -344,7 +344,7 @@ missing labels."*
 | `get_ui_snapshot` | `{ url?, spatial? }` | Reading a page, opening `url` first if given |
 | `act` | `{ id, action, text?, to?, files?, dialog? }` | One action; returns what changed |
 | `run_steps` | `{ steps, waitMs? }` | Several actions and checks in one call |
-| `check_ui` | `{ widths? }` | Visual bugs, optionally at several screen widths |
+| `check_ui` | `{ mobile?, widths?, touchTarget? }` | Visual bugs, optionally on phones, a tablet or any widths, and what changes between them |
 | `describe_element` | `{ id }` | Full text, HTML and source component of one node |
 | `get_ui_diff` | `{ since, spatial? }` | What changed for reasons other than your own action |
 | `browser` | `{ op, … }` | History, tabs, size, dark mode, console problems, screenshot |

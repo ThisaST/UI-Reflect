@@ -92,7 +92,7 @@ describe("check_ui", () => {
   }, T);
   it("reports which widths are broken and puts the size back", async () => {
     await l.open(`${css}<meta name=viewport content="width=device-width"><p id=w>x</p><div style="width:600px;background:#eee">Fixed width card</div><script>w.textContent=innerWidth</script>`);
-    const { issues } = await l.session.check([375, 1280]);
+    const { issues } = await l.session.check({ widths: [375, 1280] });
     expect(issues).toMatch(/^at 375px: page scrolls sideways/m);
     expect(issues).not.toMatch(/1280/);
   }, T);
