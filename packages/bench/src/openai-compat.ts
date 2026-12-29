@@ -21,6 +21,7 @@
 
 import { measureTokens } from "@ui-reflect/schema";
 import { BudgetGuard, costUsd } from "./budget.js";
+import { userMessage } from "./task-runner.js";
 import type { AgentModel, ModelRequest, ModelStep } from "./task-runner.js";
 
 export interface OpenAICompatOptions {
@@ -99,13 +100,7 @@ export class OpenAICompatModel implements AgentModel {
   }
 
   async step(request: ModelRequest): Promise<ModelStep> {
-    const user = [
-      ...(request.history.length > 0 ? ["=== PREVIOUS STEPS ===", ...request.history, ""] : []),
-      "=== CURRENT PAGE PERCEPTION ===",
-      request.perception,
-      "",
-      "Your next action:",
-    ].join("\n");
+    const user = userMessage(request);
 
     const perceptionTok = measureTokens(request.perception, "o200k_base");
     const localPromptTok = measureTokens(request.system + user, "o200k_base"); // `user` has the perception in it

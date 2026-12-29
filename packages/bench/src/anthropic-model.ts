@@ -40,7 +40,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { measureTokens } from "@ui-reflect/schema";
 import { BudgetGuard, costUsd } from "./budget.js";
-import type { AgentModel, ModelRequest, ModelStep } from "./task-runner.js";
+import { userMessage, type AgentModel, type ModelRequest, type ModelStep } from "./task-runner.js";
 
 export type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -114,13 +114,7 @@ export class AnthropicModel implements AgentModel {
   }
 
   async step(request: ModelRequest): Promise<ModelStep> {
-    const user = [
-      ...(request.history.length > 0 ? ["=== PREVIOUS STEPS ===", ...request.history, ""] : []),
-      "=== CURRENT PAGE PERCEPTION ===",
-      request.perception,
-      "",
-      "Your next action:",
-    ].join("\n");
+    const user = userMessage(request);
 
     const perceptionLocal = measureTokens(request.perception, "o200k_base");
     const promptLocal = measureTokens(request.system + "\n" + user, "o200k_base");
