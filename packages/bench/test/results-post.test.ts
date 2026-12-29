@@ -138,7 +138,29 @@ describe("the results post", () => {
     expect(page).toContain(`on the other ${same.length} tasks it is ${less(same)}`);
   });
 
-  it("names the size of the task set that is ready", () => {
-    says(`(${(JSON.parse(read("packages/bench/tasks/sweep-tasks.json")) as unknown[]).length}, held out: only a trial of the first 20 has run)`);
+  it("gives the 427-task sweep as recorded, everywhere it is quoted", () => {
+    const rows = report("sweep-sonnet-5-6/task-success.csv").split("\n").slice(1).filter(Boolean).map((l) => l.split(","));
+    const arm = (x: string): string[][] => rows.filter((r) => r[1] === x).sort((p, q) => (p[0]! < q[0]! ? -1 : 1));
+    const [a, b] = [arm("A"), arm("B")];
+    const tasks = JSON.parse(read("packages/bench/tasks/sweep-tasks.json")) as unknown[];
+    expect([a.length, b.length]).toEqual([tasks.length, tasks.length]);
+    expect(a.map((r) => r[0])).toEqual(b.map((r) => r[0]));
+    const sum = (rs: string[][], col: number): number => rs.reduce((s, r) => s + Number(r[col]), 0);
+    const ok = (rs: string[][]): number => rs.filter((r) => r[2] === "true").length;
+    const diff = (keep: (id: string) => boolean): ReturnType<typeof pairedDifference> =>
+      pairedDifference(a.flatMap((r, i) => (keep(r[0]!) ? [{ a: r[2] === "true", b: b[i]![2] === "true" }] : [])));
+    const d = diff(() => true);
+    says(`| Solved | ${ok(a)}/${a.length} | ${ok(b)}/${b.length} | ${d.diff.toFixed(1)} points (95% interval −${Math.abs(d.low * 100).toFixed(1)} to +${(d.high * 100).toFixed(1)}) |`,
+      `| Page tokens | ${num(sum(a, 4))} | ${num(sum(b, 4))} | ${pct(pctReduction(sum(b, 4), sum(a, 4)))} fewer |`,
+      `| $${sum(a, 8).toFixed(2)} | $${sum(b, 8).toFixed(2)} | ${pct(pctReduction(sum(b, 8), sum(a, 8)))} less |`,
+      `| Steps | ${num(sum(a, 3))} | ${num(sum(b, 3))} | ${pct(pctReduction(sum(b, 3), sum(a, 3)))} more |`,
+      `| Time | ${num(Math.round(sum(a, 7) / 1000))} s | ${num(Math.round(sum(b, 7) / 1000))} s | ${pct(pctReduction(sum(b, 7), sum(a, 7)))} more |`);
+    // The tasks of the earlier trials, left out.
+    const tried = new Set(sweep("trial-opus-5-6-short").a.map((r) => r.taskId));
+    const fresh = (rs: string[][]): string[][] => rs.filter((r) => !tried.has(r[0]!));
+    says(`Without them it is ${ok(fresh(a))} against ${ok(fresh(b))} of ${fresh(a).length}`);
+    const f = diff((id) => !tried.has(id));
+    expect(f.low).toBeGreaterThan(-0.03);
+    expect(report("held-out-result.md").replace(/\s+/g, " ")).toContain(`−${Math.abs(f.diff * 100).toFixed(1)} points (−${Math.abs(f.low * 100).toFixed(1)} to +${(f.high * 100).toFixed(1)})`);
   });
 });

@@ -10,6 +10,9 @@ ARIA snapshot at the median of 18 live pages**, 46% with every list and text in
 full — while still being able to click, type, and submit. What we measured,
 including where it loses: [`docs/results-post.md`](docs/results-post.md).
 
+On 427 easy tasks, Claude Sonnet 5.6 succeeded as often with it as with Playwright's snapshot (425 each),
+at 74% lower cost but 22% more time ([result and limits](packages/bench/report/held-out-result.md)).
+
 Prose is layered: `bare` (default) ships every text, each clipped after 200
 characters (`describe_element` returns the whole text); `outline`
 defers article text behind ` +<n>c #id` markers that `describe_element` expands.
@@ -44,7 +47,7 @@ success, we publish the negative result and pivot.
 | [`@ui-reflect/schema`](packages/schema) | ✅ | Node types, compact JSON + text serializers, diff, token accounting, A2UI export |
 | [`@ui-reflect/reflect-web`](packages/reflect-web) | ✅ | CDP reflector + pruning pipeline; verified on live pages |
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
-| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **above the 30% gate**: 50.5% median vs real ARIA on agent snapshots, 46.3% with lists expanded, 45.7% with nothing clipped, N=18 pages, re-measured 2026-12-26; 50-task success sweep on Claude Opus 5.5 after fixes: A 50/50 vs B 47/50 (same tasks that informed the fixes; held-out set still needed) |
+| [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **above the 30% gate**: 50.5% median vs real ARIA on agent snapshots, 46.3% with lists expanded, 45.7% with nothing clipped, N=18 pages, re-measured 2026-12-26; task success **within 3 points** on 427 tasks with Claude Sonnet 5.6: 425 vs 425, 95% CI [−1.1, +1.1] ([held-out result](packages/bench/report/held-out-result.md)) |
 
 **Over 440 tests** across the workspace, many against real Chrome. **The token half of the go/no-go is
 above the gate, also at equal information.** Re-measured 2026-12-26 on
@@ -66,7 +69,7 @@ shorter than ours (ours is 9.0% longer as served, 21.2% with lists open), and St
 Until 2026-12-26 it was 31.4%, and 25.4% with lists expanded. The text now says each
 thing once: no words repeated under a name, no lines for bold text or empty wrappers,
 no handle on what cannot be clicked. Texts are clipped at 200 characters instead of 80,
-which keeps 96% of the visible words instead of 77%. The task sweeps below used the older format.
+which keeps 96% of the visible words instead of 77%. The 50-task sweeps below used the older format, the 427-task one the new.
 
 The earlier 40.8% headline measured our snapshot without the `#id` handles an
 agent needs to act, so it overstated the saving. The spread stays wide: about
@@ -168,9 +171,9 @@ real API budgets.
 - ✅ **P1** — schema expresses diverse pages at ≤25 tokens/node (fixtures avg ~22)
 - ✅ **P2** — reflector runs on live pages (example.com, HN, Wikipedia) without crashing
 - ✅ **P3** — an MCP client drives a live page using only the IR tools (snapshot → act → diff)
-- 🟡 **P4 (GO/NO-GO)** — token half **above the gate**: 50.5% median vs real ARIA for `get_ui_snapshot` as served, 46.3% with every folded list expanded; 53.2% for `outline` (N=18 live pages, re-measured 2026-12-26; the old 40.8% left out the `#id` handles); per-task in the sweeps agents saw ~75% fewer perception tokens, on a different page mix; 50-task success sweeps on **Claude Opus 5.5** (agent and judge, effort medium): run 1 A 45/50 vs B 46/50 (Δ −2.0 pts, CI [−12.5, +8.1]; [report](packages/bench/report/claude-opus-5-5/task-success.md)); after fixing the three issues run 1 exposed, run 2 **A 50/50 vs B 47/50** (Δ +6.0 pts, paired 95% CI [−1.3, +16.2], McNemar p=0.25) at **−75.4% median perception tokens** and $4.64 vs $12.16 agent spend ([report](packages/bench/report/claude-opus-5-5-r2/task-success.md)). Run 2's interval clears the −3-point margin, but on the same 50 tasks whose failures shaped the fixes, so it is not yet a clean claim (see caveats). **`outline` mode** (Arm A only, 2026-12-17, with a `read <id>` action for held-back text): **50/50**, but total perception tokens over the sweep are the same as `bare` (1.018M vs 1.020M) and spend is $4.73 vs $4.64 ([report](packages/bench/report/claude-opus-5-5-outline/task-success.md)). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
-  **Decision (2026-12-27): go, as the owner's judgement, not because the gate was passed.** Task success within 3 points is still unproven: [`docs/go-no-go.md`](docs/go-no-go.md)
-- 🟡 **P5** — open-source publish: 0.1.0 is on npm since 2026-12-27; announcing it waits for P4 to hold at headline scale (negative results published too)
+- ✅ **P4 (GO/NO-GO)** — token half **above the gate**: 50.5% median vs real ARIA for `get_ui_snapshot` as served, 46.3% with every folded list expanded; 53.2% for `outline` (N=18 live pages, re-measured 2026-12-26; the old 40.8% left out the `#id` handles); per-task in the sweeps agents saw ~75% fewer perception tokens, on a different page mix; 50-task success sweeps on **Claude Opus 5.5** (agent and judge, effort medium): run 1 A 45/50 vs B 46/50 (Δ −2.0 pts, CI [−12.5, +8.1]; [report](packages/bench/report/claude-opus-5-5/task-success.md)); after fixing the three issues run 1 exposed, run 2 **A 50/50 vs B 47/50** (Δ +6.0 pts, paired 95% CI [−1.3, +16.2], McNemar p=0.25) at **−75.4% median perception tokens** and $4.64 vs $12.16 agent spend ([report](packages/bench/report/claude-opus-5-5-r2/task-success.md)). Run 2's interval clears the −3-point margin, but on the same 50 tasks whose failures shaped the fixes, so it is not yet a clean claim (see caveats). **`outline` mode** (Arm A only, 2026-12-17, with a `read <id>` action for held-back text): **50/50**, but total perception tokens over the sweep are the same as `bare` (1.018M vs 1.020M) and spend is $4.73 vs $4.64 ([report](packages/bench/report/claude-opus-5-5-outline/task-success.md)). Earlier pilot: N=10 on `minimax-m3` via Ollama, A 8/10 vs B 8/10
+  **Decision (2026-12-27): go**, at first as the owner's judgement. **The 427-task sweep of 2026-12-28 then met the rule for task success**: 425 vs 425, paired 95% CI [−1.1, +1.1], on Claude Sonnet 5.6 ([result](packages/bench/report/held-out-result.md), [`docs/go-no-go.md`](docs/go-no-go.md)). Still open: a second model family and harder tasks
+- 🟡 **P5** — open-source publish: 0.1.0 is on npm since 2026-12-27; P4 held on 427 tasks on 2026-12-28, so it can be announced (negative results published too)
 
 Caveats kept honest:
 
@@ -189,8 +192,16 @@ Caveats kept honest:
   the same 50 tasks: collapsed lists became expandable (Arm A's 3 format
   failures), empty-name role targets became legal (Arm B's 2), and the judge
   gained a FORM STATE section (`innerText` has no checkbox or input state). Both
-  arms got a fix, but Arm A's mattered more. A fresh task set is needed before
-  claiming "within 3 points".
+  arms got a fix, but Arm A's mattered more. The claim "within 3 points" rests on
+  the 427-task sweep, not on this run.
+- **The 427-task sweep has limits too.** The tasks are easy (both sides solve
+  99.5%), the sites are 12 public ones, and one model was both agent and judge.
+  20 of the tasks had been tried before; without them it is 405 vs 406 of 407,
+  95% CI [−1.4, +0.7]. Agents needed 23% more steps and 22% more time, because
+  folded lists have to be opened. The token saving is 81% against the snapshot
+  with references that Playwright's side read, 69% against the one without.
+- **Fixing bugs in code was not cheaper.** 20 of 20 fixed with each tool, cost
+  1.2% lower with an interval from 11.6% dearer to 15.9% cheaper.
 - **Collapsed lists are deferral, not equal information.** The default
   snapshot folds runs of >10 same-shape siblings into `…×N more #id` (agents
   expand it by acting on the id). On 9 of the 18 token-table pages that hides
@@ -224,7 +235,7 @@ Caveats kept honest:
   latest perception, a diff must travel with its baseline and costs 14% more.
   Neither change affects the single-snapshot figure: handles cost the
   same as before.
-- Two model families now (`minimax-m3` pilot, Claude Opus 5.5 at N=50).
+- Two model families so far (`minimax-m3` in a 10-task pilot, Claude Opus and Sonnet in the rest).
 
 ## License
 

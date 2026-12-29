@@ -86,6 +86,9 @@ export {
 export type { AnthropicModelOptions, ClaudeEffort, MessagesClient } from "./anthropic-model.js";
 export { AnthropicModel, ANTHROPIC_PRICE_TABLE, classifyError } from "./anthropic-model.js";
 
+export type { ClaudeCliModelOptions, CliReply, RunCli } from "./claude-cli-model.js";
+export { ClaudeCliModel } from "./claude-cli-model.js";
+
 export type { MakeModelOptions, ProviderName } from "./providers.js";
 export { makeModel, PROVIDERS } from "./providers.js";
 

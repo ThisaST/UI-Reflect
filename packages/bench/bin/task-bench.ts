@@ -6,6 +6,7 @@
  *
  * Costs REAL API usage. Needs the provider's key in the environment:
  * ANTHROPIC_API_KEY (--provider anthropic, Claude via the official SDK),
+ * none (--provider claude-cli: the machine's Claude login, counts against the plan),
  * OPENAI_API_KEY (--provider openai) or OLLAMA_API_KEY (default, Ollama cloud).
  * Metered providers (anthropic, openai) run under a hard --budget-usd cap. Arms are interleaved per task (A,B per task, not all-A then all-B)
  * so live-site drift doesn't bias one arm.
@@ -31,7 +32,7 @@
  * does not rewrite relative .ts imports — same convention as token-table.ts).
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectCDP } from "@ui-reflect/reflect-web/node";
@@ -86,6 +87,7 @@ async function main(): Promise<void> {
     openai: "OPENAI_API_KEY",
     anthropic: "ANTHROPIC_API_KEY",
     ollama: "OLLAMA_API_KEY",
+    "claude-cli": undefined, // the machine's Claude login
     compat: undefined, // named by --key-env
   };
   for (const keyEnv of [
@@ -101,6 +103,7 @@ async function main(): Promise<void> {
   const defaults: Partial<Record<ProviderName, [string, string]>> = {
     openai: ["gpt-4o-mini", "gpt-4o-mini"],
     anthropic: ["claude-opus-5-5", "claude-opus-5-5"],
+    "claude-cli": ["claude-sonnet-5-6", "claude-sonnet-5-6"],
     ollama: ["minimax-m3", "gpt-oss:120b"],
   };
   const modelId = flag("--model") ?? defaults[provider]?.[0];
@@ -147,7 +150,7 @@ async function main(): Promise<void> {
   const judgeModel = makeModel(judgeProvider, judgeId, {
     budget,
     effort,
-    ...(judgeProvider === "anthropic" ? {} : { maxTokens: 4096 }),
+    ...(judgeProvider === "anthropic" || judgeProvider === "claude-cli" ? {} : { maxTokens: 4096 }),
     ...(judgePrice ? { price: judgePrice } : {}),
     ...(judgeUrl ? { baseUrl: judgeUrl } : {}),
     ...(judgeKey ? { keyEnv: judgeKey } : {}),
@@ -195,7 +198,11 @@ async function main(): Promise<void> {
       throw new Error(`${setupPath} was made with other settings:\n  ${before}\nUse another --out.`);
     }
   }
-  writeFileSync(setupPath, JSON.stringify(setup) + "\n");
+  // Shards share this file. Renaming puts it there in one go, so that one that
+  // starts at the same moment never reads it half-written.
+  const setupTmp = `${setupPath}.${process.pid}`;
+  writeFileSync(setupTmp, JSON.stringify(setup) + "\n");
+  renameSync(setupTmp, setupPath);
 
   const results: TaskResult[] = [];
   const t0 = Date.now();
@@ -299,6 +306,8 @@ async function main(): Promise<void> {
     notes: [
       provider === "anthropic"
         ? `provider: Anthropic Messages API (metered; effort=${effort}; adaptive thinking; no refusal fallback, so one model per arm). Perception tokens are the o200k-proportional share of Claude's billed input`
+        : provider === "claude-cli"
+          ? `provider: ${provider}, one \`claude -p\` call per step on a Claude plan (effort=${effort}, no tools, own system prompt; Claude Code adds about 500 tokens to each prompt in both arms). USD is the list price, not a bill`
         : provider === "ollama"
           ? "provider: Ollama cloud (subscription billing — USD column is 0; token counts are the cost signal)"
           : `provider: ${provider}${flag("--base-url") ? ` (${flag("--base-url")})` : ""}`,

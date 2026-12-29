@@ -10,18 +10,19 @@
 
 import { AnthropicModel, type ClaudeEffort } from "./anthropic-model.js";
 import type { BudgetGuard } from "./budget.js";
+import { ClaudeCliModel } from "./claude-cli-model.js";
 import { OllamaModel } from "./ollama-model.js";
 import { OpenAICompatModel } from "./openai-compat.js";
 import { OpenAIModel } from "./openai-model.js";
 import type { AgentModel } from "./task-runner.js";
 
-export const PROVIDERS = ["ollama", "openai", "anthropic", "compat"] as const;
+export const PROVIDERS = ["ollama", "openai", "anthropic", "claude-cli", "compat"] as const;
 export type ProviderName = (typeof PROVIDERS)[number];
 
 export interface MakeModelOptions {
   budget: BudgetGuard;
   price?: { input: number; output: number };
-  /** anthropic only */
+  /** anthropic and claude-cli only */
   effort?: ClaudeEffort;
   /** completion cap, reasoning included */
   maxTokens?: number;
@@ -41,6 +42,8 @@ export function makeModel(provider: ProviderName, id: string, o: MakeModelOption
   switch (provider) {
     case "anthropic":
       return new AnthropicModel(id, { ...common, budget: o.budget, ...(o.effort ? { effort: o.effort } : {}) });
+    case "claude-cli": // the machine's Claude login; the budget counts list prices
+      return new ClaudeCliModel(id, { budget: o.budget, ...(o.effort ? { effort: o.effort } : {}), ...(o.price ? { pricePerMTokens: o.price } : {}) });
     case "openai":
       return new OpenAIModel(id, { ...common, budget: o.budget });
     case "ollama":

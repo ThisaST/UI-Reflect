@@ -5,10 +5,13 @@ The numbers are explained in [the results post](results-post.md).*
 
 **Decision: go.** ☑ go ☐ no-go ☐ the large sweep first. Date: 2026-12-27.
 
-This is the project owner's judgement. **It does not mean the gate was passed.** Only criterion 1
-below is met: success within 3 points is not proven, and adoption has not started. The large sweep
-was not run before deciding. Until a held-out sweep settles it, the wording for task success is
-"no difference detected", not "within 3 points".
+This was the project owner's judgement, made before the large sweep had run.
+
+**Update, 2026-12-28: the sweep has run and the result is "go" by the rule [below](#what-would-decide-it).**
+Claude Sonnet 5.6 solved 425 of 427 tasks with each format, and the 95% interval of the difference is −1.1 to
++1.1 points. So criterion 2 is met for this model and these easy tasks
+([result and limits](../packages/bench/report/held-out-result.md)). By the same rule, a second model family is
+next. Criterion 3, adoption, has not started.
 
 The rest of this page is the summary the decision was made on, unchanged.
 

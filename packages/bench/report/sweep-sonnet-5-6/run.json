@@ -1,0 +1,1 @@
+{"provider":"claude-cli","model":"claude-sonnet-5-6","judgeProvider":"claude-cli","judge":"claude-sonnet-5-6","effort":"medium","maxSteps":15,"settleMs":800,"textMode":"bare","aria":"ai","tasks":"sweep-tasks.json"}

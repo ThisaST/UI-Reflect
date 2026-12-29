@@ -72,6 +72,17 @@ export interface ModelRequest {
   history: string[];
 }
 
+/** The user message of one step: the same words for every provider. */
+export function userMessage(request: ModelRequest): string {
+  return [
+    ...(request.history.length > 0 ? ["=== PREVIOUS STEPS ===", ...request.history, ""] : []),
+    "=== CURRENT PAGE PERCEPTION ===",
+    request.perception,
+    "",
+    "Your next action:",
+  ].join("\n");
+}
+
 /**
  * The model abstraction. The real implementation wraps a provider API (see
  * ollama-model.ts); unit tests use {@link MockModel}. `pricePerMTokens` lets the
@@ -408,7 +419,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  * (one lost browser once turned 21 later episodes into bogus failures).
  */
 const HARNESS_LOST_RE =
-  /WebSocket is not open|Target (page, context or browser )?(has been )?closed|browser has disconnected|Connection error|fetch failed|ECONNRESET|socket hang up/i;
+  /harness lost|WebSocket is not open|Target (page, context or browser )?(has been )?closed|browser has disconnected|Connection error|fetch failed|ECONNRESET|socket hang up/i;
 
 function assertHarnessAlive(text: string): void {
   if (HARNESS_LOST_RE.test(text)) throw new Error(`harness lost: ${text.slice(0, 200)}`);
@@ -592,6 +603,7 @@ export async function runTask(task: Task, arm: ArmId, deps: RunTaskDeps): Promis
     judged = await deps.judge(task, evidence, judgePage);
   } catch (err) {
     if (err instanceof Error && SWEEP_STOP_RE.test(err.message)) throw err;
+    assertHarnessAlive(errMessage(err)); // no grade is not a failed task
     judged = { success: false, rationale: `judge error: ${errMessage(err)}` };
   }
   transcript.push(`JUDGE: ${judged.success ? "SUCCESS" : "FAILURE"} — ${judged.rationale}`);
