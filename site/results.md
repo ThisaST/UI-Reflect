@@ -6,8 +6,8 @@ description: Measured token savings and task success of UI-Reflect against other
 
 Page text is measured against Playwright's ARIA snapshot, which many agent tools use.
 
-**In short:** the text is about half as long at the median. Whether agents succeed equally often with it
-is likely but **not proven**: no difference was detected, on too few tasks to rule out a small one.
+**In short:** the text is about half as long at the median. On 427 easy tasks one model succeeded equally
+often with it, at 74% lower cost, but took 22% longer.
 
 ## One page
 
@@ -35,6 +35,25 @@ take room. The [demo form](https://reflector.thisara.me/demo.html){target="_blan
 tokens with ids, against 112 for an ARIA snapshot without any.
 
 ## Whole tasks
+
+Claude Sonnet 5.6 did 427 tasks on 12 public sites with each format on 28 December 2026, by rules fixed
+before the run.
+
+| | UI-Reflect | ARIA snapshot | Difference |
+|---|---:|---:|---|
+| Solved | 425 of 427 | 425 of 427 | 0.0 points (95% interval −1.1 to +1.1) |
+| Page tokens | 4.5 million | 23.8 million | 81% fewer |
+| Agent's cost at list price | $13.10 | $51.01 | 74% less |
+| Time | 6,366 s | 5,225 s | 22% **more** |
+
+- It takes longer because long lists are folded and the agent sometimes has to open one.
+- The tasks are easy, and one model was both agent and judge. Harder tasks may separate the two.
+- Playwright's side read its snapshot with element references. Against the one without, it is 69% fewer tokens.
+- The cost is without prompt caching. For fixing bugs in code we found no clear difference in cost.
+
+[The whole result and its limits](https://github.com/ThisaST/UI-Reflect/blob/main/packages/bench/report/held-out-result.md)
+
+### Earlier runs, 50 tasks
 
 Claude Opus 5.5 did 50 tasks on live sites with each format.
 

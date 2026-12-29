@@ -14,9 +14,8 @@ two conditions before we began:
 
 **Where that stands.** The first holds: over 50 whole tasks (64.2% fewer), and since we
 shortened the format on 2026-12-26 also on single pages, for the snapshot an agent
-receives (50.5% at the median) and with every list open (46.3%). The second is not
-proven. Our largest sweep has 50 tasks, and that is too few to show it. It also ran
-with the older, longer format.
+receives (50.5% at the median) and with every list open (46.3%). The second holds for one
+model on 427 easy tasks: 425 solved with each format. It cost 22% more time.
 
 ## One page, one snapshot
 
@@ -93,7 +92,30 @@ page text only: we have not run tasks against either.
   but over 50 tasks it used as many tokens as the normal mode, because the agent
   then asks for the text.
 
-## Whole tasks
+## Whole tasks: 427 of them
+
+On 2026-12-28 Claude Sonnet 5.6 did 427 tasks with each format, by [rules fixed before the
+run](../packages/bench/report/held-out-protocol.md) and with the shorter format.
+
+| | UI-Reflect | ARIA snapshot | Difference |
+|---|---:|---:|---|
+| Solved | 425/427 | 425/427 | 0.0 points (95% interval −1.1 to +1.1) |
+| Page tokens | 4,478,347 | 23,810,702 | 81.2% fewer |
+| Agent's cost at list price | $13.10 | $51.01 | 74.3% less |
+| Steps | 1,293 | 1,049 | 23.3% more |
+| Time | 6,366 s | 5,225 s | 21.8% more |
+
+- **It is slower.** Long lists are folded, so the agent sometimes has to open one first.
+- **The tasks are easy.** Both sides solve 99.5% of them. Harder ones may separate the two.
+- Playwright's side read its snapshot with element references. Against the shorter one without
+  them the saving is 69%.
+- 20 of the tasks had been tried before. Without them it is 405 against 406 of 407.
+- The cost is without prompt caching. When Claude Code fixed bugs in an app, there was no clear
+  difference in cost.
+
+[The whole result](../packages/bench/report/held-out-result.md), with the tasks that failed.
+
+## The earlier runs, 50 tasks
 
 Claude Opus 5.5 did 50 tasks on live sites with each format. The same model was the
 judge, and saw the final page in one neutral form, so that it could not tell the
@@ -109,8 +131,8 @@ the first link with a given name, and that page has two with the same name. The 
 Playwright's own element references, which reach the second. These runs came before that.
 
 **Run 2 is not a fair test of the success condition.** We read run 1's failures, fixed
-what caused them on both sides, and ran the same 50 tasks again. It needs tasks we have
-not seen.
+what caused them on both sides, and ran the same 50 tasks again. That is why the 427 tasks
+above are other ones.
 
 In run 2 all page text together came to 1.02 million tokens against 2.85 million,
 **64.2% fewer**, and the agent's bill to $4.64 against $12.16. The task in the middle
@@ -125,10 +147,9 @@ points. It shows that the harness works and nothing about which format is better
 
 ## What we do not know
 
-- Whether success is within 3 points. That takes 400 to 800 new tasks. The task set
-  (427, held out: only a trial of the first 20 has run) and the harness are ready; the run has not been paid for.
+- Whether success stays equal on harder and longer tasks, behind logins or in large web apps.
 - Whether it holds for other model families. The only other one so far is the pilot.
-- Whether agents work as well with the shorter format. In a trial of 20 new tasks with Claude Opus 5.6
+- Whether it holds for larger Claude models. In a trial of 20 tasks with Claude Opus 5.6
   they passed 20 of 20 with it and 19 of 20 with Playwright's, for 67.5% fewer page tokens. That is
   far too few tasks to tell the two apart.
 
