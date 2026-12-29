@@ -101,5 +101,5 @@ All settings are in the [settings reference](/reference/settings).
 Still stuck? [Open an issue](https://github.com/ThisaST/UI-Reflect/issues).
 
 ::: info Early release
-This is version 0.1.0. It is tested on macOS and Linux; nobody has tried it on Windows yet.
+UI-Reflect is still before 1.0, so details may change. It is tested on macOS and Linux; nobody has tried it on Windows yet.
 :::
