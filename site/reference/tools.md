@@ -122,4 +122,4 @@ is a full snapshot. The last 10 versions are kept.
 | `select_tab` `close_tab` | `n` | Number of the tab in the list |
 | `resize` | `width?` `height?` `dark?` | Window size (200 to 4000), dark mode. A `width` under 768 is a phone with touch; `width: 768` with `height: 1024` is a tablet |
 | `problems` | | Console errors, failed requests and downloads so far |
-| `screenshot` | `id?` | One element, or the window |
+| `screenshot` | `id?` | One element, or the window. One pixel per CSS pixel, also on a dense display: about 1,430 tokens for a 1280 × 860 window on current Claude models, about 430 for a 390 × 844 phone |
