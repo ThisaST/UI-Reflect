@@ -801,9 +801,13 @@ export class PageDriver {
     return r.result?.objectId;
   }
 
-  /** A picture of the visible page, or of one element, as base64 PNG. */
+  /**
+   * A picture of the visible page, or of one element, as base64 PNG. One pixel
+   * for each point of the window, also on a dense display: a model pays by the
+   * pixel, and twice as many each way cost it three to four times as much.
+   */
   async screenshot(encoded: number | undefined, label: string): Promise<string> {
-    let clip: Record<string, number> | undefined;
+    let box: { x: number; y: number; w: number; h: number } | undefined;
     if (encoded !== undefined) {
       const target = await this.resolve(encoded, label);
       const { value: b } = await this.call<{ x: number; y: number; w: number; h: number; iw: number; ih: number }>(
@@ -812,14 +816,23 @@ export class PageDriver {
           await new Promise((r) => setTimeout(r, 50)); const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, iw: innerWidth, ih: innerHeight }; }`,
       );
       if (!b.w || !b.h) throw new ActionError(`${label} has no visible box to take a picture of`);
-      const inner = { w: b.iw, h: b.ih };
-      const at = target.frame.parent ? await this.frames.toPage(target.frame, b.x, b.y, inner) : b;
-      // The clip counts from the top of the document, not of the window.
-      const m = await this.t.send<{ cssVisualViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics");
+      const at = target.frame.parent ? await this.frames.toPage(target.frame, b.x, b.y, { w: b.iw, h: b.ih }) : b;
       const pad = 8;
-      clip = { x: Math.max(0, at.x + m.cssVisualViewport.pageX - pad), y: Math.max(0, at.y + m.cssVisualViewport.pageY - pad), width: b.w + 2 * pad, height: Math.min(b.h + 2 * pad, 2000), scale: 1 };
+      box = { x: at.x - pad, y: at.y - pad, w: b.w + 2 * pad, h: Math.min(b.h + 2 * pad, 2000) };
     }
-    const { data } = await this.t.send<{ data: string }>("Page.captureScreenshot", { format: "png", ...(clip ? { clip, captureBeyondViewport: true } : {}) });
+    const { cssVisualViewport: v } = await this.t.send<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number; scale: number; zoom?: number } }>("Page.getLayoutMetrics");
+    // The browser's own zoom is part of the ratio, but not of the display.
+    const zoom = v.zoom ?? 1;
+    const density = ((await this.evaluate<number>("devicePixelRatio")) ?? zoom) / zoom;
+    // The clip counts from the top of the document, not of the window, and in zoomed pixels.
+    const clip = (x: number, y: number, w: number, h: number, scale: number) => ({ x: Math.max(0, x + v.pageX) * zoom, y: Math.max(0, y + v.pageY) * zoom, width: w * zoom, height: h * zoom, scale: scale / density });
+    const { data } = await this.t.send<{ data: string }>("Page.captureScreenshot", {
+      format: "png",
+      ...(box
+        ? { clip: clip(box.x, box.y, box.w, box.h, 1), captureBeyondViewport: true }
+        : // A phone shows a page that is too wide for it smaller; so does the picture.
+          density !== 1 && { clip: clip(0, 0, v.clientWidth, v.clientHeight, v.scale) }),
+    });
     return data;
   }
 
