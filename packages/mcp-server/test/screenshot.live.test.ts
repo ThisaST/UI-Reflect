@@ -10,7 +10,7 @@ const BODY = `<style>body{margin:0;background:#fff}</style><div style="height:15
   <button style="display:block;margin-left:100px;width:100px;height:40px;border:0;background:#f00" aria-label=Red></button>
   <div style="height:1500px"></div><footer style="position:fixed;left:0;right:0;bottom:0;height:30px;background:#00f"></footer>
   <script>const seen = []; for (const t of ["resize", "scroll"]) addEventListener(t, () => seen.push(t))</script>`;
-const RED = "255,0,0", BLUE = "0,0,255", WHITE = "255,255,255";
+const RED = "255,0,0", BLUE = "0,0,255", GREEN = "0,255,0", WHITE = "255,255,255";
 
 /** The size of a PNG and the colour at a point of it. */
 function decode(base64: string): { w: number; h: number; at(x: number, y: number): string } {
@@ -65,6 +65,16 @@ describe.each([1, 1.5, 2])("on a display with %s pixels per CSS pixel", (density
     // The button is at 1500 of the page, so at 300 of the window.
     expect([p.at(150, 320), p.at(150, 290), p.at(150, 350), p.at(500, 690), p.at(500, 660)]).toEqual([RED, WHITE, WHITE, BLUE, WHITE]);
     expect(await page(`${settle}.then(() => [seen.length, scrollY, devicePixelRatio])`)).toEqual([0, 1200, density]);
+  }, T);
+
+  it("a scrollbar that takes room is in the picture", async () => {
+    // Linux and Windows have these; a style makes them on a Mac too.
+    await l.open(TAG + `<style>::-webkit-scrollbar{width:15px;height:15px;background:#0f0}</style>` + BODY);
+    await l.session.resize(1000, 700, undefined);
+    expect(await page("[innerWidth, Math.round(visualViewport.width)]")).toEqual([1000, 985]);
+    const p = await picture();
+    expect([p.w, p.h]).toEqual([1000, 700]);
+    expect([p.at(992, 690), p.at(980, 690), p.at(980, 600)]).toEqual([GREEN, BLUE, WHITE]);
   }, T);
 
   it("one element is as large as the page says, with a little around it", async () => {

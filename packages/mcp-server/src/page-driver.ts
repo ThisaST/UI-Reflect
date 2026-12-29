@@ -823,15 +823,18 @@ export class PageDriver {
     const { cssVisualViewport: v } = await this.t.send<{ cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number; scale: number; zoom?: number } }>("Page.getLayoutMetrics");
     // The browser's own zoom is part of the ratio, but not of the display.
     const zoom = v.zoom ?? 1;
-    const density = ((await this.evaluate<number>("devicePixelRatio")) ?? zoom) / zoom;
+    const win = await this.evaluate<{ w: number; h: number; ratio: number }>("({ w: innerWidth, h: innerHeight, ratio: devicePixelRatio })");
+    const density = (win?.ratio ?? zoom) / zoom;
+    // The visual viewport leaves out scrollbars that take room; the window has them.
+    const { w, h } = win && v.scale === 1 ? win : { w: v.clientWidth, h: v.clientHeight };
     // The clip counts from the top of the document, not of the window, and in zoomed pixels.
-    const clip = (x: number, y: number, w: number, h: number, scale: number) => ({ x: Math.max(0, x + v.pageX) * zoom, y: Math.max(0, y + v.pageY) * zoom, width: w * zoom, height: h * zoom, scale: scale / density });
+    const clip = (x: number, y: number, width: number, height: number, scale: number) => ({ x: Math.max(0, x + v.pageX) * zoom, y: Math.max(0, y + v.pageY) * zoom, width: width * zoom, height: height * zoom, scale: scale / density });
     const { data } = await this.t.send<{ data: string }>("Page.captureScreenshot", {
       format: "png",
       ...(box
         ? { clip: clip(box.x, box.y, box.w, box.h, 1), captureBeyondViewport: true }
         : // A phone shows a page that is too wide for it smaller; so does the picture.
-          density !== 1 && { clip: clip(0, 0, v.clientWidth, v.clientHeight, v.scale) }),
+          density !== 1 && { clip: clip(0, 0, w, h, v.scale) }),
     });
     return data;
   }
