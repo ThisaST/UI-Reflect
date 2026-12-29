@@ -1,6 +1,6 @@
 {
   "name": "@ui-reflect/mcp-server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP server that lets agents see, use and check a web UI as compact text",
   "license": "MIT",
   "repository": {

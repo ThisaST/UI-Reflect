@@ -10,31 +10,41 @@ Three packages are published to npm; `@ui-reflect/bench` is private and never is
 
 All three share one version and are released together.
 
-## Before the first release (one-time, needs the npm account owner)
+## Let npm trust the workflow (once, needs the npm account owner)
 
-npm no longer accepts tokens for this: classic tokens are gone, and
-[publishing directly with a granular token ends in January 2027](https://docs.npmjs.com/about-access-tokens).
-Releases use [trusted publishing](https://docs.npmjs.com/trusted-publishers)
-instead: npm trusts `release.yml` in this repository, so no secret is stored
-and provenance is added by itself. It is set in a package's own settings, so
-each package has to be on npm first.
+Version 0.1.0 was published by hand on 2026-12-27. Later versions are published
+by [`release.yml`](.github/workflows/release.yml) through
+[trusted publishing](https://docs.npmjs.com/trusted-publishers): npm trusts that
+file in this repository, so no token is stored, and provenance is added by
+itself. A token is no way around it: npm
+[ends direct publishing with granular tokens in January 2027](https://docs.npmjs.com/about-access-tokens).
 
-1. Create the `@ui-reflect` organization on npm (nothing was published under
-   it on 2026-12-24), or rename the packages to a scope you own.
-2. Publish the first version by hand, from a clean checkout of `main`. npm asks
-   for your second factor. This version has no provenance; later ones do.
+**Do this just before pushing a tag.** npm drops a new entry that has not
+published anything within 2 days.
+
+1. On npmjs.com, for **each** of the three packages: Settings → Trusted
+   publishing → GitHub Actions.
+
+   | Field | Value |
+   |---|---|
+   | Organization or user | `ThisaST` |
+   | Repository | `UI-Reflect` |
+   | Workflow filename | `release.yml` |
+   | Environment name | `npm` |
+   | Allowed actions | tick **npm publish**; without it the release fails |
+
+   npm does not check the entry when you save it, and it cannot be edited: delete
+   it and add it again. The same from a terminal, after `npm login`, with npm
+   11.15 or later:
    ```bash
-   npm login
-   pnpm install --frozen-lockfile && pnpm build
-   scripts/pack.sh packs && scripts/publish.sh packs
+   for p in schema reflect-web mcp-server; do
+     npm trust github @ui-reflect/$p --file release.yml --repo ThisaST/UI-Reflect --env npm --allow-publish
+   done
    ```
-3. On npmjs.com, in the settings of **each** of the three packages, add a trusted
-   publisher: GitHub Actions, `ThisaST/UI-Reflect`, workflow `release.yml`,
-   environment `npm`. npm drops a new entry that has not been used within 2 days,
-   so do this just before the next release.
-4. In the GitHub repository, create an environment named `npm`. Add yourself as a
-   required reviewer to approve each publish by hand.
-5. After the first release from a tag has worked, set each package to "Require
+2. Optional: to approve each publish by hand, create an environment named `npm`
+   in the GitHub repository's settings and add yourself as a required reviewer.
+   Without it, a pushed tag publishes as soon as the tests pass.
+3. After the first release from a tag has worked, set each package to "Require
    two-factor authentication and disallow tokens".
 
 ## Each release
@@ -51,7 +61,10 @@ each package has to be on npm first.
    scripts/publish.sh packs --dry-run     # what npm would do with them
    node scripts/packed-smoke.mjs packs    # install them elsewhere, start the server
    ```
-3. Commit, tag `v<version>` and push the tag.
+3. Merge the bump, then tag that commit on `main` and push the tag:
+   ```bash
+   git fetch origin && git tag v<version> origin/main && git push origin v<version>
+   ```
    [`release.yml`](.github/workflows/release.yml) checks that the tag matches the
    packages, runs the tests, packs, and publishes those same tarballs.
 4. If it broke off half way, run the failed job again: versions that are already
