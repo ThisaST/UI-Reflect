@@ -25,7 +25,12 @@ const json = (value: unknown): Result => ({ content: [{ type: "text", text: JSON
 /** Error result helper — message only, never page content. */
 const fail = (message: string): Result => ({ content: [{ type: "text", text: message }], isError: true });
 
-export function buildServer(session: ReflectSession): McpServer {
+export interface ServerOptions {
+  /** Offer get_ui_style. Off by default: its definition costs tokens on every request. */
+  style?: boolean;
+}
+
+export function buildServer(session: ReflectSession, opts: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: "ui-reflect", version: VERSION });
 
   // Clients may send calls in parallel, but there is one page: two at once
@@ -128,6 +133,16 @@ export function buildServer(session: ReflectSession): McpServer {
     { id: z.string() },
     (args) => run(async () => json(await session.describe(args.id.replace(/^#/, "")))),
   );
+
+  if (opts.style) {
+    server.tool(
+      "get_ui_style",
+      "How it looks, as text. Without `id` the page's design: colours with their CSS variables, fonts, spacing, radius, shadows, the looks of headings, buttons and fields, transitions and animations, " +
+        "each with how often (×n) and an id where rare, so what does not fit in stands out. With `id` one element's styles and contrast, and what changes on hover, focus, press and when disabled, without using the mouse.",
+      { id: z.string().optional() },
+      (args) => run(async () => json(await session.style(args.id))),
+    );
+  }
 
   server.tool(
     "get_ui_diff",

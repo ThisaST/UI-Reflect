@@ -5,7 +5,7 @@
  * tested with an injected transport. The stdio binary lives in `bin/`.
  */
 
-export { buildServer } from "./server.js";
+export { buildServer, type ServerOptions } from "./server.js";
 export {
   ReflectSession,
   OptionError,

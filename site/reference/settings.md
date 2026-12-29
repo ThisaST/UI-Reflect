@@ -34,6 +34,12 @@ In a JSON config, use `env`:
 | `UIR_CHROME_PORT` | Use a browser that is [already running](/guide/logins-and-files#use-a-running-browser) on this port | starts its own |
 | `UIR_CHROME_HOST` | Host for `UIR_CHROME_PORT` | `localhost` |
 
+## Tools
+
+| Variable | Effect | Default |
+|---|---|---|
+| `UIR_STYLE` | `1` adds [`get_ui_style`](/guide/styles). Same as starting with `--style` | off |
+
 ## Logins and files
 
 | Variable | Effect | Default |
@@ -48,4 +54,5 @@ In a JSON config, use `env`:
 | Command | |
 |---|---|
 | `npx -y @ui-reflect/mcp-server` | Starts the server on stdio |
+| `npx -y @ui-reflect/mcp-server --style` | The same, with `get_ui_style` |
 | `npx -y @ui-reflect/mcp-server login <url>` | Opens a visible browser to sign in by hand. Needs `UIR_PROFILE_DIR` |

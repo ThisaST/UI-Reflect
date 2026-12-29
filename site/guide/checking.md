@@ -81,7 +81,8 @@ until you resize again, in that tab.
 - **It can raise a false alarm** about overlaps with a floating bar or an open sheet, and it can miss
   actions cut off in a table that scrolls sideways.
 
-Matters of taste need eyes: use `browser` with `op: "screenshot"`.
+For colours, fonts, spacing and animations, see [Read the styles](/guide/styles). Matters of taste need
+eyes: use `browser` with `op: "screenshot"`.
 
 ## Missing names
 

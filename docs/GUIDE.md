@@ -345,6 +345,7 @@ missing labels."*
 | `act` | `{ id, action, text?, to?, files?, dialog? }` | One action; returns what changed |
 | `run_steps` | `{ steps, waitMs? }` | Several actions and checks in one call |
 | `check_ui` | `{ mobile?, widths?, touchTarget? }` | Visual bugs, optionally on phones, a tablet or any widths, and what changes between them |
+| `get_ui_style` | `{ id? }` | How it looks: colours, fonts, spacing, states, animations. Only with `--style` |
 | `describe_element` | `{ id }` | Full text, HTML and source component of one node |
 | `get_ui_diff` | `{ since, spatial? }` | What changed for reasons other than your own action |
 | `browser` | `{ op, … }` | History, tabs, size, dark mode, console problems, screenshot |
@@ -471,6 +472,7 @@ Read by the MCP server / managed browser:
 | `UIR_UPLOAD_DIR` | Folder uploads may come from | working directory |
 | `UIR_PROFILE_DIR` | Keep logins in this folder; sign in with `ui-reflect-mcp login <url>` ([how](../packages/mcp-server/README.md#saved-logins)) | signed out every time |
 | `UIR_DOWNLOAD_DIR` | Keep downloaded files in this folder | temporary, removed on exit |
+| `UIR_STYLE` | Set to `1` to offer `get_ui_style` (same as `--style`) | off |
 | `UIR_HEADLESS` | Set to `0`/`false` to launch a **visible** browser (watch the agent drive it) | headless |
 
 ### 4.9 Boundaries & limitations

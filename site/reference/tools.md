@@ -81,6 +81,16 @@ Finds [visual bugs](/guide/checking).
 Returns `issues`, one per line, and with several sizes `changes`: the controls that only some of them
 show.
 
+## `get_ui_style`
+
+[How it looks](/guide/styles). Only there when the server is started with `--style`.
+
+| Field | Type | |
+|---|---|---|
+| `id?` | string | One element with its hover, focus, active and disabled styles. Omit for the whole page |
+
+Returns `style`, one aspect per line.
+
 ## `describe_element`
 
 Everything about one element: its full text, its children, an excerpt of its HTML, and on a React, Vue

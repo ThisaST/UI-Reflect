@@ -60,7 +60,7 @@ interface Located {
   boxed?: boolean;
 }
 
-interface Target {
+export interface Target {
   objectId: string;
   frame: FrameRef;
   label: string;
