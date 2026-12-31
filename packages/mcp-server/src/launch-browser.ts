@@ -166,20 +166,28 @@ export async function removeFolder(dir: string, timeoutMs = 1500): Promise<void>
   }
 }
 
-/** The same while the process ends, when nothing can be awaited. */
-export function removeFoldersNow(dirs: Iterable<string>, timeoutMs = 1000): void {
-  const deadline = Date.now() + timeoutMs;
+/**
+ * The same while the process ends, when nothing can be awaited. There the browser
+ * was killed a moment ago, and its helpers may make a folder again that is gone:
+ * done only when all have stayed away for `quietMs`.
+ */
+export function removeFoldersNow(folders: Iterable<string>, timeoutMs = 1500, quietMs = 200): void {
+  const dirs = [...folders];
+  if (!dirs.length) return;
   const wait = new Int32Array(new SharedArrayBuffer(4));
-  for (const dir of dirs) {
-    for (;;) {
+  const deadline = Date.now() + timeoutMs;
+  let seen = Date.now();
+  while (Date.now() < deadline && Date.now() - seen < quietMs) {
+    for (const dir of dirs) {
+      if (!existsSync(dir)) continue;
       try {
         rmSync(dir, { recursive: true, force: true });
       } catch {
         // written to meanwhile, or locked
       }
-      if (!existsSync(dir) || Date.now() >= deadline) break;
-      Atomics.wait(wait, 0, 0, 50);
+      seen = Date.now();
     }
+    Atomics.wait(wait, 0, 0, 20);
   }
 }
 

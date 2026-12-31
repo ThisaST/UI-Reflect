@@ -350,14 +350,14 @@ tests:
     expect(r.left).toEqual([]);
   }, T);
 
-  it.skipIf(process.platform === "win32")("leaves no download behind when it is interrupted twice", async () => {
+  it.skipIf(process.platform === "win32").each([0, 30, 100])("leaves nothing behind, a download included, when it is interrupted twice, %i ms apart", async (gap) => {
     const r = await run(`waitMs: 30000\nurl: \${env.BASE}/hang\ntests:\n  - { name: slow, steps: [{ do: open, text: "\${env.BASE}/file" }, { expect: Never }] }\n`, {
       during: async (p, tmp) => {
         const saved = () => readdirSync(tmp).some((f) => f.startsWith("uir-downloads-") && existsSync(join(tmp, f, "a.bin")));
         while (p.exitCode === null && !saved()) await sleep(50);
         expect(saved()).toBe(true);
         p.kill("SIGINT");
-        await sleep(30);
+        await sleep(gap);
         p.kill("SIGINT");
       },
     });

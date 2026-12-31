@@ -1,9 +1,9 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { mkdtempSync, existsSync, writeFileSync, rmSync, utimesSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sweepStaleProfiles } from "../src/launch-browser.js";
+import { removeFoldersNow, sweepStaleProfiles } from "../src/launch-browser.js";
 
 /**
  * The managed-browser profile leak was the QA blocker: dirs accumulating in tmp
@@ -79,4 +79,25 @@ describe("sweepStaleProfiles", () => {
     expect(() => sweepStaleProfiles(MAX_AGE)).not.toThrow();
     expect(existsSync(other)).toBe(true); // untouched
   });
+});
+
+it("removes a folder for good when Chrome's helpers make it again", async () => {
+  // They outlive the browser for a moment, and create the folders of what they still write.
+  const dirs = [profileDir(), profileDir()];
+  const helper = `const fs = require("node:fs"); const dirs = process.argv.slice(1); let gone = 0;
+    process.stdout.write("up");
+    const t = setInterval(() => { if (!gone && !dirs.some((d) => fs.existsSync(d))) gone = Date.now();
+      if (gone && Date.now() - gone >= 60) { for (const d of dirs) fs.mkdirSync(d + "/Default", { recursive: true }); clearInterval(t); } }, 2)`;
+  const p = spawn(process.execPath, ["-e", helper, ...dirs], { stdio: ["ignore", "pipe", "inherit"] });
+  const ended = new Promise((r) => p.once("exit", r));
+  await new Promise((r) => p.stdout.once("data", r));
+  removeFoldersNow(dirs);
+  await ended;
+  expect(dirs.filter((d) => existsSync(d))).toEqual([]);
+});
+
+it("takes no time when there is nothing to remove", () => {
+  const start = Date.now();
+  removeFoldersNow([]);
+  expect(Date.now() - start).toBeLessThan(50);
 });
