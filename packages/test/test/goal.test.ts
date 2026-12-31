@@ -6,6 +6,7 @@ import { FileError, loadTests } from "../src/file.js";
 import { answerIn, answers, keyOf, Printed, type GoalTest, type Trial } from "../src/goal.js";
 import { chance, summary } from "../src/goal-report.js";
 import { Secrets } from "../src/values.js";
+import { computing } from "./computing.js";
 
 const dir = mkdtempSync(join(tmpdir(), "uir-goals-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -109,10 +110,13 @@ describe("what a program prints", () => {
     secrets.add("secret.S", "k".repeat(3000));
     secrets.add("secret.T", "line one\nline two");
     secrets.mask("line one line"); // building the search for a long key takes a while, but only once
-    const p = new Printed(secrets), started = Date.now(), piece = "line one\n kkkk \x1b[1m".repeat(3000);
-    for (let i = 0; i < 80; i++) p.add(piece);
-    expect(p.shown.length).toBeGreaterThan(900_000);
-    expect(Date.now() - started).toBeLessThan(5000);
+    const p = new Printed(secrets), piece = "line one\n kkkk \x1b[1m".repeat(3000);
+    expect(
+      computing(() => {
+        for (let i = 0; i < 80; i++) p.add(piece);
+        expect(p.shown.length).toBeGreaterThan(900_000);
+      }),
+    ).toBeLessThan(5000);
   });
 });
 
@@ -162,9 +166,10 @@ describe("an answer", () => {
     expect(said("I will give the ANSWER: later")).toBeUndefined();
     expect(said("")).toBeUndefined();
     // In no time, whatever an agent prints.
-    const started = Date.now();
-    for (const long of ["\u2028", "\u2029 ", "\x1b]a;", "\x1b[1;", "\x1b", "answer:\n", "ANSWER*", ". ", ". _", "answer ", "> ", " ", "\n", "\r"]) said(long.repeat(300_000));
-    expect(Date.now() - started).toBeLessThan(2000);
+    const all = () => {
+      for (const long of ["\u2028", "\u2029 ", "\x1b]a;", "\x1b[1;", "\x1b", "answer:\n", "ANSWER*", ". ", ". _", "answer ", "> ", " ", "\n", "\r"]) said(long.repeat(300_000));
+    };
+    expect(computing(all)).toBeLessThan(2000);
   });
 
   it("has the wanted words whole", () => {

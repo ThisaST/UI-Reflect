@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { FileError, loadTests } from "../src/file.js";
 import { ignores } from "../src/run.js";
 import { fill, Secrets } from "../src/values.js";
+import { computing } from "./computing.js";
 
 const dir = mkdtempSync(join(tmpdir(), "uir-files-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -147,15 +148,12 @@ it("hides a very long secret in a very long page in good time", { timeout: 30_00
   expect(secrets.mask(page)).toMatch(/\n\$\{secret\.KEY\} \$\{secret\.KEY\}…$/);
   // Only the search is timed. V8 builds the expression once, at its first use, which
   // takes a second or two for a key this long on a slow computer.
-  let start = Date.now();
-  secrets.mask(page);
-  expect(Date.now() - start).toBeLessThan(1000);
+  expect(computing(() => secrets.mask(page))).toBeLessThan(1000);
 
   const spaced = new Secrets();
   spaced.add("secret.ABC", "a b c d");
-  start = Date.now();
-  spaced.mask(`a${"\n ".repeat(3000)}b${" ".repeat(3000)}c${"\n".repeat(3000)}`);
-  expect(Date.now() - start).toBeLessThan(1000);
+  const blank = `a${"\n ".repeat(3000)}b${" ".repeat(3000)}c${"\n".repeat(3000)}`;
+  expect(computing(() => spaced.mask(blank))).toBeLessThan(1000);
 });
 
 it("hides a secret in good time, whatever else a page or a program says", { timeout: 60_000 }, () => {
@@ -166,8 +164,12 @@ it("hides a secret in good time, whatever else a page or a program says", { time
     for (const part of ["\uFEFF", "\u200b", "h [", "\\", 'h" [a', "h\\", "\\\\srv", "h #a", "%25", "h\n", "h ", " ", "\\n", '"', "a: ["]) {
       for (const first of ["", "h", "\\\\srv"]) {
         const text = `${first}${part.repeat(200_000 / part.length)}`;
-        // Broken off if need be: some of these once took longer than anyone would wait.
-        for (const what of ["mask", "scattered"]) expect(() => runInNewContext("secrets[what](text)", { secrets, text, what }, { timeout: 1500 }), JSON.stringify([what, secret, first, part])).not.toThrow();
+        for (const what of ["mask", "scattered"]) {
+          const about = JSON.stringify([what, secret, first, part]);
+          // Broken off if need be: some of these once took longer than anyone would wait.
+          const search = () => runInNewContext("secrets[what](text)", { secrets, text, what }, { timeout: 20_000 });
+          expect(computing(() => expect(search, about).not.toThrow()), about).toBeLessThan(1500);
+        }
       }
     }
   }
