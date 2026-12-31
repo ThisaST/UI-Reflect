@@ -22,7 +22,7 @@ export { boolProp, prop, roleOf, nameOf, valueOf } from "./transport.js";
 export { normalizeBox, isOffViewport, isZeroArea } from "./normalize.js";
 export { affordancesFor } from "./affordances.js";
 
-export type { ReflectOptions, ReflectResult } from "./reflect.js";
+export type { ReflectOptions, ReflectResult, TextPiece } from "./reflect.js";
 export { reflectAXTree } from "./reflect.js";
 export { StableIds } from "./stable-ids.js";
 

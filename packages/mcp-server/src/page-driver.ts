@@ -174,7 +174,7 @@ export class PageDriver {
       const accept = safe || word === "accept" || typed;
       const promptText = typed ? this.answer : undefined;
       void t.send("Page.handleJavaScriptDialog", { accept, ...(promptText !== undefined ? { promptText } : {}) }, sid).catch(() => {});
-      const did = p.type === "alert" ? "closed" : accept ? "accepted" : 'dismissed; repeat the action with dialog:"accept" to accept it';
+      const did = p.type === "alert" && !word ? "closed" : accept ? "accepted" : word === "dismiss" ? "dismissed" : 'dismissed; repeat the action with dialog:"accept" to accept it';
       this.note("dialog", `${p.type} (${did})${p.message ? `: ${p.message}` : ""}`);
     });
 

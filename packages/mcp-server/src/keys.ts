@@ -57,7 +57,7 @@ export function parseKeys(keys: string, mac = process.platform === "darwin"): { 
     text = ch;
     event = { key: ch, code: /[A-Z]/.test(upper) ? `Key${upper}` : /[0-9]/.test(ch) ? `Digit${ch}` : "", windowsVirtualKeyCode: vk };
   } else {
-    throw new ActionError("unknown key; use one character or a name such as Enter, Tab, Escape, Space, ArrowDown, Home, PageDown or F2, optionally with modifiers (Control+a)");
+    throw new ActionError("unknown key; use one character or a name such as Enter, Tab, Escape, Space, ArrowDown, Home, PageDown or F2, optionally with modifiers (Mod+a is Cmd+A on a Mac, Ctrl+A elsewhere)");
   }
   if (modifiers & ~8) text = undefined; // a shortcut types nothing
   const command = mac && modifiers === 4 ? MAC_COMMANDS[last.toLowerCase()] : undefined;

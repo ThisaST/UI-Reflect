@@ -38,6 +38,8 @@ export interface ReflectPageOptions {
 export interface ReflectPageResult extends ReflectResult {
   /** The raw AXTree, kept so callers can measure the baseline token cost. */
   rawAX: AXTreeResult;
+  /** With `clickables`: encoded backendNodeIds of what is on the page but cannot be seen. */
+  unseen?: ReadonlySet<number>;
 }
 
 /**
@@ -166,6 +168,7 @@ export async function reflectPage(
   let geometry: Map<number, PxBox> | undefined;
   let viewport: Viewport | undefined;
   let clickable: Set<number> | undefined;
+  let unseen: Set<number> | undefined;
   // If the page navigates while it is being read, what we hold is the OLD
   // document; numbering it under the new one's ids would mix the two. Re-read.
   for (let attempt = 0; ; attempt++) {
@@ -173,7 +176,7 @@ export async function reflectPage(
     rawAX = opts.frames
       ? await opts.frames.readTree()
       : await t.send<AXTreeResult>("Accessibility.getFullAXTree");
-    if (opts.clickables && opts.frames) clickable = await findClickables(t, opts.frames);
+    if (opts.clickables && opts.frames) clickable = await findClickables(t, opts.frames, (unseen = new Set()));
     if (opts.spatial) {
       viewport = await getViewport(t);
       geometry = await gatherGeometry(t, rawAX, opts.frames);
@@ -192,7 +195,7 @@ export async function reflectPage(
     clickable,
   });
 
-  return { ...result, rawAX };
+  return { ...result, rawAX, ...(unseen ? { unseen } : {}) };
 }
 
 function delay(ms: number): Promise<void> {

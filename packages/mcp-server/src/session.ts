@@ -15,7 +15,7 @@ import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, parse, relative, resolve, sep } from "node:path";
 import { sentinelParent, serializeNode, serializeText, type TextMode, type UINode, type UITree } from "@ui-reflect/schema";
-import { ElementResolver, StableIds, type CDPTransport } from "@ui-reflect/reflect-web";
+import { ElementResolver, StableIds, type CDPTransport, type TextPiece } from "@ui-reflect/reflect-web";
 import { BrowserTimeoutError, NavigationAbortedError, reflectPage, type BrowserTabs, type Tab } from "@ui-reflect/reflect-web/node";
 import { CHECK_UI, ISSUE_ELEMENT, unnamedControls, type RawFindings } from "./check-ui.js";
 import { describeChanges, worthListing } from "./effect.js";
@@ -225,7 +225,7 @@ export interface Step {
   url?: string;
 }
 
-export type StepsEnvelope = { ok: boolean; ran: number; failed?: { step: number; why: string; closest?: string[]; fit?: string[] }; already?: string[] } & Effect;
+export type StepsEnvelope = { ok: boolean; ran: number; failed?: { step: number; why: string; closest?: string[]; fit?: string[] }; already?: string[]; unasked?: string[] } & Effect;
 
 /** Throws when a step makes no sense, whatever the page. `name` is how the message calls it. */
 export function checkStep(s: Step, name: string): void {
@@ -259,6 +259,8 @@ export interface BrowserSource {
 interface Read {
   tree: UITree;
   backendIds: Map<string, number>;
+  /** The texts that were joined into one, by the id of that. */
+  pieces?: ReadonlyMap<string, TextPiece[]>;
 }
 
 /** Earlier views of a page to compare with when a dialog closes. */
@@ -282,6 +284,9 @@ export class ReflectSession {
   private expanded = new Set<string>();
   /** The latest read with no list folded. Everything on the page is in here. */
   private full: Read | undefined;
+  /** What of it cannot be seen, and the page without that. */
+  private unseen: ReadonlySet<number> = new Set();
+  private visible: UITree | undefined;
   /** The page as the agent was last shown it. Reads it never saw do not count. */
   private told: UITree | undefined;
   /** What it was shown before that on this page, oldest first. */
@@ -522,6 +527,8 @@ export class ReflectSession {
       return look();
     });
     this.full = r.full!;
+    this.unseen = r.unseen ?? new Set();
+    this.visible = undefined;
     if (d.frames.mute.size || d.frames.skipped) this.partial++;
     if (d.frames.mute.size) this.notes.push(`${d.frames.mute.size === 1 ? "a frame does" : `${d.frames.mute.size} frames do`} not answer and is left out; the rest of the page is here`);
     if (d.frames.skipped) this.notes.push(`${d.frames.skipped} frames were left out; the page has too many`);
@@ -907,7 +914,10 @@ export class ReflectSession {
     const all = [...counts].map(([t, n]) => (n > 1 ? `${t} (×${n})` : t));
     // Asked for the whole list, the latest matter most.
     if (downloads === "all") return all.length > 30 ? [`… ${all.length - 30} earlier`, ...all.slice(-30)] : all;
-    return all.length > 8 ? [...all.slice(0, 8), `… ${all.length - 8} more`] : all;
+    if (all.length <= 8) return all;
+    // Not lost behind a page's own chatter: what it asked, and where it broke.
+    const matters = (line: string) => /^(alert|confirm|prompt|beforeunload|uncaught|download\w*) /.test(line);
+    return [...[...all.filter(matters), ...all.filter((l) => !matters(l))].slice(0, 8), `… ${all.length - 8} more`];
   }
 
   // ---- several steps in one call ------------------------------------------------
@@ -937,6 +947,7 @@ export class ReflectSession {
       for (const p of [s.on, s.to]) if (seen && p && /^#[a-z]+\d+$/.test(p.trim())) this.sameThing(p.trim(), seen);
     }
     const already: string[] = [];
+    const unasked: string[] = [];
     let ran = 0;
     let failed: StepsEnvelope["failed"];
     let navigated = false;
@@ -944,6 +955,7 @@ export class ReflectSession {
     for (const [i, s] of steps.entries()) {
       try {
         if (Date.now() > deadline) throw new ActionError("time ran out before this step");
+        let from: number | undefined;
         const wanted = [...(s.expect ?? []), ...(s.gone ?? []).map((g) => `gone: ${g}`)];
         if (s.do && s.do !== "check") {
           d = await this.page(s.do === "open");
@@ -956,7 +968,7 @@ export class ReflectSession {
           // A check that was true beforehand proves nothing about this step.
           if (s.url !== undefined && (await d.url()).includes(s.url)) already.push(`step ${i + 1}: url ${s.url}`);
           for (const w of wanted) if (this.met(w)) already.push(`step ${i + 1}: ${w}`);
-          const mark = d.mark();
+          const mark = (from = d.mark());
           const saved = this.downloads?.mark() ?? 0;
           const was = this.full?.tree;
           let undropped = false;
@@ -984,8 +996,10 @@ export class ReflectSession {
           // download, or a Back that the page ignores, opens nothing.
           if (["open", "back", "forward", "reload"].includes(s.do) && this.ids.generation !== document) already.length = noted;
         }
+        const asked = d.mark();
         await this.awaitAll(wanted, s.url, limit());
         this.same(replaced);
+        if (s.dialog !== undefined && !d.since(from ?? asked).some((e) => e.kind === "dialog" && !e.text.startsWith("file chooser"))) unasked.push(`step ${i + 1}: no dialog opened to answer`);
         ran++;
       } catch (e) {
         // Whatever went wrong, the steps before it happened: always say which.
@@ -1004,11 +1018,47 @@ export class ReflectSession {
       if (!failed || !(e instanceof UnresponsiveError)) throw e;
       return { trust: TRUST, v: this.store.currentVersion, note: e.message };
     });
-    return { ok: !failed, ran, ...(failed ? { failed } : {}), ...(already.length ? { already } : {}), ...effect };
+    return { ok: !failed, ran, ...(failed ? { failed } : {}), ...(already.length ? { already } : {}), ...(unasked.length ? { unasked } : {}), ...effect };
+  }
+
+  /**
+   * The page as a person sees it. The accessibility tree also has what is wholly
+   * transparent or closed to no height, as pages leave their dialogs and panels.
+   */
+  private seen(): UITree {
+    if (this.visible) return this.visible;
+    const { tree, backendIds, pieces } = this.full!;
+    if (!this.unseen.size) return (this.visible = tree);
+    const out = (backendId: number | undefined) => backendId !== undefined && this.unseen.has(backendId);
+    const hidden = (id: string) => id !== tree.root && (pieces?.get(id)?.every((p) => out(p.backendId)) ?? out(backendIds.get(id)));
+    /** Of a text put together from several, those that can be seen. */
+    const legible = (n: UINode): UINode => {
+      const of = pieces?.get(n.id);
+      return of?.some((p) => out(p.backendId)) ? { ...n, name: of.filter((p) => !out(p.backendId)).map((p) => p.text).join("").trim() } : n;
+    };
+    const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+    const frameOf = (id: string) => this.driver?.frames.decode(backendIds.get(id) ?? -1)?.frame.index;
+    const nodes: UINode[] = [];
+    /** The node, or what can be seen of what is in it. */
+    const keep = (id: string): string[] => {
+      const n = byId.get(id);
+      if (!n) return [];
+      if (hidden(id)) {
+        // The page in a frame does not know that its frame cannot be seen.
+        const frame = frameOf(id);
+        return (n.ch ?? []).filter((c) => frameOf(c) === frame).flatMap(keep);
+      }
+      const at = nodes.push(n) - 1;
+      const ch = (n.ch ?? []).flatMap(keep);
+      nodes[at] = { ...legible(n), ch: ch.length ? ch : undefined };
+      return [id];
+    };
+    keep(tree.root);
+    return (this.visible = { ...tree, nodes });
   }
 
   private met(check: string): boolean {
-    const tree = this.full!.tree;
+    const tree = this.seen();
     return check.startsWith("gone: ") ? isGone(tree, check.slice(6)) : holds(tree, check);
   }
 
@@ -1047,10 +1097,11 @@ export class ReflectSession {
       const brief = once.has(c) ? ", or only for a moment" : "";
       const want = c.startsWith("gone: ") ? c.slice(6) : c;
       const { count } = parsePattern(want);
-      const n = count === undefined ? 0 : findAll(this.full!.tree, parsePattern(want)).length;
+      const n = count === undefined ? 0 : findAll(this.seen(), parsePattern(want)).length;
+      const unseen = !c.startsWith("gone: ") && holds(this.full!.tree, want) ? "; it is in the page, but nobody can see it: it is transparent, or in a box without height or width" : "";
       throw c.startsWith("gone: ")
         ? new ActionError(`still on the page after ${limit / 1000} s${brief && ", or gone only for a moment"}: ${want}`)
-        : new NotMetError(`not true after ${limit / 1000} s${brief}: ${want}${count === undefined ? "" : ` (found ${n})`}`, want);
+        : new NotMetError(`not true after ${limit / 1000} s${brief}: ${want}${count === undefined ? "" : ` (found ${n})`}${unseen}`, want);
     }
     throw new ActionError(url === undefined ? `never all true at the same time within ${limit / 1000} s` : `the address did not come to contain ${url} within ${limit / 1000} s`);
   }
