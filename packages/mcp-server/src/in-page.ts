@@ -431,3 +431,24 @@ export const COMPONENT = `function(){
   }
   return null;
 }`;
+
+/**
+ * Every text of one frame as one, so that no element boundary hides anything,
+ * then its fields as one and its attributes, which styles can show. Not the
+ * content of password fields, which show dots. With open shadow roots.
+ */
+export const ALL_TEXT = `(() => {
+  let text = "", fields = "", attributes = "";
+  const walk = (n) => {
+    if (n.nodeType === 3) return void (text += n.data);
+    if (n.nodeType !== 1 && n.nodeType !== 11 && n.nodeType !== 9) return;
+    if (/^(script|style|noscript|template)$/i.test(n.nodeName)) return;
+    const secret = n.type === "password";
+    if (/^(input|textarea|select)$/i.test(n.nodeName) && !secret) fields += n.value;
+    for (const a of n.attributes || []) if (!secret || a.name !== "value") attributes += "\\0" + a.value;
+    if (n.shadowRoot) walk(n.shadowRoot);
+    for (const c of n.childNodes) walk(c);
+  };
+  walk(document);
+  return [text, fields, attributes];
+})()`;

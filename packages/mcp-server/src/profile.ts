@@ -7,9 +7,9 @@
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { CDPTransport } from "@ui-reflect/reflect-web";
 import { connectCDP } from "@ui-reflect/reflect-web/node";
@@ -85,6 +85,34 @@ export async function openProfile(path: string): Promise<Profile> {
     throw e;
   }
   return { dir, release, save: (b) => saveSession(dir, b, mine), restore: (b, target) => restoreSession(dir, b, target) };
+}
+
+/** What belongs to one running browser, and what is only there to save time. */
+const NOT_COPIED = /^(Singleton.*|.*\.lock|lockfile|DevToolsActivePort|ui-reflect-restored\.txt|.*Cache|.*CacheStorage|component_crx_cache|Crashpad)$/;
+
+/**
+ * Copy saved logins to a new folder, for a browser that must not change them.
+ * Refuses while a browser or server has them open: half-written files are no login.
+ */
+export async function copyProfile(from: string, to: string): Promise<void> {
+  const dir = expandHome(from);
+  if (!existsSync(join(dir, MARKER))) throw new ActionError("there are no saved logins in that folder; make them with: ui-reflect-mcp login <url>, with UIR_PROFILE_DIR set to it");
+  // Another run may be copying it at this moment.
+  let profile: Profile | undefined;
+  for (let tries = 0; !profile; tries++) {
+    try {
+      profile = await openProfile(dir);
+    } catch (e) {
+      if (!(e instanceof ProfileInUseError) || tries >= 20) throw e;
+      await sleep(250);
+    }
+  }
+  try {
+    cpSync(dir, to, { recursive: true, filter: (f) => f === dir || !NOT_COPIED.test(basename(f)) });
+    chmodSync(to, 0o700);
+  } finally {
+    profile.release();
+  }
 }
 
 function readText(file: string): string {

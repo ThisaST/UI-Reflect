@@ -202,6 +202,8 @@ export function withoutCounters(name: string): string {
     .trim();
 }
 
+const REPLACED = "the page had stopped answering, or the browser had closed, and was opened again or replaced, so what was done on it before may be gone; nothing more was done. Look at the page before you go on";
+
 /** Some pages reorder while dragging and ignore the drop, so this alone is no failure. */
 const NOT_DROPPED = "the page did not accept the drop itself; what changed came from the dragging, so check that it is what you wanted";
 
@@ -224,6 +226,15 @@ export interface Step {
 }
 
 export type StepsEnvelope = { ok: boolean; ran: number; failed?: { step: number; why: string; closest?: string[]; fit?: string[] }; already?: string[] } & Effect;
+
+/** Throws when a step makes no sense, whatever the page. `name` is how the message calls it. */
+export function checkStep(s: Step, name: string): void {
+  for (const p of [s.on, s.to, ...(s.expect ?? []), ...(s.gone ?? [])]) if (p !== undefined) parsePattern(p);
+  if (s.do && s.do !== "check") return;
+  // An action that was left out must not pass for a check.
+  if ([s.text, s.to, s.files, s.dialog].some((x) => x !== undefined)) throw new ActionError(`${name} has text, to, files or dialog but no action; add do, such as "type"`);
+  if (s.on === undefined && !s.expect?.length && !s.gone?.length && s.url === undefined) throw new ActionError(`${name} neither does nor checks anything; give it do, expect, gone or url`);
+}
 
 export interface SessionOptions {
   /** Allow `file:` urls. Default false. */
@@ -288,8 +299,13 @@ export class ReflectSession {
   private emptied: string | undefined;
   /** A stuck page was opened anew, and has not been read since. */
   private revived = false;
-  /** How often a stuck page was replaced, to notice it in the middle of something. */
+  /** How often a page was replaced under someone still working on it, to notice it in the middle of something. */
   private replaced = 0;
+  /** How often a page or browser was lost, whether or not anyone still needed it. */
+  private losses = 0;
+  private partial = 0;
+  /** What was typed, and into which document. */
+  private typed: { document: number; text: string }[] = [];
 
   constructor(
     private readonly source: CDPTransport | BrowserSource,
@@ -344,7 +360,12 @@ export class ReflectSession {
     }
     const tabs = await this.source.acquire();
     if (tabs !== this.tabs) {
-      if (this.tabs) this.emptied = "the browser had closed and was started again on an empty page; open your url again";
+      if (this.tabs) {
+        this.emptied = "the browser had closed and was started again on an empty page; open your url again";
+        this.losses++;
+        // On an empty page everything is `gone`.
+        if (!leaving) this.replaced++;
+      }
       if (this.source.note) this.notes.push(this.source.note);
       this.tabs = tabs;
       this.opened = [];
@@ -373,6 +394,7 @@ export class ReflectSession {
       this.use(next);
       this.opened = [];
       tabs.abandon(old);
+      this.losses++;
       if (!leaving) {
         this.replaced++;
         await this.revive(address);
@@ -393,9 +415,19 @@ export class ReflectSession {
     return this.driver!;
   }
 
+  /** How often a page stopped answering or the browser closed, and was replaced. */
+  get lost(): number {
+    return this.losses;
+  }
+
+  /** How often a page was read without one of its frames, which did not answer or was one too many. */
+  get partialReads(): number {
+    return this.partial;
+  }
+
   /** Nothing may be done on, or concluded from, a page that took another's place meanwhile. */
   private same(since: number): void {
-    if (this.replaced !== since) throw new ActionError("the page had stopped answering and was opened again or replaced, so what was done on it before may be gone; nothing more was done. Look at the page before you go on");
+    if (this.replaced !== since) throw new ActionError(REPLACED);
   }
 
   /** Open the address of a stuck page in the empty tab that replaced it, once. */
@@ -490,6 +522,7 @@ export class ReflectSession {
       return look();
     });
     this.full = r.full!;
+    if (d.frames.mute.size || d.frames.skipped) this.partial++;
     if (d.frames.mute.size) this.notes.push(`${d.frames.mute.size === 1 ? "a frame does" : `${d.frames.mute.size} frames do`} not answer and is left out; the rest of the page is here`);
     if (d.frames.skipped) this.notes.push(`${d.frames.skipped} frames were left out; the page has too many`);
     return r;
@@ -672,6 +705,7 @@ export class ReflectSession {
         return;
       case "type": {
         if (a.text === undefined) throw new ActionError('type needs text (use "" to clear the field)');
+        this.typed = [...this.typed.filter((t) => t.document === this.ids.generation), { document: this.ids.generation, text: a.text }];
         return await d.type(this.known(a.id, "type"), label, a.text, this.nameOf);
       }
     }
@@ -878,21 +912,19 @@ export class ReflectSession {
 
   // ---- several steps in one call ------------------------------------------------
 
-  /** Run steps in order, checking as it goes. Stops at the first that fails. */
-  async steps(steps: Step[], waitMs = DEFAULT_WAIT_MS): Promise<StepsEnvelope> {
-    const limit = Math.min(Math.max(waitMs, 0), MAX_WAIT_MS);
+  /**
+   * Run steps in order, checking as it goes. Stops at the first that fails.
+   * No step starts, and no check is waited for, after `deadline` (as Date.now()).
+   */
+  async steps(steps: Step[], waitMs = DEFAULT_WAIT_MS, deadline = Infinity): Promise<StepsEnvelope> {
+    const limit = () => Math.max(0, Math.min(waitMs, MAX_WAIT_MS, deadline - Date.now()));
     // Reject a malformed plan before touching anything.
-    for (const s of steps) {
-      for (const p of [s.on, s.to, ...(s.expect ?? []), ...(s.gone ?? [])]) if (p !== undefined) parsePattern(p);
+    steps.forEach((s, i) => {
+      checkStep(s, `step ${i + 1}`);
       if (s.do === "open") this.checkUrl(s.text ?? "");
-    }
-    // An action that was left out must not pass for a check.
-    const lost = steps.findIndex((s) => (!s.do || s.do === "check") && [s.text, s.to, s.files, s.dialog].some((x) => x !== undefined));
-    if (lost !== -1) throw new ActionError(`step ${lost + 1} has text, to, files or dialog but no action; add do, such as "type"`);
+    });
     // `on` without an action can only mean "this should be there".
     steps = steps.map((s) => (s.on !== undefined && (!s.do || s.do === "check") ? { ...s, expect: [s.on, ...(s.expect ?? [])] } : s));
-    const idle = steps.findIndex((s) => (!s.do || s.do === "check") && !s.expect?.length && !s.gone?.length && s.url === undefined);
-    if (idle !== -1) throw new ActionError(`step ${idle + 1} neither does nor checks anything; give it do, expect, gone or url`);
     const replaced = this.replaced;
     let d = await this.page(steps[0]?.do === "open");
     this.same(replaced);
@@ -911,13 +943,16 @@ export class ReflectSession {
 
     for (const [i, s] of steps.entries()) {
       try {
+        if (Date.now() > deadline) throw new ActionError("time ran out before this step");
         const wanted = [...(s.expect ?? []), ...(s.gone ?? []).map((g) => `gone: ${g}`)];
         if (s.do && s.do !== "check") {
           d = await this.page(s.do === "open");
           const args: ActArgs = { action: "click", text: s.text, files: s.files, dialog: s.dialog };
-          if (s.on !== undefined) args.id = (await this.awaitOne(s.on, limit)).id;
-          if (s.to !== undefined) args.to = (await this.awaitOne(s.to, limit)).id;
+          if (s.on !== undefined) args.id = (await this.awaitOne(s.on, limit())).id;
+          if (s.to !== undefined) args.to = (await this.awaitOne(s.to, limit())).id;
           this.same(replaced);
+          const document = this.ids.generation;
+          const noted = already.length;
           // A check that was true beforehand proves nothing about this step.
           if (s.url !== undefined && (await d.url()).includes(s.url)) already.push(`step ${i + 1}: url ${s.url}`);
           for (const w of wanted) if (this.met(w)) already.push(`step ${i + 1}: ${w}`);
@@ -945,8 +980,11 @@ export class ReflectSession {
             const { tree } = await this.read();
             if (undropped && was && describeChanges(was, this.full!.tree, tree) === "") throw new ActionError("the page did not accept the drop, and nothing changed");
           }
+          // Found on a page that was opened anew, it is news. An address that is a
+          // download, or a Back that the page ignores, opens nothing.
+          if (["open", "back", "forward", "reload"].includes(s.do) && this.ids.generation !== document) already.length = noted;
         }
-        await this.awaitAll(wanted, s.url, limit);
+        await this.awaitAll(wanted, s.url, limit());
         this.same(replaced);
         ran++;
       } catch (e) {
@@ -954,14 +992,18 @@ export class ReflectSession {
         const ours = e instanceof ActionError || e instanceof NavigationAbortedError || e instanceof BrowserTimeoutError;
         if (!ours) console.error("ui-reflect: unexpected error in run_steps:", e);
         if (e instanceof UnresponsiveError || !ours) navigated = true;
-        failed = { step: i + 1, why: ours ? (e as Error).message : "the browser could not do that (it may have closed or moved to another page)", ...(e instanceof NotMetError ? { closest: this.closest(e.pattern) } : {}), ...(e instanceof SeveralError ? { fit: this.apart(e.nodes) } : {}) };
+        failed = { step: i + 1, why: this.replaced !== replaced ? REPLACED : ours ? (e as Error).message : "the browser could not do that (it may have closed or moved to another page)", ...(e instanceof NotMetError ? { closest: this.closest(e.pattern) } : {}), ...(e instanceof SeveralError ? { fit: this.apart(e.nodes) } : {}) };
         if (failed.closest?.length === 0) delete failed.closest;
         break;
       } finally {
         d.answerDialogsWith(undefined);
       }
     }
-    const effect = await this.effect(navigated ? { ...before, full: undefined } : before);
+    const effect = await this.effect(navigated ? { ...before, full: undefined } : before).catch((e: unknown): Effect => {
+      // The page hangs. Which step it was is worth more than what it looks like now.
+      if (!failed || !(e instanceof UnresponsiveError)) throw e;
+      return { trust: TRUST, v: this.store.currentVersion, note: e.message };
+    });
     return { ok: !failed, ran, ...(failed ? { failed } : {}), ...(already.length ? { already } : {}), ...effect };
   }
 
@@ -990,16 +1032,25 @@ export class ReflectSession {
 
   private async awaitAll(checks: string[], url: string | undefined, limit: number): Promise<void> {
     // All on one reading: "Saved" and then "Error" is not "Saved and Error".
-    const right = async () => checks.every((c) => this.met(c)) && (url === undefined || (await this.driver!.url()).includes(url));
+    const once = new Set<string>();
+    const there = async () => url === undefined || (await this.driver!.url()).includes(url);
+    const right = async () => {
+      const now = checks.filter((c) => this.met(c));
+      for (const c of now) once.add(c);
+      return now.length === checks.length && (await there());
+    };
     if (checks.length + (url === undefined ? 0 : 1) === 0 || (await this.poll(limit, right))) return;
-    for (const c of checks) {
-      if (this.met(c)) continue;
+    // A message that came and faded while we waited for the rest is not what is wrong.
+    const open = checks.filter((c) => !this.met(c));
+    const c = open.find((x) => !once.has(x)) ?? ((await there()) ? open[0] : undefined);
+    if (c !== undefined) {
+      const brief = once.has(c) ? ", or only for a moment" : "";
       const want = c.startsWith("gone: ") ? c.slice(6) : c;
       const { count } = parsePattern(want);
       const n = count === undefined ? 0 : findAll(this.full!.tree, parsePattern(want)).length;
       throw c.startsWith("gone: ")
-        ? new ActionError(`still on the page after ${limit / 1000} s: ${want}`)
-        : new NotMetError(`not true after ${limit / 1000} s: ${want}${count === undefined ? "" : ` (found ${n})`}`, want);
+        ? new ActionError(`still on the page after ${limit / 1000} s${brief && ", or gone only for a moment"}: ${want}`)
+        : new NotMetError(`not true after ${limit / 1000} s${brief}: ${want}${count === undefined ? "" : ` (found ${n})`}`, want);
     }
     throw new ActionError(url === undefined ? `never all true at the same time within ${limit / 1000} s` : `the address did not come to contain ${url} within ${limit / 1000} s`);
   }
@@ -1208,6 +1259,36 @@ export class ReflectSession {
   async problems(): Promise<{ trust: typeof TRUST; events: string[] }> {
     const d = await this.page();
     return { trust: TRUST, events: this.eventList(d.since(0), "all") };
+  }
+
+  /** The address of the page, what the server answered when it was asked for, and what tells this document from the next. */
+  async where(): Promise<{ url: string; status?: number; document: number }> {
+    const d = await this.page();
+    // In one question, and with no answer an error: a page may stop answering at any moment.
+    const at = await d.evaluate<[string, number]>("[location.href, performance.getEntriesByType('navigation')[0]?.responseStatus ?? 0]");
+    if (!at?.[0]) throw new ActionError("the page did not say where it is");
+    return { url: at[0], ...(at[1] ? { status: at[1] } : {}), document: this.ids.generation };
+  }
+
+  /**
+   * Could someone read one of these texts on the page? Rather yes than no: a
+   * page can show what was typed into it in any way, even drawn. What it has from
+   * elsewhere is found in any case, split over elements, hidden from screen
+   * readers or in a frame, but not in a canvas or an image.
+   */
+  async shows(texts: string[]): Promise<boolean> {
+    const flat = (s: string) => s.replace(/[\s\p{Cf}]+/gu, "").toLowerCase();
+    const wanted = texts.map(flat).filter(Boolean);
+    if (!wanted.length) return false;
+    await this.read();
+    if (this.typed.some((t) => t.document === this.ids.generation && wanted.some((w) => flat(t.text).includes(w)))) return true;
+    const d = await this.page();
+    if (d.frames.mute.size || d.frames.skipped) return true; // not everything was read
+    const said = this.full!.tree.nodes.map((n) => `${n.name ?? ""}\0${n.state?.val ?? ""}`);
+    const drawn: string[] = [];
+    for (const f of d.frames.current) drawn.push(...((await d.evaluate<string[]>(js.ALL_TEXT, f)) ?? []));
+    const all = [...said, said.join("").replaceAll("\0", ""), ...drawn].map(flat);
+    return all.some((t) => wanted.some((w) => t.includes(w)));
   }
 
   async screenshot(id?: string): Promise<string> {

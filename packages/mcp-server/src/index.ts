@@ -8,6 +8,8 @@
 export { buildServer, type ServerOptions } from "./server.js";
 export {
   ReflectSession,
+  STEP_ACTIONS,
+  checkStep,
   OptionError,
   UnknownElementError,
   type SnapshotArgs,
@@ -17,6 +19,7 @@ export {
   type Action,
   type ActArgs,
   type ActEnvelope,
+  type CheckArgs,
   type BrowserSource,
   type Effect,
   type SessionOptions,
@@ -29,4 +32,6 @@ export { login, type LoginOptions } from "./login.js";
 export { ManagedBrowser, type ManagedOptions } from "./managed-browser.js";
 export { SnapshotStore, DEFAULT_KEEP } from "./snapshot-store.js";
 export type { ResetReason } from "./snapshot-store.js";
+export { parsePattern, type Pattern } from "./match.js";
+export { copyProfile } from "./profile.js";
 export { launchBrowser, sweepStaleProfiles, type LaunchedBrowser, type LaunchOptions } from "./launch-browser.js";

@@ -61,6 +61,13 @@ describe("run_steps", () => {
     await l.open(`<ul>${Array.from({ length: 30 }, (_, i) => `<li><button onclick="rec(${i})">Item ${i}</button></li>`).join("")}</ul>`);
     expect((await l.session.steps([{ do: "click", on: 'btn "Item 27"' }])).ok).toBe(true);
   }, T);
+  it("names the check that never came true, not a message that faded meanwhile", async () => {
+    await l.open(`<button onclick="t.textContent='Saved';setTimeout(()=>t.textContent='',600)">Save</button><p id=t></p><p>Draft</p>`);
+    const why = async (step: object) => (await l.session.steps([{ do: "click", on: 'btn "Save"', ...step }], 1500)).failed!.why;
+    expect(await why({ expect: ["Saved", "Published"] })).toBe("not true after 1.5 s: Published");
+    expect(await why({ expect: ["Saved"], gone: ["Draft"] })).toBe("still on the page after 1.5 s: Draft");
+    expect(await why({ expect: ["Saved"], url: "/elsewhere" })).toMatch(/did not come to contain \/elsewhere/);
+  }, T);
   it("rejects a malformed plan before doing any of it", async () => {
     await l.open(TODO);
     await expect(l.session.steps([{ do: "click", on: 'btn "Add"' }, { expect: ['btn "Add" [wobbly]'] }])).rejects.toThrow("unknown state");

@@ -279,8 +279,8 @@ export class PageDriver {
   }
 
   private note(kind: PageEvent["kind"], text: string): void {
-    const clean = text.replace(/\s+/g, " ").trim().slice(0, 300);
-    this.events.push({ at: ++this.seq, kind, text: clean });
+    const clean = text.replace(/\s+/g, " ").trim();
+    this.events.push({ at: ++this.seq, kind, text: clean.length > 300 ? `${clean.slice(0, 299)}…` : clean });
     if (this.events.length > KEEP_PROBLEMS) this.events.shift();
   }
 

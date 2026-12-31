@@ -176,6 +176,27 @@ describe("a browser that does not answer", () => {
   }, T);
 });
 
+describe("a browser that dies during run_steps", () => {
+  it("does not make a check for `gone` true with its empty page", async () => {
+    const browser = new ManagedBrowser();
+    const session = new ReflectSession(browser);
+    try {
+      pages["/err"] = "<p>Error</p>";
+      await session.snapshot({ url: `${site.origin}/err` });
+      const run = session.steps([{ gone: ["Error"] }], 20_000);
+      setTimeout(() => process.kill(browser.pid!, "SIGKILL"), 1000);
+      expect(await run).toMatchObject({ ok: false, ran: 0, failed: { why: expect.stringContaining("browser had closed") } });
+      expect(session.lost).toBe(1);
+      // Opening a page anew needs nothing of the old one.
+      process.kill(browser.pid!, "SIGKILL");
+      await sleep(500);
+      expect(await session.steps([{ do: "open", text: `${site.origin}/s`, expect: ['btn "Go"'] }])).toMatchObject({ ok: true });
+    } finally {
+      await browser.stop();
+    }
+  }, T);
+});
+
 describe("in a person's own browser", () => {
   it("leaves the tabs they had alone, and the browser running", async () => {
     pages["/mine"] = `<h1>Unsaved draft</h1>`;
