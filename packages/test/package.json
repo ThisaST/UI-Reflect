@@ -1,0 +1,44 @@
+{
+  "name": "@ui-reflect/test",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Run UI tests written as plain steps, in a real browser and without a model",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ThisaST/UI-Reflect.git",
+    "directory": "packages/test"
+  },
+  "homepage": "https://reflector.thisara.me",
+  "engines": {
+    "node": ">=24"
+  },
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "ui-reflect": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --maxConcurrency=4",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@ui-reflect/mcp-server": "workspace:*",
+    "yaml": "^2.9.1",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

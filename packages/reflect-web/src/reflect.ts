@@ -78,8 +78,15 @@ export interface ReflectResult {
   /** id → backendDOMNodeId, for element resolution and actions. */
   backendIds: Map<string, number>;
   /** The same tree with nothing folded or cut short, and its ids; only with `full: true`. */
-  full?: { tree: UITree; backendIds: Map<string, number> };
+  full?: { tree: UITree; backendIds: Map<string, number>; pieces: ReadonlyMap<string, TextPiece[]> };
 }
+
+/** One of the DOM texts that were joined into one node. */
+export interface TextPiece {
+  backendId?: number;
+  text: string;
+}
+type Joined = AXNode & { pieces?: TextPiece[] };
 
 /** Extract non-default state from an AX node. */
 function stateOf(node: AXNode): UIState | undefined {
@@ -131,8 +138,9 @@ function isSkippable(node: AXNode): boolean {
  * since "3" and "12" in two styled spans are not 312, and only while the result is
  * short enough to be shown whole.
  */
-function joinTexts(children: Array<AXNode | undefined>, byId: Map<string, AXNode>): AXNode[] {
-  const out: AXNode[] = [];
+function joinTexts(children: Array<AXNode | undefined>, byId: Map<string, AXNode>): Joined[] {
+  const out: Joined[] = [];
+  const piece = (n: AXNode): TextPiece => ({ backendId: n.backendDOMNodeId, text: raw(n) });
   const plain = (n: AXNode) =>
     roleOf(n) === "StaticText" && !isSkippable(n) && (n.childIds ?? []).every((c) => !byId.has(c) || DROP_ROLES.has(roleOf(byId.get(c)!)));
   const raw = (n: AXNode) => visibleText(String(n.name?.value ?? ""));
@@ -140,7 +148,7 @@ function joinTexts(children: Array<AXNode | undefined>, byId: Map<string, AXNode
     if (!n) continue;
     const last = out.at(-1);
     if (last && plain(last) && plain(n) && (/[\s$€£¥₹#@([/]$/.test(raw(last)) || /^[\s%)\],.;:!?°]/.test(raw(n))) && raw(last).length + raw(n).length <= NAME_MAX) {
-      out[out.length - 1] = { ...last, name: { type: "computedString", value: raw(last) + raw(n) } };
+      out[out.length - 1] = { ...last, name: { type: "computedString", value: raw(last) + raw(n) }, pieces: [...(last.pieces ?? [piece(last)]), piece(n)] };
     } else out.push(n);
   }
   return out;
@@ -159,17 +167,21 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
 
   const nodes: UINode[] = [];
   const backendIds = new Map<string, number>();
+  const pieces = new Map<string, TextPiece[]>();
   const idFor = (opts.ids ?? new StableIds()).capture();
 
   const geometry = opts.geometry;
   const vp = opts.viewport;
+
+  /** Also of a wrapper that is not shown itself: Chrome ignores a floated or block `<span>`. */
+  const childrenOf = (n: AXNode) => joinTexts((n.childIds ?? []).map((c) => byId.get(c)), byId);
 
   /**
    * Recursively build UINodes. Returns the assigned id, or null when the node
    * itself is skipped (its surviving children are attached to `parentChildren`).
    */
   const build = (
-    axNode: AXNode,
+    axNode: Joined,
     isRoot: boolean,
     parentChildren: string[],
     parentName: string,
@@ -184,10 +196,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
 
     // Skip hidden/ignored wrappers, but descend so stateful descendants survive.
     if (!isRoot && isSkippable(axNode)) {
-      for (const cid of axNode.childIds ?? []) {
-        const child = byId.get(cid);
-        if (child) build(child, false, parentChildren, parentName, parentValue);
-      }
+      for (const child of childrenOf(axNode)) build(child, false, parentChildren, parentName, parentValue);
       return;
     }
 
@@ -226,6 +235,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
       : buildSemanticNode(id, axNode, opts);
 
     if (backendId !== undefined) backendIds.set(id, backendId);
+    if (axNode.pieces) pieces.set(id, axNode.pieces);
 
     // Geometry-derived fields (spatial mode / opaque regions).
     let bbox: BBox | undefined;
@@ -239,10 +249,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
     // Invisible, unimportant node → don't emit it, but keep its children.
     const keepDespiteZero = opaque || isStateful(axNode) || (node.aff?.length ?? 0) > 0;
     if (zeroArea && !keepDespiteZero) {
-      for (const cid of axNode.childIds ?? []) {
-        const child = byId.get(cid);
-        if (child) build(child, false, parentChildren, parentName);
-      }
+      for (const child of childrenOf(axNode)) build(child, false, parentChildren, parentName);
       return;
     }
 
@@ -254,9 +261,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
       // Kept when the value is cut short on its own line, as the text then says more.
       const own = valueOf(axNode).trim();
       const value = own ? (own.length <= VAL_MAX ? own : "") : roleOf(axNode) === "generic" ? parentValue : "";
-      for (const child of joinTexts((axNode.childIds ?? []).map((c) => byId.get(c)), byId)) {
-        build(child, false, children, thisName, value);
-      }
+      for (const child of childrenOf(axNode)) build(child, false, children, thisName, value);
     }
     if (children.length > 0) node.ch = children;
 
@@ -290,7 +295,7 @@ export function reflectAXTree(ax: AXTreeResult, opts: ReflectOptions = {}): Refl
   const result: ReflectResult = { tree, backendIds: surviving(tree) };
   if (opts.full) {
     const all = prune(rawTree, { whole: true });
-    result.full = { tree: all, backendIds: surviving(all) };
+    result.full = { tree: all, backendIds: surviving(all), pieces };
   }
   return result;
 }

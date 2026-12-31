@@ -10,6 +10,11 @@ Three packages are published to npm; `@ui-reflect/bench` is private and never is
 
 All three share one version and are released together.
 
+`@ui-reflect/test` is not published yet (`private: true`). Its first version has
+to be newer than 0.2.0, and all four packages have to get it together: the
+`mcp-server` 0.2.0 on npm lacks what the runner imports, so with that one it stops
+at the start. npm also wants the first version of a new package published by hand.
+
 ## Let npm trust the workflow (once, needs the npm account owner)
 
 Version 0.1.0 was published by hand on 2026-12-27. Later versions are published

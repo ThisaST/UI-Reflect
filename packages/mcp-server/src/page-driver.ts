@@ -174,7 +174,7 @@ export class PageDriver {
       const accept = safe || word === "accept" || typed;
       const promptText = typed ? this.answer : undefined;
       void t.send("Page.handleJavaScriptDialog", { accept, ...(promptText !== undefined ? { promptText } : {}) }, sid).catch(() => {});
-      const did = p.type === "alert" ? "closed" : accept ? "accepted" : 'dismissed; repeat the action with dialog:"accept" to accept it';
+      const did = p.type === "alert" && !word ? "closed" : accept ? "accepted" : word === "dismiss" ? "dismissed" : 'dismissed; repeat the action with dialog:"accept" to accept it';
       this.note("dialog", `${p.type} (${did})${p.message ? `: ${p.message}` : ""}`);
     });
 
@@ -279,8 +279,8 @@ export class PageDriver {
   }
 
   private note(kind: PageEvent["kind"], text: string): void {
-    const clean = text.replace(/\s+/g, " ").trim().slice(0, 300);
-    this.events.push({ at: ++this.seq, kind, text: clean });
+    const clean = text.replace(/\s+/g, " ").trim();
+    this.events.push({ at: ++this.seq, kind, text: clean.length > 300 ? `${clean.slice(0, 299)}…` : clean });
     if (this.events.length > KEEP_PROBLEMS) this.events.shift();
   }
 

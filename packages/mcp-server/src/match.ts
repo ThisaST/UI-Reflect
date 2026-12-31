@@ -23,10 +23,11 @@ import { ActionError } from "./errors.js";
 
 /** Several elements fit where one was asked for. */
 export class SeveralError extends ActionError {
-  constructor(readonly nodes: UINode[]) {
+  constructor(readonly nodes: UINode[], hint = "") {
     super(
       `${nodes.length} elements fit: ${nodes.slice(0, 8).map((n) => `#${n.id}`).join(", ")}${nodes.length > 8 ? ", …" : ""}. ` +
-        'Use one id, or narrow it with a container: row "Ada*" > btn "Edit"',
+        'Use one id, or narrow it with a container: row "Ada*" > btn "Edit"' +
+        hint,
     );
   }
 }
@@ -108,7 +109,7 @@ function parsePart(src: string): Part {
   if (states.some((f) => !(f in FLAGS)) && m[2] === undefined && m[3] === undefined && !m[6] && (!m[1] || (states.every((f) => !(f in FLAGS)) && !roleCode(m[1])))) return { words: s, flags: [] };
   const any = m[1] === "*";
   const role = any ? undefined : m[1] && roleCode(m[1]);
-  if (m[1] && !any && !role) throw new ActionError(`unknown role before the quotes; use one as the snapshot writes it (btn, lnk, inp, sel, row, …), or the quoted name alone`);
+  if (m[1] && !any && !role) throw new ActionError(`unknown role before the quotes; use one as the snapshot writes it (btn, lnk, inp, chk, sel, hdg, row, itm, …), or the quoted name alone`);
   const flags = states.filter((f) => !/^([ctsfh]+|off)$/.test(f)); // what it can do, not how it is
   for (const f of flags) if (!(f in FLAGS)) throw new ActionError(`unknown state in brackets; use one of: ${Object.keys(FLAGS).join(", ")}`);
   const value = m[3] !== undefined ? unescape(m[3]) : m[4]?.trim() || undefined;
@@ -142,9 +143,10 @@ function splitsNumber(hay: string, i: number, end: number): boolean {
   const digit = (c: string | undefined) => c !== undefined && /\d/.test(c);
   const before = hay[i - 1];
   const after = hay[end];
+  // Nor is "$5" in "-$5".
+  if (/^(\p{Sc}\s?)?\d/u.test(hay.slice(i, end)) && /(^|[^\p{L}\p{N}%)\p{Sc}]|(^|\D)\p{Sc})[-\u2212\u2013](\p{Sc}\s?)?$/u.test(hay.slice(0, i))) return true;
   if (digit(hay[i])) {
     if ((before === "," || before === ".") && digit(hay[i - 2])) return true;
-    if (before === "-" && !/[\p{L}\p{N}]/u.test(hay[i - 2] ?? " ")) return true;
   }
   return digit(hay[end - 1]) && (after === "," || after === ".") && digit(hay[end + 1]);
 }
@@ -161,7 +163,12 @@ function wordsIn(text: string, words: string): boolean {
   const esc = (p: string) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const edge = (p: string, side: "<!" | "!") => (LETTER.test((side === "!" ? p.at(-1) : p[0]) ?? "") ? `(?${side}[\\p{L}\\p{N}])` : "");
   // Never across \0, which keeps texts apart that only stand side by side.
-  return new RegExp(edge(pieces[0]!, "<!") + pieces.map(esc).join("[^\\0]*") + edge(pieces.at(-1)!, "!"), "u").test(hay);
+  const re = new RegExp(edge(pieces[0]!, "<!") + pieces.map(esc).join("[^\\0]*") + edge(pieces.at(-1)!, "!"), "gu");
+  for (let m = re.exec(hay); m; m = re.exec(hay)) {
+    if (!splitsNumber(hay, m.index, m.index + m[0].length)) return true;
+    re.lastIndex = m.index + 1;
+  }
+  return false;
 }
 
 const LETTER = /[\p{L}\p{N}]/u;
@@ -281,8 +288,6 @@ export function findOne(tree: UITree, src: string): UINode | "none" {
   let hits = findAll(tree, pattern);
   // Prefer what can be used over the text inside it.
   const usable = hits.filter((n) => n.aff?.length);
-  if (usable.length > 0) hits = usable;
-  if (hits.length === 0) return "none";
   // <li role=menuitem><a>Save</a></li>: one thing to press, in two layers.
   const inner = (n: UINode): Set<string> => {
     const out = new Set<string>();
@@ -294,6 +299,21 @@ export function findOne(tree: UITree, src: string): UINode | "none" {
     return out;
   };
   const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  if (usable.length > 0) {
+    // "Trim bowls" is what a text says in full, and only the end of `btn "Delete Trim bowls"`.
+    // What begins with it, or is a field that a text beside it names, is what was meant.
+    const words = norm(pattern.parts.at(-1)!.words ?? "").toLowerCase();
+    const says = (n: UINode) => norm(n.name ?? "").toLowerCase();
+    const whole = (n: UINode) => says(n) === words;
+    const field = (n: UINode) => n.aff?.includes("t") || /^(inp|sel|chk|rad)$/.test(n.role);
+    if (words && !usable.some((n) => says(n).startsWith(words) || field(n))) {
+      const inUse = new Set(usable.flatMap((n) => [...inner(n)]));
+      const apart = hits.filter((n) => whole(n) && !inUse.has(n.id));
+      if (apart.length > 0) throw new SeveralError([...apart, ...usable], `. In quotes, as '"Name"', it means only what is called exactly that`);
+    }
+    hits = usable;
+  }
+  if (hits.length === 0) return "none";
   if (hits.length > 1 && hits.every((n, i) => i === 0 || (n.name === hits[0]!.name && inner(hits[i - 1]!).has(n.id)))) return hits[0]!;
   if (hits.length > 1) throw new SeveralError(hits);
   return hits[0]!;

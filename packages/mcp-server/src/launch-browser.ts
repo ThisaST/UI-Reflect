@@ -166,10 +166,38 @@ export async function removeFolder(dir: string, timeoutMs = 1500): Promise<void>
   }
 }
 
+/**
+ * The same while the process ends, when nothing can be awaited. There the browser
+ * was killed a moment ago, and its helpers may make a folder again that is gone:
+ * done only when all have stayed away for `quietMs`.
+ */
+export function removeFoldersNow(folders: Iterable<string>, timeoutMs = 1500, quietMs = 200): void {
+  const dirs = [...folders];
+  if (!dirs.length) return;
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + timeoutMs;
+  let seen = Date.now();
+  while (Date.now() < deadline && Date.now() - seen < quietMs) {
+    for (const dir of dirs) {
+      if (!existsSync(dir)) continue;
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // written to meanwhile, or locked
+      }
+      seen = Date.now();
+    }
+    Atomics.wait(wait, 0, 0, 20);
+  }
+}
+
 /** Browsers to take down with us if the process ends in any other way than `close`. */
 const running = new Set<ChildProcess>();
+/** Temporary folders, of these browsers and for downloads, that must not outlive us. */
+export const throwaway = new Set<string>();
 process.on("exit", () => {
   for (const child of running) child.kill("SIGKILL");
+  removeFoldersNow(throwaway);
 });
 
 /** Launch a managed browser and resolve once its DevTools endpoint answers. */
@@ -177,6 +205,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
   const bin = resolveBinary();
   const kept = opts.profileDir ? await openProfile(opts.profileDir) : undefined;
   const userDataDir = kept?.dir ?? mkdtempSync(join(tmpdir(), `${PROFILE_PREFIX}${process.pid}-`));
+  if (!kept) throwaway.add(userDataDir);
 
   const args = [
     (opts.headless ?? headless()) ? "--headless=new" : "",
@@ -246,6 +275,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
     if (kept) return kept.release();
     // Always remove the throwaway profile dir so it can't accumulate in tmp.
     await removeFolder(userDataDir);
+    throwaway.delete(userDataDir);
   };
 
   try {

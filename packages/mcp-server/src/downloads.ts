@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { extname, isAbsolute, join, relative } from "node:path";
 import type { CDPTransport } from "@ui-reflect/reflect-web";
 import { ActionError } from "./errors.js";
-import { DOWNLOADS_PREFIX } from "./launch-browser.js";
+import { DOWNLOADS_PREFIX, throwaway } from "./launch-browser.js";
 import { expandHome } from "./profile.js";
 
 /** A page must not be able to fill the disk. */
@@ -139,7 +139,8 @@ export class Downloads {
   }
 
   private staging(): string {
-    return (this.temp ??= mkdtempSync(join(tmpdir(), `${DOWNLOADS_PREFIX}${process.pid}-`)));
+    if (!this.temp) throwaway.add((this.temp = mkdtempSync(join(tmpdir(), `${DOWNLOADS_PREFIX}${process.pid}-`))));
+    return this.temp;
   }
 
   private keep(d: Download, file: string): void {
@@ -249,7 +250,13 @@ export class Downloads {
 
   /** Remove the temporary folder. Files in a folder that was asked for stay. */
   dispose(): void {
-    if (this.temp) rmSync(this.temp, { recursive: true, force: true });
+    if (!this.temp) return;
+    try {
+      rmSync(this.temp, { recursive: true, force: true });
+      throwaway.delete(this.temp);
+    } catch {
+      // Chrome may still write to it; tried again when the process ends.
+    }
     this.temp = undefined;
   }
 }

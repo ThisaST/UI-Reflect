@@ -68,6 +68,9 @@ also a role in quotes. If several fit, the step fails and lists their
 ids, with the row, card or heading each belongs to under `fit`; it never picks one. `expect` and `gone` wait until all are true at the same time. A check
 that already held before its step is listed under `already`, because it proves
 nothing. `gone` is strict: it also looks for the text across bold parts and links.
+Checks go by what a person can see: text that is wholly transparent, or in a box
+closed to no height or width, counts as gone, although a snapshot still lists it.
+An answer to a `dialog` that never opened is listed under `unasked`.
 There is no code to run, so there is nothing for a page to inject into.
 
 ### `check_ui`
