@@ -61,13 +61,23 @@ function kill(p: ChildProcess, signal: NodeJS.Signals): void {
     // all gone
   }
 }
+/** Is anything left of it, or of what it started? */
+function alive(p: ChildProcess): boolean {
+  try {
+    return process.platform !== "win32" && process.kill(-p.pid!, 0);
+  } catch {
+    return false;
+  }
+}
+/** By a signal. A shell that waited for the command says so with 128 and the number of the signal. */
+const killed = (code: number | null) => code === null || (code > 128 && code <= 192);
 process.on("exit", () => running.forEach((p) => kill(p, "SIGKILL")));
 
 /** End every agent, with a moment to close its browser. */
 export async function stopGoals(): Promise<void> {
   stopping = true;
   for (const p of running) kill(p, "SIGTERM");
-  for (let i = 0; i < 40 && running.size; i++) await sleep(100);
+  for (let i = 0; i < 50 && running.size; i++) await sleep(100);
 }
 
 const MOST = 1_000_000;
@@ -94,6 +104,9 @@ async function shell(command: string, cwd: string, env: Record<string, string>, 
   clearTimeout(timer);
   // Something it left running may hold on to its output.
   await Promise.race([closed, sleep(2000)]);
+  // Such as the server of a browser tool, which then closes its browser and takes its folders away.
+  kill(p, "SIGTERM");
+  for (let i = 0; i < 20 && alive(p); i++) await sleep(100);
   kill(p, "SIGKILL");
   running.delete(p);
   return { code, out, err, timedOut };
@@ -148,13 +161,13 @@ async function command(what: "reset" | "verify", when: "before" | "after", test:
   const line = test.goal[what]!;
   const once = () => shell(line, test.dir, env, VERIFY_MS);
   // A script that crashes also ends with 1, but says nothing on its standard output.
-  const crashed = ({ code, out, timedOut }: Awaited<ReturnType<typeof once>>) => !timedOut && !!code && (code !== 1 || !out.trim());
+  const crashed = ({ code, out, timedOut }: Awaited<ReturnType<typeof once>>) => !timedOut && !!code && !killed(code) && (code !== 1 || !out.trim());
   let r = await once();
   if (when === "after" && crashed(r) && !stopping) r = await once();
   const says = r.err.trim() ? `: ${last(r.err, secrets)}` : "";
   const broken = (why: string) => new HarnessError(`${test.name}: ${what} (${line}) ${why}${says}`);
   if (r.timedOut) throw broken(`did not end within ${VERIFY_MS / 1000} s`);
-  if (r.code === null) throw broken("was killed");
+  if (killed(r.code)) throw broken("was killed");
   if (what === "reset" && r.code) throw broken(`ended with ${r.code}`);
   if (what === "verify" && crashed(r)) {
     const why = `ended with ${r.code} and gave no reason on its standard output, so it seems to have crashed`;
@@ -243,7 +256,7 @@ async function trial(test: GoalTest, key: string, keyNow: () => string, agent: A
   writeFileSync(join(dir, "output.txt"), secrets.mask(run.out));
   if (stopping) throw new HarnessError("stopped");
   // No login, no network, a limit reached: nothing the agent did in the app.
-  if (run.code !== 0 && !run.timedOut) throw new HarnessError(`the agent ${agent.name} ${run.code === null ? "was killed" : `ended with ${run.code}`} at "${test.name}": ${last(run.err, secrets) || last(run.out, secrets)}`);
+  if (run.code !== 0 && !run.timedOut) throw new HarnessError(`the agent ${agent.name} ${killed(run.code) ? "was killed" : `ended with ${run.code}`} at "${test.name}": ${last(run.err, secrets) || last(run.out, secrets)}`);
 
   const answer = answerIn(run.out);
   const { seen, ...is } = await look("after", test, { ...env, UIR_ANSWER: answer ?? "" }, secrets, logins);

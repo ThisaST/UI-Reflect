@@ -176,8 +176,8 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
     if (now.document === before.document && now.url === before.url && now.url !== url) throw new Failed({ at, why: "its address opened no page: it may be a download, or the page sent us back to where we were" });
     if (now.status && now.status >= 400) throw new Failed({ at, why: `the server answered ${now.status}` });
   };
-  /** Take steps, all of which have to work out. */
-  const take = async (steps: Step[], shown: string[], label: (i: number) => string, strict: boolean) => {
+  /** Take steps, all of which have to work out. `own` are those of the test, not of its setup. */
+  const take = async (steps: Step[], shown: string[], label: (i: number) => string, own: boolean) => {
     if (!steps.length) return;
     const partial = session.partialReads;
     const r = await session.steps(steps, test.waitMs, deadline);
@@ -185,11 +185,12 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
     const useless: { step: number; what: string }[] = [];
     for (const a of r.already ?? []) {
       const [, i, what] = /^step (\d+): (.*)$/s.exec(a)!;
+      // After a goal the steps only look: what the agent did is there before them.
+      if (test.goal) continue;
       // Setup may well find things as it wants them. In a test, a check that could
       // not fail is a bug that is not seen.
-      if (strict && !r.failed) useless.push({ step: Number(i), what: what! });
-      // After a goal the steps only look: what the agent did is there before them.
-      else if (!test.goal) warnings.push(`${label(Number(i))}: already true before the step, so it proves nothing: ${what}`);
+      if (own && !r.failed) useless.push({ step: Number(i), what: what! });
+      else warnings.push(`${label(Number(i))}: already true before the step, so it proves nothing: ${what}`);
     }
     if (r.failed) {
       const { step, why, closest, fit } = r.failed;
@@ -201,7 +202,7 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
     if ((await where()).url.startsWith("chrome-error:")) throw new Failed({ ...last, why: "it ended on a page that could not be loaded" });
     for (const u of r.unasked ?? []) {
       const [, i, what] = /^step (\d+): (.*)$/s.exec(u)!;
-      if (strict) throw new Failed({ at: label(Number(i)), step: shown[Number(i) - 1], why: `${what}: the step has a \`dialog\`, so the page should ask` });
+      if (own) throw new Failed({ at: label(Number(i)), step: shown[Number(i) - 1], why: `${what}: the step has a \`dialog\`, so the page should ask` });
       warnings.push(`${label(Number(i))}: ${what}`);
     }
     const [first] = useless;
@@ -221,7 +222,7 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
   await enter(test.url, "start page");
   await take(test.setup, test.shown.setup, (i) => `setup step ${i} of ${test.setup.length}`, false);
   if (test.then !== undefined) await enter(test.then, "the test's own page");
-  await take(test.steps, test.shown.steps, (i) => `step ${i} of ${test.steps.length}`, !test.goal);
+  await take(test.steps, test.shown.steps, (i) => `step ${i} of ${test.steps.length}`, true);
 
   if (test.check) {
     if (Date.now() > deadline) throw new Failed({ at: "check", why: "time ran out before the visual check" });

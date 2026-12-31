@@ -116,10 +116,13 @@ describe("ui-reflect eval", () => {
 
   it("never takes a script or an agent that was killed for an answer", async () => {
     const verify = await evaluate(folder("    verify: node killed.mjs\n"), ["liar"]);
-    expect(verify.out).toMatch(/verify \(node killed\.mjs\) (was killed|ended with 137)/);
+    expect(verify.out).toMatch(/verify \(node killed\.mjs\) was killed/);
+    // Some shells wait for the command, and then end with 137 themselves.
+    const waited = await evaluate(folder("    verify: node killed.mjs; exit $?\n"), ["liar"]);
+    expect(waited.out).toMatch(/was killed/);
     const agent = await evaluate(folder(), ["killed"]);
-    expect(agent.out).toMatch(/the agent killed (was killed|ended with 137)/);
-    expect([verify.code, agent.code]).toEqual([2, 2]);
+    expect(agent.out).toMatch(/the agent killed was killed/);
+    expect([verify.code, waited.code, agent.code]).toEqual([2, 2, 2]);
   }, T);
 
   it("counts it against the agent when verify no longer works after it", async () => {
@@ -210,6 +213,23 @@ describe("ui-reflect eval", () => {
     } finally {
       app.close();
     }
+  }, T);
+
+  it("does not pass when a dialog its steps answer never opens", async () => {
+    const dir = folder(`    url: ${site.origin}/asks\n    verify: node verify.mjs\n    steps: [{ do: click, on: btn "Quiet", dialog: accept, expect: done }]\n`);
+    const r = await evaluate(dir, ["good"]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.trial("good")).toMatchObject({ passed: false, parts: { verify: { ok: true }, page: { ok: false } } });
+    expect(r.trial("good").parts.page.why).toMatch(/no dialog opened to answer/);
+  }, T);
+
+  it("gives what an agent left running a moment to clean up", async () => {
+    const dir = folder("    verify: node verify.mjs\n");
+    writeFileSync(join(dir, "server.mjs"), `import { writeFileSync } from "node:fs"; process.on("SIGTERM", () => setTimeout(() => (writeFileSync("cleaned", ""), process.exit()), 300)); writeFileSync("up", ""); setInterval(() => {}, 1000);`);
+    agentIs(dir, `const { spawn } = await import("node:child_process"), { existsSync } = await import("node:fs"); spawn("node", ["server.mjs"], { stdio: "ignore" }).unref(); while (!existsSync("up")) await new Promise((r) => setTimeout(r, 20))`);
+    const r = await evaluate(dir, ["leaves"]);
+    expect(r.code, r.out).toBe(0);
+    expect(existsSync(join(dir, "cleaned"))).toBe(true);
   }, T);
 
   it("saves nothing of a trial that is broken off while it is checked", async () => {
