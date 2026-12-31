@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { FileError, loadTests } from "../src/file.js";
-import { answerIn, answers, keyOf, type GoalTest, type Trial } from "../src/goal.js";
+import { answerIn, answers, keyOf, Printed, type GoalTest, type Trial } from "../src/goal.js";
 import { chance, summary } from "../src/goal-report.js";
 import { Secrets } from "../src/values.js";
 
@@ -63,6 +63,56 @@ describe("a test with a goal", () => {
     const file = join(dir, "readme.ui.yaml");
     writeFileSync(file, text);
     expect(loadTests(file, {}, new Secrets()).map((t) => t.goal!.trials)).toEqual([5, 5]);
+  });
+});
+
+describe("what a program prints", () => {
+  it("is cut without leaving a part of a secret, wherever the cut falls", () => {
+    for (const secret of ["hunter2", "line-one\nline-two\nline-three", "ab ab ab", "päss wörd🔑x", "a.b*c(d)"]) {
+      const secrets = new Secrets();
+      secrets.add("secret.S", secret);
+      const forms = [secret, encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1), secret.toUpperCase()];
+      for (const form of forms) {
+        // The cut goes through every place in it, and before and after it.
+        for (let after = 0; after <= form.length + 20; after++) {
+          const p = new Printed(secrets, 60);
+          p.add(`${"#".repeat(200)}${form}${"=".repeat(Math.max(0, 60 - after))}`);
+          expect(p.shown.replaceAll("${secret.S}", ""), `${form} ${after}`).toMatch(/^#*=*$/);
+        }
+        // In pieces of any size, one after the other without end.
+        for (let size = 1; size < 90; size += 4) {
+          const p = new Printed(secrets, 60), all = `${form}#`.repeat(40);
+          for (let i = 0; i < all.length; i += size) p.add(all.slice(i, i + size));
+          expect(p.shown.replaceAll("${secret.S}", ""), `${form} by ${size}`).toMatch(/^#*$/);
+        }
+      }
+    }
+  });
+
+  it("keeps its end whole, and says a secret with colours in it by its name", () => {
+    const secrets = new Secrets();
+    secrets.add("secret.S", "hunter2");
+    const p = new Printed(secrets, 100);
+    for (let i = 0; i < 500; i++) p.add(`${i}\n`);
+    expect(p.shown.endsWith(Array.from({ length: 20 }, (_, i) => `${480 + i}\n`).join(""))).toBe(true);
+    expect(p.shown.length).toBeLessThanOrEqual(200);
+    p.add("\x1b[1mhun\x1b[31mter\x1b[0m2\x1b[");
+    p.add("0m!");
+    expect(p.shown).toMatch(/499\n\$\{secret\.S\}!$/);
+    const none = new Printed(new Secrets(), 10);
+    none.add("x".repeat(100));
+    expect(none.shown).toBe("x".repeat(10));
+  });
+
+  it("takes little time, however much it is", () => {
+    const secrets = new Secrets();
+    secrets.add("secret.S", "k".repeat(3000));
+    secrets.add("secret.T", "line one\nline two");
+    secrets.mask("line one line"); // building the search for a long key takes a while, but only once
+    const p = new Printed(secrets), started = Date.now(), piece = "line one\n kkkk \x1b[1m".repeat(3000);
+    for (let i = 0; i < 80; i++) p.add(piece);
+    expect(p.shown.length).toBeGreaterThan(900_000);
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 });
 

@@ -50,6 +50,17 @@ export class Secrets {
     });
   }
 
+  /** Where to cut a text, at `at` or later, so that none of them is cut in two: half of one is not known for one. */
+  cutAt(text: string, at: number): number {
+    if (!this.known.size) return at;
+    this.pattern ??= this.compile();
+    for (const m of text.matchAll(this.pattern.re)) {
+      if (m.index >= at) break;
+      at = Math.max(at, m.index + m[0].length);
+    }
+    return at;
+  }
+
   /** Does a snapshot have one of them spread over fields, as one-time codes are typed? */
   scattered(page: string): boolean {
     const flat = (s: string) => s.replace(/[\s\p{Cf}]+/gu, "").toLowerCase();
