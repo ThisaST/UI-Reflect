@@ -47,6 +47,7 @@ success, we publish the negative result and pivot.
 | [`@ui-reflect/schema`](packages/schema) | ✅ | Node types, compact JSON + text serializers, diff, token accounting, A2UI export |
 | [`@ui-reflect/reflect-web`](packages/reflect-web) | ✅ | CDP reflector + pruning pipeline; verified on live pages |
 | [`@ui-reflect/mcp-server`](packages/mcp-server) | ✅ | MCP tools wrapping the reflector; self-launches a managed browser |
+| [`@ui-reflect/test`](packages/test) | 🟡 | `ui-reflect test`: UI tests as files of plain steps, run without a model, with failure reports and JUnit; not on npm yet |
 | [`@ui-reflect/bench`](packages/bench) | 🟡 | Token comparison **above the 30% gate**: 50.5% median vs real ARIA on agent snapshots, 46.3% with lists expanded, 45.7% with nothing clipped, N=18 pages, re-measured 2026-12-26; task success **within 3 points** on 427 tasks with Claude Sonnet 5.6: 425 vs 425, 95% CI [−1.1, +1.1] ([held-out result](packages/bench/report/held-out-result.md)) |
 
 **Over 440 tests** across the workspace, many against real Chrome. **The token half of the go/no-go is
