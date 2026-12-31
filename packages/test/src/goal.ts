@@ -80,17 +80,36 @@ export async function stopGoals(): Promise<void> {
   for (let i = 0; i < 50 && running.size; i++) await sleep(100);
 }
 
-const MOST = 1_000_000;
+/** The end of what a program prints: at least its last million characters, if there are as many. */
+export class Printed {
+  /** As it is, so only to look something up in. */
+  text = "";
+  constructor(
+    private readonly secrets: Secrets,
+    private readonly most = 1_000_000,
+  ) {}
 
-async function shell(command: string, cwd: string, env: Record<string, string>, timeoutMs: number) {
+  add(more: string): void {
+    this.text += more;
+    if (this.text.length <= 2 * this.most) return;
+    this.text = this.text.replace(STYLES, "");
+    if (this.text.length > this.most) this.text = this.text.slice(this.secrets.cutAt(this.text, this.text.length - this.most));
+  }
+
+  /** To be written or shown. Masked as a whole, and without colours, which may stand within a secret. */
+  get shown(): string {
+    return this.secrets.mask(this.text.replace(STYLES, ""));
+  }
+}
+
+async function shell(command: string, cwd: string, env: Record<string, string>, timeoutMs: number, secrets: Secrets) {
   const started = Date.now();
   const p = spawn(command, { shell: true, cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
   running.add(p);
-  let out = "", err = "", timedOut = false;
-  // Without the line that is cut in two: half a secret is not known for one.
-  const tail = (s: string) => (s.length > MOST ? s.slice(-MOST).replace(/^[^\n]*\n/, "") : s);
-  p.stdout.setEncoding("utf8").on("data", (d: string) => (out = tail(out + d)));
-  p.stderr.setEncoding("utf8").on("data", (d: string) => (err = tail(err + d)));
+  const out = new Printed(secrets), err = new Printed(secrets);
+  let timedOut = false;
+  p.stdout.setEncoding("utf8").on("data", (d: string) => out.add(d));
+  p.stderr.setEncoding("utf8").on("data", (d: string) => err.add(d));
   const closed = new Promise<void>((r) => p.once("close", () => r()));
   const ended = new Promise<number | null>((r) => {
     p.once("exit", (code) => r(code));
@@ -116,9 +135,9 @@ async function shell(command: string, cwd: string, env: Record<string, string>, 
 
 /**
  * How what was printed begins and ends: some languages say first what went wrong and then
- * where, others the other way round. Masked before it is cut, since half a secret is not known for one.
+ * where, others the other way round.
  */
-const brief = (s: string, secrets: Secrets) => secrets.mask(s).trim().replace(/^([^]{400})[^]+([^]{400})$/, "$1 … $2");
+const brief = (p: Printed) => p.shown.trim().replace(/^([^]{400})[^]+([^]{400})$/, "$1 … $2");
 
 /** What every agent is told, so that none is told more than another. */
 export const promptFor = (test: GoalTest) => `Use the browser to do a task in the web app at ${test.then ?? test.url}
@@ -164,12 +183,12 @@ const serves = (url: string) =>
 
 async function command(what: "reset" | "verify", when: "before" | "after", test: GoalTest, env: Record<string, string>, secrets: Secrets): Promise<Part> {
   const line = test.goal[what]!;
-  const once = () => shell(line, test.dir, env, VERIFY_MS);
+  const once = () => shell(line, test.dir, env, VERIFY_MS, secrets);
   // A script that crashes also ends with 1, but says nothing on its standard output.
-  const crashed = ({ code, out, timedOut }: Awaited<ReturnType<typeof once>>) => !timedOut && !!code && !killed(code) && (code !== 1 || !out.trim());
+  const crashed = ({ code, out, timedOut }: Awaited<ReturnType<typeof once>>) => !timedOut && !!code && !killed(code) && (code !== 1 || !out.text.trim());
   let r = await once();
   if (when === "after" && crashed(r) && !stopping) r = await once();
-  const says = r.err.trim() ? `: ${brief(r.err, secrets)}` : "";
+  const says = r.err.text.trim() ? `: ${brief(r.err)}` : "";
   const broken = (why: string) => new HarnessError(`${test.name}: ${what} (${line}) ${why}${says}`);
   if (r.timedOut) throw broken(`did not end within ${VERIFY_MS / 1000} s`);
   if (killed(r.code)) throw broken("was killed");
@@ -181,7 +200,7 @@ async function command(what: "reset" | "verify", when: "before" | "after", test:
     if (when === "after") return { ok: false, why: `it worked before the agent began, but now it ${why}${says}` };
     throw broken(why);
   }
-  return { ok: !r.code, ...(r.code ? { why: brief(r.out, secrets) } : {}) };
+  return { ok: !r.code, ...(r.code ? { why: brief(r.out) } : {}) };
 }
 
 type Look = { page?: Part; verify?: Part; seen?: string };
@@ -255,13 +274,14 @@ async function trial(test: GoalTest, key: string, keyNow: () => string, agent: A
   if (test.goal.reset) await command("reset", "before", test, env, secrets);
   if (stopping) throw new HarnessError("stopped");
 
-  const run = await shell(agent.command, process.cwd(), { ...env, UIR_GOAL: test.goal.text, UIR_PROMPT: promptFor(test), UIR_RUN_DIR: dir }, test.goal.agentMs);
-  writeFileSync(join(dir, "output.txt"), secrets.mask(run.out));
+  const run = await shell(agent.command, process.cwd(), { ...env, UIR_GOAL: test.goal.text, UIR_PROMPT: promptFor(test), UIR_RUN_DIR: dir }, test.goal.agentMs, secrets);
+  const { shown } = run.out;
+  writeFileSync(join(dir, "output.txt"), shown);
   if (stopping) throw new HarnessError("stopped");
   // No login, no network, a limit reached: nothing the agent did in the app.
-  if (run.code !== 0 && !run.timedOut) throw new HarnessError(`the agent ${agent.name} ${killed(run.code) ? "was killed" : `ended with ${run.code}`} at "${test.name}": ${brief(run.err, secrets) || brief(run.out, secrets)}`);
+  if (run.code !== 0 && !run.timedOut) throw new HarnessError(`the agent ${agent.name} ${killed(run.code) ? "was killed" : `ended with ${run.code}`} at "${test.name}": ${brief(run.err) || brief(run.out)}`);
 
-  const answer = answerIn(run.out);
+  const answer = answerIn(run.out.text);
   const { seen, ...is } = await look("after", test, { ...env, UIR_ANSWER: answer ?? "" }, secrets, logins);
   // The look may have been cut short, and what it says is then worth nothing.
   if (stopping) throw new HarnessError("stopped");
@@ -289,7 +309,8 @@ async function trial(test: GoalTest, key: string, keyNow: () => string, agent: A
     parts,
     before,
     ...(was.page?.why !== undefined && was.page.why === is.page?.why ? { asBefore: true as const } : {}),
-    ...(answer === undefined ? {} : { answer }),
+    // Of the masked text: of a secret with several lines the answer has only the first.
+    ...(answer === undefined ? {} : { answer: answerIn(shown) ?? "" }),
     agentMs: run.ms,
     ...(said ? { said } : {}),
   };

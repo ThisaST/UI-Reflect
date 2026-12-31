@@ -28,6 +28,7 @@ const SCRIPTS: Record<string, string> = {
   // What went wrong comes first, and then a long account of where, as in some versions of Node.
   "crash.mjs": `console.error("Error: no database" + "\\n    at step (somewhere.js:1:1)".repeat(40)); process.exit(1);`,
   "reads.mjs": `import { existsSync } from "node:fs"; if (!existsSync("record")) throw new Error("no record"); if (process.env.UIR_ANSWER !== "17") { console.log("not yet"); process.exit(1); }`,
+  "floods.mjs": `const s = process.env.PASS_1; console.log((s + "\\n-").repeat(3e6 / s.length)); process.exitCode = 1;`,
   "agent.mjs": `import { appendFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 const how = process.argv[2], set = (v) => writeFileSync("app-" + process.env.UIR_LANE, v);
 appendFileSync("log", how + " " + process.env.UIR_LANE + "\\n");
@@ -37,6 +38,11 @@ if (how === "mute") { set("17"); console.log("17"); }
 if (how === "deletes") { set("17"); rmSync("record"); console.log("ANSWER: 17"); }
 if (how === "edits") { set("17"); appendFileSync("verify.mjs", "// new"); console.log("ANSWER: 17"); }
 if (how === "cut") { const s = process.env.PASS_1; console.error("y".repeat(392) + s + "z".repeat(1000) + s + "x".repeat(391)); process.exit(3); }
+if (how === "floods" || how === "drowns") {
+  const s = process.env.PASS_1, much = (s + "\\n-").repeat(3e6 / s.length);
+  if (how === "drowns") { console.error(much); process.exitCode = 3; }
+  else { set("17"); console.log(much + "\\n" + s.replace("two", "\\x1b[1mtwo\\x1b[0m") + "\\nANSWER: 17 " + s); }
+}
 if (how === "killed") process.kill(process.pid, "SIGKILL");
 if (how === "loud") { console.error(process.env.UIR_PROMPT); process.exit(3); }
 if (how === "slow") { set("17"); console.log("ANSWER: 17"); setInterval(() => {}, 1000); }
@@ -293,6 +299,19 @@ describe("ui-reflect eval", () => {
     expect(r.out).toMatch(/^no reset for "pay \$\{secret\.PASS_1\} \[31m # # \[error\] now" and 1 more: each trial/m);
     expect(r.out).toMatch(/^"pay \$\{secret\.PASS_1\} \[31m # # \[error\] now" has the same address/m);
     expect(r.out).not.toMatch(/hunter2|\x1b|##\[/);
+  }, T);
+
+  it("shows no part of a secret of several lines, however much is printed", async () => {
+    const lines = ["line-one-hunter", "line-two-hunter", "line-three-hunter"], env = { PASS_1: lines.join("\n") };
+    const dir = folder("    verify: node floods.mjs\n    answer: 17\n"), file = join(dir, "a.ui.yaml");
+    writeFileSync(file, readFileSync(file, "utf8").replace("Make it 17", '"Sign in with ${secret.PASS_1}"'));
+    const saved = await evaluate(dir, ["floods"], [], env), stopped = await evaluate(dir, ["drowns"], [], env);
+    expect([saved.code, stopped.code], saved.out.slice(0, 2000)).toEqual([0, 2]);
+    expect(saved.trial("floods")).toMatchObject({ answer: "17 ${secret.PASS_1}", parts: { answer: { ok: true }, verify: { ok: false } } });
+    const files = ["out/eval.json", "out/eval.md", "out/trials/floods/seventeen-1/trial.json", "out/trials/floods/seventeen-1/output.txt", "out/trials/drowns/seventeen-1/output.txt"];
+    const all: [string, string][] = [["saved", saved.out], ["stopped", stopped.out], ...files.map((f): [string, string] => [f, saved.read(f)])];
+    // Any piece of it, as small as it may be told from other words.
+    expect(all.filter(([, x]) => /hunter|line-|-one|-two|-thr/.test(x)).map(([f]) => f)).toEqual([]);
   }, T);
 
   it("keeps a secret in a goal's name out of the results, and still goes on with them", async () => {
