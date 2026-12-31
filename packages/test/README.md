@@ -4,6 +4,9 @@ Runs UI tests in a real browser, without a model. A test is a list of the same s
 that `run_steps` of the [MCP server](../mcp-server) takes, kept in a file: what to do,
 and what must then be true.
 
+`ui-reflect eval` lets an agent do the work instead and then checks your app: see
+[Goals, for agents](#goals-for-agents).
+
 Not on npm yet. From a checkout, after `pnpm install && pnpm build`:
 
 ```bash

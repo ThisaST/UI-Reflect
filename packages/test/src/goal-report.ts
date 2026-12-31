@@ -84,5 +84,5 @@ export function writeEval(dir: string, trials: Trial[], agents: Agent[], tests: 
   ].join("\n\n");
   writeFileSync(join(dir, "eval.json"), `${JSON.stringify(secrets.maskAll({ format: 1, ...s, trials }), null, 2)}\n`);
   writeFileSync(join(dir, "eval.md"), `${md}\n`);
-  return s.rows.map((r) => `${line(r.agent)}: ${r.passed}/${r.trials} passed`).join("\n");
+  return s.rows.map((r) => `${secrets.mask(line(r.agent))}: ${r.passed}/${r.trials} passed`).join("\n");
 }
