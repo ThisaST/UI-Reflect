@@ -139,6 +139,7 @@ describe("an answer", () => {
     // What is shown may be hidden too much, but never half.
     expect(answerIn("ANSWER: 47\n11 people, 46 seats", known("4711"))).toEqual({ is: "47", shown: "${secret.S}" });
     expect(answerIn("ANSWER: 17 hunt\n  er2 and 46", known("hunter2"))).toEqual({ is: "17 hunt", shown: "17 ${secret.S}" });
+    expect(answerIn("ANSWER: 46, with correct horse\nbattery sta… 5", known("correct horse battery staple"))).toEqual({ is: "46, with correct horse", shown: "46, with ${secret.S}…" });
     expect(answerIn("ANSWER:\nhunt\ner2", known("hunter2"))).toEqual({ is: "hunt", shown: "${secret.S}" });
     expect(answerIn("ANSWER:**hunter2 17", known("**hunter2"))).toEqual({ is: "hunter2 17", shown: "${secret.S} 17" });
   });

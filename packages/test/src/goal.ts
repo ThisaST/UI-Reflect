@@ -177,7 +177,9 @@ export function answerIn(out: string, secrets = new Secrets()): { is: string; sh
     if (m) {
       const [from, to] = says ? here : after;
       // A secret may go on in the next line, or begin with a * that is taken for one of "**ANSWER:**".
-      return { is: cut(from, to), shown: secrets.mask(cut(secrets.around(text, from)[0], secrets.around(text, to)[1])) };
+      // One that was cut short is only known by its "…".
+      const end = secrets.around(text, to)[1];
+      return { is: cut(from, to), shown: secrets.mask(cut(secrets.around(text, from)[0], text[end] === "…" ? end + 1 : end)) };
     }
     if (says) after = here;
     end -= line.length + 1;

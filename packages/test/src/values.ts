@@ -20,7 +20,7 @@ const SHOWN = 300;
  */
 const LINE_END = '"?(?: \\[[^[\\]\\n]*\\])?(?: #[a-z]+\\d+)?';
 const LINE_START = '(?:- )*(?:[A-Za-z]+ ")?';
-const BREAK = `\\p{Cf}*(?: \\| |${LINE_END}[^\\S\\n\\uFEFF]*\\n\\s*${LINE_START})?`;
+const BREAK = `\\p{Cf}*(?: \\| |${LINE_END}(?:[^\\S\\n\\uFEFF][^\\S\\n]*)?\\n\\s*${LINE_START})?`;
 /**
  * The backslashes before a character that was escaped, maybe more than once. Only from the
  * first of them on, or with an end: a text of nothing but backslashes is else tried from

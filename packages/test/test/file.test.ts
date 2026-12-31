@@ -128,7 +128,7 @@ describe("values", () => {
     for (const cut of ['p "w&1…', "p%20%22w%261%2…", 'p \\"w&1!l…']) expect(secrets.mask(`<${cut} → 404`), cut).toBe(`<${pw}… → 404`);
     expect(secrets.mask("tok123 sesame sk9live example p…")).toBe("${env.API_TOKEN} ${env.ADMIN_PASS} ${env.STRIPEAPIKEY} example p…");
     // Invisible characters, cells, HTML and JSON escapes, encoded twice.
-    for (const form of ["t\u200bo\u00adk123", "t | o | k | 1 | 2 | 3", "\\u0074ok123", "%2574ok123"]) expect(secrets.mask(`<${form}>`), form).toBe("<${env.API_TOKEN}>");
+    for (const form of ["t\u200bo\u00adk123", "tok \uFEFF\n123", "tok\uFEFF\uFEFF \uFEFF\n\uFEFF123", "t | o | k | 1 | 2 | 3", "\\u0074ok123", "%2574ok123"]) expect(secrets.mask(`<${form}>`), form).toBe("<${env.API_TOKEN}>");
     expect(secrets.mask("<p &quot;w&amp;1!long>")).toBe(`<${pw}>`);
     fill("${secret.PEM}", { vars: {}, env: { PEM: "-- KEY --\nMIIab\ncdef\n-- END --\n" }, secrets });
     expect(secrets.mask(String.raw`{"key":"-- KEY --\nMIIab\ncdef\n-- END --\n"}`)).toBe('{"key":"${secret.PEM}\\n"}');
