@@ -185,6 +185,27 @@ describe("checks go by what a person can see", () => {
     expect((await l.session.steps([{ gone: [want] }], 0)).ok).toBe(false);
   }, T);
 
+  // More faint things than are asked about one by one.
+  const many = `<style>.f{opacity:0;transition:opacity .2s}</style><ul>${"<li>Row <button class=f>Edit</button></li>".repeat(250)}</ul>`;
+  const fade = (el: string) => `${el}.animate([{opacity:0},{opacity:1}],{delay:20000,duration:300,fill:"both"})`;
+  it.each([
+    ["in the page", `<p id=p>Saved</p><script>${fade("p")}</script>`],
+    ["in a closed shadow root", `<div id=h></div><script>const s=h.attachShadow({mode:"closed"});s.innerHTML="<p>Saved</p>";${fade("s.firstChild")}</script>`],
+    ["in open shadow roots", `<div id=h></div><script>const s=h.attachShadow({mode:"open"});s.innerHTML="<div></div>";const u=s.firstChild.attachShadow({mode:"open"});u.innerHTML="<p>Saved</p>";${fade("u.firstChild")}</script>`],
+    ["in a frame", `<iframe srcdoc='<p id=p>Saved</p><script>${fade("p")}</script>'></iframe>`],
+    ["by a script beside many that pulse", `<style>@keyframes u{to{opacity:.5}}.u{animation:u 1s infinite alternate}</style>${"<i class=u>.</i>".repeat(250)}<p id=p>Saved</p><script>${fade("p")}</script>`],
+    ["beside many that pulse", `<style>@keyframes u{to{opacity:.5}}.u{animation:u 1s infinite alternate}@keyframes f{from{opacity:0}}</style>${"<i class=u>.</i>".repeat(250)}<p style="animation:f .3s 20s both">Saved</p>`],
+  ])("sees what is about to appear %s, on a page with many faint buttons", async (_, html) => {
+    await l.open(many + html);
+    expect(await l.session.steps([{ expect: ["Saved"] }], 0)).toMatchObject({ ok: true });
+    expect((await l.session.steps([{ gone: ["Saved"] }], 0)).ok).toBe(false);
+  }, T);
+
+  it("does not see the rest there", async () => {
+    await l.open(`${many}<p style="opacity:0">Saved</p><p id=p>Left</p><script>p.animate([{opacity:1},{opacity:0}],{duration:50,fill:"both"})</script>`);
+    expect(await l.session.steps([{ expect: ["Row"], gone: ["Saved", "Left"] }], 1000)).toMatchObject({ ok: true });
+  }, T);
+
   it("sees a dialog close and open that only fades", async () => {
     await l.open(`<style>.closed{opacity:0;pointer-events:none}</style><button onclick="d.className='closed'">Close</button><button onclick="d.className=''">Open</button><div role=dialog aria-label=Notice id=d>Paid</div>`);
     const r = await l.session.steps([{ do: "click", on: 'btn "Close"', gone: ['dlg "Notice"', "Paid"] }, { do: "click", on: 'btn "Open"', expect: ['dlg "Notice"', "Paid"] }], 1000);

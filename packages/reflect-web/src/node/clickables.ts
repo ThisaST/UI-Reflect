@@ -25,6 +25,7 @@ export interface DomSnapshot {
       backendNodeId: number[];
       attributes: number[][];
       isClickable: { index: number[] };
+      shadowRootType?: { index: number[]; value: number[] };
     };
     layout: { nodeIndex: number[]; styles: number[][]; bounds: number[][] };
   }>;
@@ -53,6 +54,10 @@ export interface Unseen {
   hiding: number[];
   /** Those of them whose styles have an animation or a delay. A script can start one without. */
   moving: number[];
+  /** A node of each document and closed shadow root that has them. A script cannot get into those from outside. */
+  roots: number[];
+  /** How many elements a style sheet animates. */
+  animated: number;
 }
 
 /**
@@ -77,6 +82,14 @@ export function unseenIn(snap: DomSnapshot, alive?: ReadonlySet<number>): Unseen
     const ids: number[] = [];
     const hiding: number[] = [];
     const moving: number[] = [];
+    const roots = new Set<number>();
+    let animated = 0;
+    // The snapshot leaves shadow roots out, and says of what is in one which kind it is.
+    const shadow = doc.nodes.shadowRootType;
+    const inClosed = new Set(shadow?.index.filter((_, k) => str(shadow.value[k]) === "closed"));
+    const firstIn = new Map<number, number>();
+    /** The first node of the closed shadow root it is in, or the document. */
+    const root = new Int32Array(size);
     const isField = (i: number) => FIELDS.has(str(nodeName[i]).toUpperCase());
     // How many fields are in it, and whether there is any text beside them.
     const fields = new Uint32Array(size);
@@ -92,6 +105,11 @@ export function unseenIn(snap: DomSnapshot, alive?: ReadonlySet<number>): Unseen
       const p = parentIndex[i]!;
       const id = backendNodeId[i]!;
       const above = (of: Uint8Array) => (p < 0 ? 0 : of[p]!);
+      root[i] = p < 0 ? 0 : root[p]!;
+      if (inClosed.has(i) && !root[i]) {
+        if (!firstIn.has(p)) firstIn.set(p, i);
+        root[i] = firstIn.get(p)!;
+      }
       const at = nodeType[i] === 1 ? layout.get(i) : undefined;
       if (at === undefined) {
         // A text, whose styles are those of its element, or something without a box.
@@ -110,8 +128,11 @@ export function unseenIn(snap: DomSnapshot, alive?: ReadonlySet<number>): Unseen
         const clear = !!opacity && Number(opacity) < 0.01;
         // A field that something else is drawn for is still that field, also in a wrapper of its own.
         const hides = (clear || closed) && !(fields[i] === 1 && !texts[i]) && !alive?.has(id);
+        const named = !!animation && animation !== "none";
+        if (named) animated++;
         if (hides) hiding.push(id);
-        if (hides && ((animation && animation !== "none") || /[1-9]/.test(delay ?? ""))) moving.push(id);
+        if (hides) roots.add(backendNodeId[root[i]!]!);
+        if (hides && (named || /[1-9]/.test(delay ?? ""))) moving.push(id);
         const from = top ? 0 : above(position === "fixed" ? cutFixed : position === "absolute" ? cutPlaced : cut);
         const held = !!transform && transform !== "none";
         faint[i] = (hides && clear) || (!top && above(faint)) ? 1 : 0;
@@ -121,21 +142,31 @@ export function unseenIn(snap: DomSnapshot, alive?: ReadonlySet<number>): Unseen
       }
       if (faint[i] || cut[i]) ids.push(id);
     }
-    return { frameId: str(doc.frameId), ids, hiding, moving };
+    return { frameId: str(doc.frameId), ids, hiding, moving, roots: [...roots], animated };
   });
 }
 
 /** More of them than this are taken to be seen, rather than asked one by one. */
 const MAX_ASKED = 200;
-/** Is an animation running that changes how much of it can be seen? One that follows the scrolling waits for a person. */
+/** With more than this, Chrome takes too long to list what is animated. */
+const MAX_ANIMATED = 1000;
+/** Is it running, and does it change how much can be seen? One that follows the scrolling waits for a person. */
+const SHOWS = `(a) => a.playState === "running" && a.timeline instanceof DocumentTimeline &&
+    a.effect.getKeyframes().some((k) => ["opacity", "height", "width", "maxHeight", "maxWidth", "blockSize", "inlineSize"].some((p) => p in k))`;
 const APPEARING = `function () {
-  return this.getAnimations().some((a) => a.playState === "running" && a.timeline instanceof DocumentTimeline &&
-    a.effect.getKeyframes().some((k) => ["opacity", "height", "width", "maxHeight", "maxWidth", "blockSize", "inlineSize"].some((p) => p in k)));
+  return this.getAnimations().some(${SHOWS});
+}`;
+/** The same for all that is in the document or shadow root of a node, and in the open ones in it. */
+const APPEARING_IN = `function (max) {
+  const roots = [this.getRootNode()];
+  for (const root of roots) for (const el of root.querySelectorAll("*")) if (el.shadowRoot) roots.push(el.shadowRoot);
+  const found = new Set(roots.flatMap((r) => r.getAnimations()).filter((a) => !(a instanceof CSSAnimation) && !a.effect.pseudoElement).filter(${SHOWS}).map((a) => a.effect.target));
+  return [...found].slice(0, max);
 }`;
 
 /** Which of these elements blink, or are about to appear? */
 async function appearing(t: CDPTransport, sessionId: string | undefined, ids: number[]): Promise<Set<number>> {
-  if (ids.length > MAX_ASKED) return new Set(ids);
+  if (!ids.length || ids.length > MAX_ASKED) return new Set(ids);
   const objectGroup = "uir-appearing";
   const out = new Set<number>();
   await Promise.all(
@@ -146,6 +177,42 @@ async function appearing(t: CDPTransport, sessionId: string | undefined, ids: nu
         if (result.value !== false) out.add(backendNodeId);
       } catch {
         out.add(backendNodeId); // it went away meanwhile: no telling
+      }
+    }),
+  );
+  await t.send("Runtime.releaseObjectGroup", { objectGroup }, sessionId).catch(() => {});
+  return out;
+}
+
+/**
+ * The same for a page that hides more than can be asked one by one. What a style
+ * sheet moves says so in its styles; for the rest, ask the documents and shadow
+ * roots. (Not noticed: a closed one directly in another closed one.)
+ */
+async function appearingIn(t: CDPTransport, sessionId: string | undefined, hidden: Unseen[]): Promise<Set<number>> {
+  const objectGroup = "uir-appearing-in";
+  const out = await appearing(t, sessionId, hidden.flatMap((d) => d.moving));
+  if (hidden.reduce((sum, d) => sum + d.animated, 0) > MAX_ANIMATED) return out;
+  await Promise.all(
+    hidden.flatMap((d) => d.roots).slice(0, MAX_ASKED).map(async (backendNodeId) => {
+      try {
+        const { object } = await t.send<{ object: { objectId?: string } }>("DOM.resolveNode", { backendNodeId, objectGroup }, sessionId);
+        const { result } = await t.send<{ result: { objectId?: string } }>(
+          "Runtime.callFunctionOn",
+          { objectId: object.objectId, functionDeclaration: APPEARING_IN, arguments: [{ value: MAX_ASKED }], objectGroup },
+          sessionId,
+        );
+        const list = await t.send<{ result: Array<{ name: string; value?: { objectId?: string } }> }>("Runtime.getProperties", { objectId: result.objectId, ownProperties: true }, sessionId);
+        await Promise.all(
+          list.result
+            .filter((p) => /^\d+$/.test(p.name))
+            .map(async (p) => {
+              const { node } = await t.send<{ node: { backendNodeId: number } }>("DOM.describeNode", { objectId: p.value?.objectId }, sessionId);
+              out.add(node.backendNodeId);
+            }),
+        );
+      } catch {
+        // It went away meanwhile.
       }
     }),
   );
@@ -269,10 +336,10 @@ export async function findClickables(t: CDPTransport, frames: FrameTracker, unse
       collect(clickablesIn(snap), out);
       if (!unseen) return;
       let hidden = unseenIn(snap);
-      // Pages with a faint button in each of a thousand rows are not asked about every one.
       const hiding = hidden.flatMap((d) => d.hiding);
-      const ask = hiding.length <= MAX_ASKED ? hiding : hidden.flatMap((d) => d.moving);
-      if (ask.length) hidden = unseenIn(snap, await appearing(t, sessionId, ask));
+      // Pages with a faint button in each of a thousand rows are not asked about every one.
+      const alive = await (hiding.length <= MAX_ASKED ? appearing(t, sessionId, hiding) : appearingIn(t, sessionId, hidden));
+      if (alive.size) hidden = unseenIn(snap, alive);
       collect(hidden, unseen);
     }),
   );
