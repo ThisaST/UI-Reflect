@@ -17,11 +17,17 @@ const SHOWN = 300;
  * and the new line or the next cell that a snapshot starts where a page breaks a
  * text over elements. One way to read each, or a page of blank lines takes ages.
  */
-const LINE_END = '"?(?: \\[[^\\]\\n]*\\])?(?: #[a-z]+\\d+)?';
+const LINE_END = '"?(?: \\[[^[\\]\\n]*\\])?(?: #[a-z]+\\d+)?';
 const LINE_START = '(?:- )*(?:[A-Za-z]+ ")?';
 const BREAK = `\\p{Cf}*(?: \\| |${LINE_END}[^\\S\\n]*\\n\\s*${LINE_START})?`;
+/**
+ * The backslashes before a character that was escaped, maybe more than once. Only from the
+ * first of them on, or with an end: a text of nothing but backslashes is else tried from
+ * each one to the last, which takes minutes.
+ */
+const ESCAPES = "(?<!\\\\)\\\\+", SOME_ESCAPES = "\\\\{1,32}";
 /** White space in a secret is any on the page, and as JSON, addresses and forms write it. */
-const SPACE = `(?:(?:${LINE_END}(?=\\s))?(?:[\\s\\p{Cf}]|\\\\+[nrt]|\\+|%(?:25)*(?:20|0[ad]))+${LINE_START})`;
+const SPACE = `(?:(?:${LINE_END}(?=\\s))?(?:[\\s\\p{Cf}]|${SOME_ESCAPES}[nrt]|\\+|%(?:25)*(?:20|0[ad]))+${LINE_START})`;
 
 export class Secrets {
   private readonly known = new Map<string, string>();
@@ -61,6 +67,17 @@ export class Secrets {
     return at;
   }
 
+  /**
+   * The text for one who looks for its lines and sentences, and is not to take a secret apart:
+   * of each only its spaces and the ends of its sentences are left, on one line. As long as it
+   * was, so that places in it stay the same.
+   */
+  whole(text: string): string {
+    if (!this.known.size) return text;
+    this.pattern ??= this.compile();
+    return text.replace(this.pattern.re, (found) => found.replace(/[\r\n]/g, " ").replace(/[^\s.!?]/g, "x"));
+  }
+
   /** Does a snapshot have one of them spread over fields, as one-time codes are typed? */
   scattered(page: string): boolean {
     const flat = (s: string) => s.replace(/[\s\p{Cf}]+/gu, "").toLowerCase();
@@ -84,7 +101,7 @@ export class Secrets {
     const names: string[] = [];
     for (const cut of [false, true]) {
       for (const [value, name] of all) {
-        const chars = [...value.trim().replace(/\s*\n\s*/g, "\n").replace(/[^\S\n]+/g, " ")].map(anyForm);
+        const chars = [...value.trim().replace(/\s*\n\s*/g, "\n").replace(/[^\S\n]+/g, " ")].map((c, i, all) => anyForm(c, all[i - 1] === "\\"));
         const apart = chars.slice(0, SHOWN).reduce((all, c, i) => all + (i && !c.startsWith(SPACE) && !chars[i - 1]!.startsWith(SPACE) ? BREAK : "") + c, "");
         if (!chars.length || (cut && chars.length <= TELLING)) continue;
         // Nothing on a page is shown longer than this, and a key can be very long.
@@ -98,18 +115,18 @@ export class Secrets {
   }
 }
 
-/** A character as itself, or as addresses, forms and quoted texts write it. */
-function anyForm(c: string): string {
+/** A character as itself, or as addresses, forms and quoted texts write it. After a backslash its own cannot be told from that one's. */
+function anyForm(c: string, afterBackslash: boolean): string {
   if (c === " ") return SPACE;
   if (c === "\n") return `${SPACE}?`; // a field of one line drops it
   const plain = c.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
   const coded = [...Buffer.from(c)].map((b) => `%(?:25)*${b.toString(16).padStart(2, "0")}`).join("");
   const code = c.codePointAt(0)!;
-  const inJson = code < 0x10000 ? `|\\\\+u${code.toString(16).padStart(4, "0")}` : "";
+  const inJson = code < 0x10000 ? `|${afterBackslash ? SOME_ESCAPES : ESCAPES}u${code.toString(16).padStart(4, "0")}` : "";
   const name = { "&": "amp|", "<": "lt|", ">": "gt|", '"': "quot|", "'": "apos|" }[c];
   const inHtml = name ? `|&(?:${name}#0*${code}|#x0*${code.toString(16)});` : "";
   // JSON in a console message in a snapshot: escaped more than once.
-  return `(?:${c === '"' || c === "\\" ? "\\\\*" : ""}${plain}|${coded}${inJson}${inHtml})`;
+  return `(?:${c === '"' || c === "\\" ? `(?:${afterBackslash && c === '"' ? SOME_ESCAPES : ESCAPES})?` : ""}${plain}|${coded}${inJson}${inHtml})`;
 }
 
 export interface Sources {

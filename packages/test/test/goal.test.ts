@@ -117,6 +117,27 @@ describe("what a program prints", () => {
 });
 
 describe("an answer", () => {
+  it("has the whole of a secret, however many lines that has, and what comes after it", () => {
+    const secrets = new Secrets(), key = "line-one\nline-two\r\nline-three.";
+    secrets.add("secret.KEY", key);
+    const is = (out: string) => {
+      const answer = answerIn(out, secrets);
+      return [answer, answer && secrets.mask(answer)];
+    };
+    expect(is(`I looked.\nANSWER: ${key} 17\nBye 18`)).toEqual([`${key} 17`, "${secret.KEY} 17"]);
+    expect(is(`ANSWER: 17 ${key}\nBye`)).toEqual([`17 ${key}`, "17 ${secret.KEY}"]);
+    expect(is(`ANSWER:\n\n\x1b[1m${key}\x1b[0m\n17`)).toEqual([key, "${secret.KEY}"]);
+    const bold = new Secrets();
+    bold.add("secret.KEY", "**line-one\nline-two");
+    expect(answerIn("ANSWER:**line-one\nline-two", bold)).toBe("**line-one\nline-two");
+    // It ends like a sentence, and a new one starts after it.
+    expect(is(`I typed ${key} ANSWER: 17\n`)).toEqual(["17", "17"]);
+    expect(is(`ANSWER: 17\r\n${key}\r\n`)).toEqual(["17", "17"]);
+    const says = new Secrets();
+    says.add("secret.KEY", "my. ANSWER: 46");
+    expect([answerIn("ANSWER: 17\nI typed my. ANSWER: 46", says), answerIn("ANSWER: 17 my. ANSWER: 46", says)]).toEqual(["17", "17 my. ANSWER: 46"]);
+  });
+
   it("is what follows the last ANSWER:", () => {
     expect(answerIn("ANSWER: 3\nNo, wait.\n**ANSWER:** 17 people\nin all")).toBe("17 people");
     expect(answerIn("ANSWER: 28\n| 29 January | 6 |")).toBe("28");

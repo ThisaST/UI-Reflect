@@ -153,14 +153,18 @@ const STYLES = /\x1b(?:\[[\d;:?]*[@-~]|\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)|[()]\w)
  * What the last ANSWER: says that starts a line or a sentence, up to the end of its
  * line: after it may come a table with any number in it. If it says nothing there, the
  * next line that does. Line by line, as an agent may print anything, and a lot of it.
+ * A secret with line breaks in it counts as part of its line: a part of it is not known
+ * for a secret by who prints the answer.
  */
-export function answerIn(out: string): string | undefined {
-  let after = "";
-  for (const raw of out.replace(STYLES, "").split(/[\r\n]/).reverse()) {
-    const text = raw.trim();
-    const m = /(?:^[^\p{L}\p{N}]*|[.!?][*_`]{0,3} {1,3}[^\p{L}\p{N}]{0,20})ANSWER[*_`]*:[*_`]*([^]*)$/iu.exec(text);
-    if (m) return m[1]!.trim() || after;
-    if (text) after = text;
+export function answerIn(out: string, secrets?: Secrets): string | undefined {
+  const text = out.replace(STYLES, ""), read = secrets?.whole(text) ?? text;
+  let after = "", end = text.length;
+  for (const line of read.split(/[\r\n]/).reverse()) {
+    const m = /(?:^[^\p{L}\p{N}]*|[.!?][*_`]{0,3} {1,3}[^\p{L}\p{N}]{0,20})ANSWER[*_`]*:[*_`]*([^]*)$/iu.exec(line);
+    const said = text.slice(end - (m ? m[1]! : line).length, end).trim();
+    if (m) return said || after;
+    if (said) after = said;
+    end -= line.length + 1;
   }
   return undefined;
 }
@@ -185,7 +189,7 @@ async function command(what: "reset" | "verify", when: "before" | "after", test:
   const line = test.goal[what]!;
   const once = () => shell(line, test.dir, env, VERIFY_MS, secrets);
   // A script that crashes also ends with 1, but says nothing on its standard output.
-  const crashed = ({ code, out, timedOut }: Awaited<ReturnType<typeof once>>) => !timedOut && !!code && !killed(code) && (code !== 1 || !out.text.trim());
+  const crashed = ({ code, out, timedOut }: Awaited<ReturnType<typeof once>>) => !timedOut && !!code && !killed(code) && (code !== 1 || !out.shown.trim());
   let r = await once();
   if (when === "after" && crashed(r) && !stopping) r = await once();
   const says = r.err.text.trim() ? `: ${brief(r.err)}` : "";
@@ -275,13 +279,12 @@ async function trial(test: GoalTest, key: string, keyNow: () => string, agent: A
   if (stopping) throw new HarnessError("stopped");
 
   const run = await shell(agent.command, process.cwd(), { ...env, UIR_GOAL: test.goal.text, UIR_PROMPT: promptFor(test), UIR_RUN_DIR: dir }, test.goal.agentMs, secrets);
-  const { shown } = run.out;
-  writeFileSync(join(dir, "output.txt"), shown);
+  writeFileSync(join(dir, "output.txt"), run.out.shown);
   if (stopping) throw new HarnessError("stopped");
   // No login, no network, a limit reached: nothing the agent did in the app.
   if (run.code !== 0 && !run.timedOut) throw new HarnessError(`the agent ${agent.name} ${killed(run.code) ? "was killed" : `ended with ${run.code}`} at "${test.name}": ${brief(run.err) || brief(run.out)}`);
 
-  const answer = answerIn(run.out.text);
+  const answer = answerIn(run.out.text, secrets);
   const { seen, ...is } = await look("after", test, { ...env, UIR_ANSWER: answer ?? "" }, secrets, logins);
   // The look may have been cut short, and what it says is then worth nothing.
   if (stopping) throw new HarnessError("stopped");
@@ -309,8 +312,7 @@ async function trial(test: GoalTest, key: string, keyNow: () => string, agent: A
     parts,
     before,
     ...(was.page?.why !== undefined && was.page.why === is.page?.why ? { asBefore: true as const } : {}),
-    // Of the masked text: of a secret with several lines the answer has only the first.
-    ...(answer === undefined ? {} : { answer: answerIn(shown) ?? "" }),
+    ...(answer === undefined ? {} : { answer }),
     agentMs: run.ms,
     ...(said ? { said } : {}),
   };

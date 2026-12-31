@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterAll, describe, expect, it } from "vitest";
 import { FileError, loadTests } from "../src/file.js";
 import { ignores } from "../src/run.js";
@@ -155,6 +156,36 @@ it("hides a very long secret in a very long page in good time", { timeout: 30_00
   start = Date.now();
   spaced.mask(`a${"\n ".repeat(3000)}b${" ".repeat(3000)}c${"\n".repeat(3000)}`);
   expect(Date.now() - start).toBeLessThan(1000);
+});
+
+it("hides a secret in good time, whatever else a page or a program says", { timeout: 60_000 }, () => {
+  for (const secret of ["hunter2", "h b c", "\\\\srv\\h x", '"h"\\n', "h one\nh two"]) {
+    const secrets = new Secrets();
+    secrets.add("secret.S", secret);
+    secrets.mask("warm up");
+    for (const part of ["h [", "\\", 'h" [a', "h\\", "\\\\srv", "h #a", "%25", "h\n", "h ", " ", "\\n", '"']) {
+      for (const first of ["", "h", "\\\\srv"]) {
+        const text = `${first}${part.repeat(200_000 / part.length)}`;
+        // Broken off if need be: some of these once took longer than anyone would wait.
+        expect(() => runInNewContext("secrets.mask(text)", { secrets, text }, { timeout: 1500 }), JSON.stringify([secret, first, part])).not.toThrow();
+      }
+    }
+  }
+});
+
+it("hides a secret with backslashes and quotes, however often it was escaped", () => {
+  for (const secret of ["a\\b", "\\\\srv\\share", 'x"y', '"x\\', "\\é", "a\\\\\\b\nc"]) {
+    const secrets = new Secrets();
+    secrets.add("secret.S", secret);
+    for (const ascii of [false, true]) {
+      let form = secret;
+      for (let times = 0; times < 5; times++) {
+        expect(secrets.mask(`<${form}>`), `${secret} ${times} ${ascii}`).toBe("<${secret.S}>");
+        form = JSON.stringify(form).slice(1, -1);
+        if (ascii) form = form.replace(/[^ -~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+      }
+    }
+  }
 });
 
 it("an ignored problem is known by its text, not its id or screen", () => {
