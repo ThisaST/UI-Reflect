@@ -25,7 +25,8 @@ const SCRIPTS: Record<string, string> = {
   "verify.mjs": `import { readFileSync } from "node:fs"; const v = readFileSync("app-" + process.env.UIR_LANE, "utf8"); if (v !== "17") { console.log("it is " + v); process.exit(1); }`,
   "killed.mjs": `import { existsSync, writeFileSync } from "node:fs"; if (existsSync("once")) process.kill(process.pid, "SIGKILL"); writeFileSync("once", ""); console.log("no"); process.exit(1);`,
   "wait.mjs": `import { existsSync, writeFileSync } from "node:fs"; if (existsSync("once")) await new Promise((r) => setTimeout(r, 20000)); writeFileSync("once", ""); console.log("no"); process.exit(1);`,
-  "crash.mjs": `throw new Error("no database");`,
+  // What went wrong comes first, and then a long account of where, as in some versions of Node.
+  "crash.mjs": `console.error("Error: no database" + "\\n    at step (somewhere.js:1:1)".repeat(40)); process.exit(1);`,
   "reads.mjs": `import { existsSync } from "node:fs"; if (!existsSync("record")) throw new Error("no record"); if (process.env.UIR_ANSWER !== "17") { console.log("not yet"); process.exit(1); }`,
   "agent.mjs": `import { appendFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 const how = process.argv[2], set = (v) => writeFileSync("app-" + process.env.UIR_LANE, v);
@@ -35,7 +36,7 @@ if (how === "liar") console.log("ANSWER: 17");
 if (how === "mute") { set("17"); console.log("17"); }
 if (how === "deletes") { set("17"); rmSync("record"); console.log("ANSWER: 17"); }
 if (how === "edits") { set("17"); appendFileSync("verify.mjs", "// new"); console.log("ANSWER: 17"); }
-if (how === "cut") { console.error(process.env.PASS_1 + "x".repeat(391)); process.exit(3); }
+if (how === "cut") { const s = process.env.PASS_1; console.error("y".repeat(392) + s + "z".repeat(1000) + s + "x".repeat(391)); process.exit(3); }
 if (how === "killed") process.kill(process.pid, "SIGKILL");
 if (how === "loud") { console.error(process.env.UIR_PROMPT); process.exit(3); }
 if (how === "slow") { set("17"); console.log("ANSWER: 17"); setInterval(() => {}, 1000); }
@@ -225,11 +226,13 @@ describe("ui-reflect eval", () => {
 
   it("gives what an agent left running a moment to clean up", async () => {
     const dir = folder("    verify: node verify.mjs\n");
-    writeFileSync(join(dir, "server.mjs"), `import { writeFileSync } from "node:fs"; process.on("SIGTERM", () => setTimeout(() => (writeFileSync("cleaned", ""), process.exit()), 300)); writeFileSync("up", ""); setInterval(() => {}, 1000);`);
-    agentIs(dir, `const { spawn } = await import("node:child_process"), { existsSync } = await import("node:fs"); spawn("node", ["server.mjs"], { stdio: "ignore" }).unref(); while (!existsSync("up")) await new Promise((r) => setTimeout(r, 20))`);
+    writeFileSync(join(dir, "server.mjs"), `import { writeFileSync } from "node:fs"; process.on("SIGTERM", () => setTimeout(() => (writeFileSync("cleaned", ""), process.exit()), 1800)); writeFileSync("up", ""); setInterval(() => {}, 1000);`);
+    agentIs(dir, `const { spawn } = await import("node:child_process"), { existsSync } = await import("node:fs"); spawn("node", ["server.mjs"], { stdio: "ignore" }).unref(); while (!existsSync("up")) await new Promise((r) => setTimeout(r, 20)); (await import("node:fs")).writeFileSync("ms", String(performance.now()))`);
     const r = await evaluate(dir, ["leaves"]);
     expect(r.code, r.out).toBe(0);
     expect(existsSync(join(dir, "cleaned"))).toBe(true);
+    // That moment is not the agent's time.
+    expect(r.trial("leaves").agentMs - Number(r.read("ms"))).toBeLessThan(1500);
   }, T);
 
   it("saves nothing of a trial that is broken off while it is checked", async () => {
@@ -272,9 +275,9 @@ describe("ui-reflect eval", () => {
     const r = await evaluate(dir, ["loud"], [], { PASS_1: "hunter2-hunter2" });
     expect(r.out).toMatch(/Sign in with \$\{secret\.PASS_1\}/);
     expect(r.out).not.toContain("hunter2");
-    // Only the last 400 characters are shown, and the cut goes through the secret.
+    // Only the first and last 400 characters are shown, and both cuts go through the secret.
     const cut = await evaluate(dir, ["cut"], [], { PASS_1: "hunter2-hunter2" });
-    expect(cut.out).toMatch(/x{300}/);
+    expect(cut.out).toMatch(/y{300}.*x{300}/);
     expect(cut.out).not.toContain("hunter2");
   }, T);
 

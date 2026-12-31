@@ -83,6 +83,7 @@ export async function stopGoals(): Promise<void> {
 const MOST = 1_000_000;
 
 async function shell(command: string, cwd: string, env: Record<string, string>, timeoutMs: number) {
+  const started = Date.now();
   const p = spawn(command, { shell: true, cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
   running.add(p);
   let out = "", err = "", timedOut = false;
@@ -101,6 +102,7 @@ async function shell(command: string, cwd: string, env: Record<string, string>, 
     setTimeout(() => kill(p, "SIGKILL"), 5000).unref();
   }, timeoutMs);
   const code = await ended;
+  const ms = Date.now() - started; // what comes now is our time, not the agent's
   clearTimeout(timer);
   // Something it left running may hold on to its output.
   await Promise.race([closed, sleep(2000)]);
@@ -109,11 +111,14 @@ async function shell(command: string, cwd: string, env: Record<string, string>, 
   for (let i = 0; i < 20 && alive(p); i++) await sleep(100);
   kill(p, "SIGKILL");
   running.delete(p);
-  return { code, out, err, timedOut };
+  return { code, out, err, timedOut, ms };
 }
 
-/** The end of what was printed. Masked before it is cut, since half a secret is not known for one. */
-const last = (s: string, secrets: Secrets) => secrets.mask(s).trim().slice(-400);
+/**
+ * How what was printed begins and ends: some languages say first what went wrong and then
+ * where, others the other way round. Masked before it is cut, since half a secret is not known for one.
+ */
+const brief = (s: string, secrets: Secrets) => secrets.mask(s).trim().replace(/^([^]{400})[^]+([^]{400})$/, "$1 … $2");
 
 /** What every agent is told, so that none is told more than another. */
 export const promptFor = (test: GoalTest) => `Use the browser to do a task in the web app at ${test.then ?? test.url}
@@ -164,7 +169,7 @@ async function command(what: "reset" | "verify", when: "before" | "after", test:
   const crashed = ({ code, out, timedOut }: Awaited<ReturnType<typeof once>>) => !timedOut && !!code && !killed(code) && (code !== 1 || !out.trim());
   let r = await once();
   if (when === "after" && crashed(r) && !stopping) r = await once();
-  const says = r.err.trim() ? `: ${last(r.err, secrets)}` : "";
+  const says = r.err.trim() ? `: ${brief(r.err, secrets)}` : "";
   const broken = (why: string) => new HarnessError(`${test.name}: ${what} (${line}) ${why}${says}`);
   if (r.timedOut) throw broken(`did not end within ${VERIFY_MS / 1000} s`);
   if (killed(r.code)) throw broken("was killed");
@@ -176,7 +181,7 @@ async function command(what: "reset" | "verify", when: "before" | "after", test:
     if (when === "after") return { ok: false, why: `it worked before the agent began, but now it ${why}${says}` };
     throw broken(why);
   }
-  return { ok: !r.code, ...(r.code ? { why: last(r.out, secrets) } : {}) };
+  return { ok: !r.code, ...(r.code ? { why: brief(r.out, secrets) } : {}) };
 }
 
 type Look = { page?: Part; verify?: Part; seen?: string };
@@ -250,13 +255,11 @@ async function trial(test: GoalTest, key: string, keyNow: () => string, agent: A
   if (test.goal.reset) await command("reset", "before", test, env, secrets);
   if (stopping) throw new HarnessError("stopped");
 
-  const started = Date.now();
   const run = await shell(agent.command, process.cwd(), { ...env, UIR_GOAL: test.goal.text, UIR_PROMPT: promptFor(test), UIR_RUN_DIR: dir }, test.goal.agentMs);
-  const agentMs = Date.now() - started;
   writeFileSync(join(dir, "output.txt"), secrets.mask(run.out));
   if (stopping) throw new HarnessError("stopped");
   // No login, no network, a limit reached: nothing the agent did in the app.
-  if (run.code !== 0 && !run.timedOut) throw new HarnessError(`the agent ${agent.name} ${killed(run.code) ? "was killed" : `ended with ${run.code}`} at "${test.name}": ${last(run.err, secrets) || last(run.out, secrets)}`);
+  if (run.code !== 0 && !run.timedOut) throw new HarnessError(`the agent ${agent.name} ${killed(run.code) ? "was killed" : `ended with ${run.code}`} at "${test.name}": ${brief(run.err, secrets) || brief(run.out, secrets)}`);
 
   const answer = answerIn(run.out);
   const { seen, ...is } = await look("after", test, { ...env, UIR_ANSWER: answer ?? "" }, secrets, logins);
@@ -287,7 +290,7 @@ async function trial(test: GoalTest, key: string, keyNow: () => string, agent: A
     before,
     ...(was.page?.why !== undefined && was.page.why === is.page?.why ? { asBefore: true as const } : {}),
     ...(answer === undefined ? {} : { answer }),
-    agentMs,
+    agentMs: run.ms,
     ...(said ? { said } : {}),
   };
   writeFileSync(join(dir, "trial.json"), `${JSON.stringify(secrets.maskAll(result), null, 2)}\n`);

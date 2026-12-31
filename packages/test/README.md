@@ -248,7 +248,7 @@ Trials that are done are kept, unless the test, the agent's command or a script 
 `eval` asks for a new `--out`. It does not notice changes in other files, in what those scripts import, or in your app.
 
 When our own browser closes or hangs during a look, there is one more in a new browser. If `verify` worked before the
-agent and crashes twice after it, the goal counts as not reached. If nothing answers at the address of the test any more, the
+agent and crashes twice after it, the goal counts as not reached; if it is killed, the run stops. If nothing answers at the address of the test any more, the
 run stops. Any other server that the page or `verify` asks is not looked at, so if that one goes away, the agent gets the blame. An `answer` only has to be in the agent's line, so "not 46 but 45" has 46 in it too. What an
 agent writes to its folder itself is not masked.
 
