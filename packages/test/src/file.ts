@@ -33,6 +33,20 @@ export interface Test {
   dir: string;
   waitMs: number;
   timeoutMs: number;
+  /** For an agent to reach. The steps then only look at what it left behind. */
+  goal?: Goal;
+}
+
+export interface Goal {
+  text: string;
+  /** Words that have to be in what the agent answers. */
+  answer: string[];
+  /** Commands, for the shell, run in the folder of the test file. */
+  reset?: string;
+  verify?: string;
+  trials: number;
+  /** The longest an agent may take. */
+  agentMs: number;
 }
 
 /** Every value is read as text, so that a postcode 01234 or a "no" stays what was written. */
@@ -72,6 +86,15 @@ const SHARED = {
   check: z.preprocess((v) => (v === "true" ? {} : v), z.union([z.literal("false"), CHECK])).optional(),
 };
 
+/** What only a test with a goal may have. */
+const GOAL = {
+  answer: list(text.refine((v) => v.trim(), "is empty, so any answer would do")).optional(),
+  reset: text.optional(),
+  verify: text.optional(),
+  expect: list(text).optional(),
+  gone: list(text).optional(),
+};
+
 const FILE = z
   .object({
     ...SHARED,
@@ -79,7 +102,10 @@ const FILE = z
     waitMs: int(0, 30_000).optional(),
     timeoutMs: int(1000, 3_600_000).optional(),
     setup: z.array(STEP).optional(),
-    tests: z.array(z.object({ name: text, ...SHARED, steps: z.array(STEP).optional() }).strict()).min(1, "has no tests"),
+    reset: text.optional(),
+    trials: int(1, 100).optional(),
+    agentMs: int(1000, 3_600_000).optional(),
+    tests: z.array(z.object({ name: text, ...SHARED, steps: z.array(STEP).optional(), goal: text.optional(), ...GOAL }).strict()).min(1, "has no tests"),
   })
   .strict();
 
@@ -162,7 +188,7 @@ export function loadTests(file: string, env: Sources["env"], secrets: Secrets): 
     const nothing = isScalar(node) && !node.source;
     if (!(nothing ? /^[ \t]*#/ : /^[ \t]+#/).test(source.slice(node.range[1]))) return;
     const within = path.map((p) => (typeof p === "object" && p && "key" in p && isScalar(p.key) ? String(p.key.value) : ""));
-    if (within.some((k) => ["setup", "steps", "vars", "ignore"].includes(k))) {
+    if (within.some((k) => ["setup", "steps", "vars", "ignore", "goal", ...Object.keys(GOAL)].includes(k))) {
       problems.push(`${file}:${lines.linePos(node.range[0]).line}: # starts a comment here, so what follows is not part of the text; put the text in single quotes, or the comment on a line of its own`);
     }
   });
@@ -241,10 +267,18 @@ export function loadTests(file: string, env: Sources["env"], secrets: Secrets): 
     const own = t.url === undefined ? undefined : address([...path, "url"], t.url, base);
     if (own === undefined && base === undefined) wrong(path, "has no url, and neither has the file");
     const steps = (t.steps ?? []).map((s, i) => step([...path, "steps", i], s, own || base));
+    const shown = (t.steps ?? []).map(show);
+    if (t.goal === undefined) {
+      for (const k of Object.keys(GOAL) as (keyof typeof GOAL)[]) if (t[k] !== undefined) wrong([...path, k], `is for a test with a goal${k === "expect" || k === "gone" ? "; here it goes in a step" : ""}`);
+    } else if (t.expect || t.gone) {
+      const last = { ...(t.expect ? { expect: t.expect } : {}), ...(t.gone ? { gone: t.gone } : {}) };
+      steps.push(step(path, last, own || base));
+      shown.push(show(last));
+    }
     const check = t.check ?? f.check;
     const checks = check !== undefined && check !== "false" ? check : undefined;
-    if (!checks && !(t.steps ?? []).some((s) => s.expect || s.gone || s.url !== undefined || (s.on !== undefined && (!s.do || s.do === "check")))) {
-      wrong(path, "checks nothing, so it could only pass; give a step expect, gone or url, or add check: true");
+    if (!checks && !t.verify && !t.answer && !t.expect && !t.gone && !(t.steps ?? []).some((s) => s.expect || s.gone || s.url !== undefined || (s.on !== undefined && (!s.do || s.do === "check")))) {
+      wrong(path, `checks nothing, so it could only pass; give a step expect, gone or url, or add check: true${t.goal === undefined ? "" : ", verify or answer"}`);
     }
     // The file's page is where setup happens; a test's own page comes after it.
     const between = setup.length > 0 && base !== undefined && own !== undefined;
@@ -261,13 +295,25 @@ export function loadTests(file: string, env: Sources["env"], secrets: Secrets): 
       setup,
       ...(between ? { then: own } : {}),
       steps,
-      shown: { setup: (f.setup ?? []).map(show), steps: (t.steps ?? []).map(show) },
+      shown: { setup: (f.setup ?? []).map(show), steps: shown },
       ...(checks ? { check: { args, ignore: ignore.map((x, i) => filled([...(t.check ? path : []), "check", "ignore", i], x, "check")) } } : {}),
       ...(size ? { size: { width: size[0]!, height: size[1] } } : {}),
       ...(login !== undefined && login !== "none" ? { login: folder(dirname(resolve(file)), filled([...(t.login ? path : []), "login"], login)) } : {}),
       dir: dirname(resolve(file)),
       waitMs: f.waitMs ?? 5000,
       timeoutMs: f.timeoutMs ?? 120_000,
+      ...(t.goal === undefined
+        ? {}
+        : {
+            goal: {
+              text: filled([...path, "goal"], t.goal),
+              answer: (t.answer ?? []).map((a, i) => filled([...path, "answer", i], a, "check")),
+              ...((t.reset ?? f.reset) ? { reset: t.reset ?? f.reset } : {}),
+              ...(t.verify ? { verify: t.verify } : {}),
+              trials: f.trials ?? 1,
+              agentMs: f.agentMs ?? 600_000,
+            },
+          }),
     };
   });
   if (problems.length) throw new FileError([...new Set(problems)]);

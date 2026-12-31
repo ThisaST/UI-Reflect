@@ -32,6 +32,8 @@ export interface Result {
   status: "passed" | "failed" | "error";
   ms: number;
   failure?: Failure;
+  /** The page hung or the browser closed. That may be the page's doing, or ours. */
+  lost?: true;
   warnings: string[];
 }
 
@@ -87,6 +89,9 @@ export async function copyLogins(tests: Test[]): Promise<Map<string, string>> {
   return copies;
 }
 
+/** What a page fails with when there is no server, which no page can be blamed for. */
+export const NO_ANSWER = "nothing answered at its address";
+
 /** Fails the test. Anything else that is thrown means it could not be run. */
 class Failed extends Error {
   constructor(readonly failure: Failure) {
@@ -122,8 +127,8 @@ export async function runTest(test: Test, secrets: Secrets, logins: ReadonlyMap<
     const hung = sleep(test.timeoutMs + GRACE_MS + EVIDENCE_MS, "hung" as const, { signal: late.signal }).catch(() => "hung" as const);
     const end = await Promise.race([work, hung]);
     late.abort();
-    if (end === "hung") return done("failed", { at: "test", why: `did not come to an end within ${test.timeoutMs / 1000} s, and the browser no longer answered` });
-    return end ? done("failed", end) : done("passed");
+    if (end === "hung") return { ...done("failed", { at: "test", why: `did not come to an end within ${test.timeoutMs / 1000} s, and the browser no longer answered` }), lost: true };
+    return end ? { ...done("failed", end), ...(session.lost ? { lost: true as const } : {}) } : done("passed");
   } catch (e) {
     return done("error", { at: "test", why: e instanceof Error ? e.message : String(e) });
   } finally {
@@ -165,14 +170,14 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
     if (r.failed) throw new Failed({ at, why: r.failed.why });
     tell(r.events);
     const now = await where();
-    if (now.url.startsWith("chrome-error:")) throw new Failed({ at, why: "nothing answered at its address" });
+    if (now.url.startsWith("chrome-error:")) throw new Failed({ at, why: NO_ANSWER });
     // With only another #part it may be the same document, but then its address changes,
     // if perhaps to where the page's own script went on from there.
     if (now.document === before.document && now.url === before.url && now.url !== url) throw new Failed({ at, why: "its address opened no page: it may be a download, or the page sent us back to where we were" });
     if (now.status && now.status >= 400) throw new Failed({ at, why: `the server answered ${now.status}` });
   };
-  /** Take steps, all of which have to work out. */
-  const take = async (steps: Step[], shown: string[], label: (i: number) => string, strict: boolean) => {
+  /** Take steps, all of which have to work out. `own` are those of the test, not of its setup. */
+  const take = async (steps: Step[], shown: string[], label: (i: number) => string, own: boolean) => {
     if (!steps.length) return;
     const partial = session.partialReads;
     const r = await session.steps(steps, test.waitMs, deadline);
@@ -180,9 +185,11 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
     const useless: { step: number; what: string }[] = [];
     for (const a of r.already ?? []) {
       const [, i, what] = /^step (\d+): (.*)$/s.exec(a)!;
+      // After a goal the steps only look: what the agent did is there before them.
+      if (test.goal) continue;
       // Setup may well find things as it wants them. In a test, a check that could
       // not fail is a bug that is not seen.
-      if (strict && !r.failed) useless.push({ step: Number(i), what: what! });
+      if (own && !r.failed) useless.push({ step: Number(i), what: what! });
       else warnings.push(`${label(Number(i))}: already true before the step, so it proves nothing: ${what}`);
     }
     if (r.failed) {
@@ -195,7 +202,7 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
     if ((await where()).url.startsWith("chrome-error:")) throw new Failed({ ...last, why: "it ended on a page that could not be loaded" });
     for (const u of r.unasked ?? []) {
       const [, i, what] = /^step (\d+): (.*)$/s.exec(u)!;
-      if (strict) throw new Failed({ at: label(Number(i)), step: shown[Number(i) - 1], why: `${what}: the step has a \`dialog\`, so the page should ask` });
+      if (own) throw new Failed({ at: label(Number(i)), step: shown[Number(i) - 1], why: `${what}: the step has a \`dialog\`, so the page should ask` });
       warnings.push(`${label(Number(i))}: ${what}`);
     }
     const [first] = useless;

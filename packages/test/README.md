@@ -4,6 +4,9 @@ Runs UI tests in a real browser, without a model. A test is a list of the same s
 that `run_steps` of the [MCP server](../mcp-server) takes, kept in a file: what to do,
 and what must then be true.
 
+`ui-reflect eval` lets an agent do the work instead and then checks your app: see
+[Goals, for agents](#goals-for-agents).
+
 Not on npm yet. From a checkout, after `pnpm install && pnpm build`:
 
 ```bash
@@ -188,6 +191,68 @@ instructions.
 
 Options: `--only <text>`, `--workers <n>`, `--report <dir>`, `--junit <file>`, `--headed`, `--list`.
 `UIR_CHROME_BINARY` and `UIR_CHROME_ARGS` work as for the [server](../mcp-server/README.md).
+
+## Goals, for agents
+
+Can an agent do real work in your app? Give a test a `goal` in place of steps to follow. An agent gets
+the words, and what it leaves behind is checked without a model.
+
+```yaml
+url: http://localhost:300${env.UIR_LANE:-1}/login
+# before each trial, twice: put the app back
+reset: node reset.mjs
+trials: 5
+tests:
+  - name: invites a teammate
+    goal: Invite grace@example.com to the team as an editor.
+    # afterwards, in a new browser: look at the app
+    steps:
+      - { do: click, on: btn "Sign in" }
+      - { do: open, text: /team, expect: 'row "grace@example.com*Editor*"' }
+    # ends with 0, or prints what is wrong and ends with 1
+    verify: node check-invite.mjs
+  - name: counts the seats
+    goal: How many seats does the plan of this team have?
+    # has to be in the line with the agent's answer
+    answer: 46
+```
+
+```bash
+ui-reflect eval goals.ui.yaml --out results --lanes 2 \
+  --agent "small=node my-agent.mjs small-model" --agent "large=node my-agent.mjs large-model"
+```
+
+**The agent** is any command. It finds what to do in `UIR_PROMPT` (the same words for every agent), and
+`UIR_GOAL` and `UIR_URL` on their own. It brings its own browser and ends by printing a line `ANSWER: …`.
+It may leave `{"usd": 0.12}` and anything else about itself in `$UIR_RUN_DIR/result.json`. If it ends with
+another code than 0, the run stops: a limit or a lost login is not a failed goal. The same command
+goes on from there. [`goal-bench/claude.mjs`](../bench/goal-bench/claude.mjs) runs Claude Code.
+
+**A trial** passes when all there is of `steps` (with `expect` and `gone` for short), `check`, `verify` and `answer` holds. The
+`steps` and `verify` also run before the agent starts, and if they hold already and there is no `answer`, the run
+stops, since the goal would prove nothing. Then `reset` runs again, because looking may change something too, such as a
+message that is now read. Without a `reset`, use steps that change nothing. Use `verify` for what no page shows, such as that nothing else was
+changed. As an `answer` choose a number that is not also a date or a price the agent may mention.
+
+**Prove the checks** before you believe them, with two commands in place of an agent: one that does each goal right
+and one that makes likely mistakes. A step that cannot be done fails every agent.
+
+**Lanes** are trials at the same time. Agents change your app, so each lane needs an app of its own: `UIR_LANE`
+is its number, in the file and for all commands.
+
+`eval.md` and `eval.json` in `--out` have how often each agent reached each goal, why not, where the page and `verify`
+disagree, and how often two agents that are equally good at each of these goals would have totals this far apart. It says
+nothing about single goals or others. `ui-reflect test` leaves goals out.
+
+Trials that are done are kept, unless the test, the agent's command or a script named in one of the commands has changed: then
+`eval` asks for a new `--out`. It does not notice changes in other files, in what those scripts import, or in your app.
+
+When our own browser closes or hangs during a look, there is one more in a new browser. If `verify` worked before the
+agent and crashes twice after it, the goal counts as not reached; if it is killed, the run stops. If nothing answers at the address of the test any more, the
+run stops. Any other server that the page or `verify` asks is not looked at, so if that one goes away, the agent gets the blame. An `answer` only has to be in the agent's line, so "not 46 but 45" has 46 in it too. What an
+agent writes to its folder itself is not masked.
+
+`reset` and `verify` are commands from the test file, run as you. Only run files you trust.
 
 ## Limits
 
