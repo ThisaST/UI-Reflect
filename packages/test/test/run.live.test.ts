@@ -350,6 +350,21 @@ tests:
     expect(r.left).toEqual([]);
   }, T);
 
+  it.skipIf(process.platform === "win32")("leaves no download behind when it is interrupted twice", async () => {
+    const r = await run(`waitMs: 30000\nurl: \${env.BASE}/hang\ntests:\n  - { name: slow, steps: [{ do: open, text: "\${env.BASE}/file" }, { expect: Never }] }\n`, {
+      during: async (p, tmp) => {
+        const saved = () => readdirSync(tmp).some((f) => f.startsWith("uir-downloads-") && existsSync(join(tmp, f, "a.bin")));
+        while (p.exitCode === null && !saved()) await sleep(50);
+        expect(saved()).toBe(true);
+        p.kill("SIGINT");
+        await sleep(30);
+        p.kill("SIGINT");
+      },
+    });
+    expect(r.code).toBe(130);
+    expect(r.left).toEqual([]);
+  }, T);
+
   it.skipIf(process.platform === "win32")("leaves nothing behind when it is interrupted while a browser is still starting", async () => {
     // Takes longer to start than an interrupted run waits.
     const chrome = join(root, "slow-chrome.sh");

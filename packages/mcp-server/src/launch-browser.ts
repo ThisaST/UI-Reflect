@@ -185,8 +185,8 @@ export function removeFoldersNow(dirs: Iterable<string>, timeoutMs = 1000): void
 
 /** Browsers to take down with us if the process ends in any other way than `close`. */
 const running = new Set<ChildProcess>();
-/** Their folders, where those are not kept. */
-const throwaway = new Set<string>();
+/** Temporary folders, of these browsers and for downloads, that must not outlive us. */
+export const throwaway = new Set<string>();
 process.on("exit", () => {
   for (const child of running) child.kill("SIGKILL");
   removeFoldersNow(throwaway);
