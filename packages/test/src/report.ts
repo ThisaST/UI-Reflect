@@ -30,11 +30,11 @@ export function prepareReport(dir: string, junit?: string): void {
 }
 
 /** One line, whatever is in it. Some CIs obey `##[…]` and `##vso[…]` anywhere in one. */
-const line = (s: string) => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim().replace(/##(?=\[|vso\[)/gi, "# # ");
+export const line = (s: string) => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim().replace(/##(?=\[|vso\[)/gi, "# # ");
 /** Several lines without anything a terminal acts on. */
 const lines = (s: string) => s.replace(/[^\P{Cc}\n]|[\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
 
-const slug = (name: string) => line(name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 50).replace(/^-|-$/g, "") || "test";
+export const slug = (name: string) => line(name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 50).replace(/^-|-$/g, "") || "test";
 
 export interface Written {
   /** Folder of a failure in the report, by result. */

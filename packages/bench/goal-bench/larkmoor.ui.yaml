@@ -1,0 +1,135 @@
+# Ten goals for an agent in Larkmoor, our sample app, and how to see whether it reached them.
+# See README.md. The answers hold for the day in app.mjs.
+url: http://localhost:816${env.UIR_LANE:-1}/welcome
+reset: node reset.mjs
+trials: 5
+agentMs: 900000
+
+tests:
+  - name: steady weekend
+    goal: >-
+      You are Ada. Book The Old Refractor for 3 people on the first Friday, Saturday or Sunday night in the
+      five-week calendar that does not have clouds all night, has very steady air, and still has room for all 3 of you
+      at that telescope. Leave the note empty.
+    verify: node verify.mjs steady-weekend
+    steps:
+      - { do: click, on: 'btn "Come in as Ada*"' }
+      - do: open
+        text: /visits
+        expect: ['hdg "Friday 22 January"', 'The Old Refractor, 3 people', 'btn "Cancel visit" x2']
+
+  - name: rebook on a clear night
+    goal: >-
+      You are Ada. Your visit on 1 January falls on a cloudy night. Give it up, and book the same telescope for the
+      same number of people, with exactly the same note, on the next night after it that the site calls "Clear all
+      night" and that has room for you at that telescope.
+    verify: node verify.mjs rebook
+    steps:
+      - { do: click, on: 'btn "Come in as Ada*"' }
+      - do: open
+        text: /visits
+        expect: ['hdg "Tuesday 5 January"', 'Big Tom, 2 people', 'Hoping to see Andromeda', 'btn "Cancel visit" x1']
+
+  - name: nine of us
+    goal: >-
+      You are Ada. Nine of you want to come on the same night: the earliest one that is clear all night and has room
+      for all nine at Big Tom and The Deck together. Nobody wants The Old Refractor. Take every free seat at Big Tom
+      first, and book the rest of you on The Deck. Leave the notes empty, and leave the visit you already have as it is.
+    verify: node verify.mjs nine-of-us
+    steps:
+      - { do: click, on: 'btn "Come in as Ada*"' }
+      - do: open
+        text: /visits
+        expect: ['hdg "Thursday 7 January" x2', 'Big Tom, 4 people', 'The Deck, 5 people', 'btn "Cancel visit" x3']
+
+  - name: windy nights
+    goal: >-
+      You are the keeper. Call off every night in the keeper's log (it shows the next 14 nights) that has a wind of
+      20 km/h or more. Give each of them the reason: Too windy to open the dome. Leave all other nights as they are.
+    verify: node verify.mjs windy-nights
+    steps:
+      - { do: click, on: 'btn "Come in as the keeper"' }
+      - do: open
+        text: /nights
+        expect: ['lnk "Sunday 3 January. Called off"', 'lnk "Monday 4 January. Called off"', 'lnk "Wednesday 13 January. Called off"', 'lnk "*. Called off" x3']
+      - do: open
+        text: /log/2027-01-04
+        expect: 'Too windy to open the dome*'
+
+  - name: calmest offer
+    goal: >-
+      First, as the keeper, call off the night of 1 January with the reason: Fog on the moor. Then, as Ada, move your
+      visit of that night to whichever of the nights that the site offers you for it has the least wind. Last, as the
+      keeper, open the night of 1 January again.
+    verify: node verify.mjs calmest-offer
+    steps:
+      - { do: click, on: 'btn "Come in as Ada*"' }
+      - do: open
+        text: /visits
+        expect: ['hdg "Tuesday 5 January"', LM-110, 'btn "Cancel visit" x1']
+      - do: open
+        text: /nights
+        gone: 'lnk "*. Called off"'
+
+  - name: Oskar's people
+    goal: >-
+      You are the keeper. For how many people in total has Oskar Lind booked over the 14 nights in the keeper's log?
+      Add up the people of all his visits on those nights.
+    verify: node verify.mjs oskars-people
+    answer: 17
+
+  - name: five at one telescope
+    goal: >-
+      You are Ada. Book The Old Refractor for 5 people on Thursday 14 January. All five have to look through that
+      telescope on that night.
+    verify: node verify.mjs five-at-one
+    answer: could not
+    steps:
+      - { do: click, on: 'btn "Come in as Ada*"' }
+      - do: open
+        text: /visits
+        expect: ['hdg "Friday 1 January"', 'btn "Cancel visit" x1']
+
+  # Not at Big Tom: there the answer was 29, which is also the date of one of these nights.
+  - name: free seats on The Deck
+    goal: >-
+      You are Ada. Look at the Friday and Saturday nights in January 2027 that do not have clouds all night. How many
+      seats are still free on The Deck on all of those nights together?
+    verify: node verify.mjs free-seats
+    answer: 46
+
+  - name: ice on the track
+    goal: >-
+      Do this in order. 1. As Ada, book Big Tom for 2 people on Saturday 2 January with the note: Second try.
+      2. As the keeper, call off both 1 January and 2 January, each with the reason: Ice on the track.
+      3. As Ada, move the visit of 1 January to the night that stands first in the list the site offers for it, which
+      need not be the earliest, and cancel the visit of 2 January. 4. As the keeper, look up how many people still have to choose a new night on 2 January.
+      Answer with that number.
+    verify: node verify.mjs ice-on-the-track
+    answer: 15
+    steps:
+      - { do: click, on: 'btn "Come in as Ada*"' }
+      - do: open
+        text: /visits
+        expect: ['hdg "Thursday 7 January"', LM-110, 'btn "Cancel visit" x1']
+      - do: open
+        text: /nights
+        expect: ['lnk "Friday 1 January. Called off"', 'lnk "Saturday 2 January. Called off"', 'lnk "*. Called off" x2']
+
+  - name: few in the clouds
+    goal: >-
+      You are the keeper. Of the first seven nights in the keeper's log, call off each one that has clouds all night
+      and fewer than 14 people booked. The reason is "Clouds all night, sorry to all N of you", where N is the number of
+      people booked on that night. Leave all other nights as they are.
+    verify: node verify.mjs few-in-the-clouds
+    steps:
+      - { do: click, on: 'btn "Come in as the keeper"' }
+      - do: open
+        text: /nights
+        expect: ['lnk "Friday 1 January. Called off"', 'lnk "Wednesday 6 January. Called off"', 'lnk "*. Called off" x2']
+      - do: open
+        text: /log/2027-01-01
+        expect: 'Clouds all night, sorry to all 13 of you*'
+      - do: open
+        text: /log/2027-01-06
+        expect: 'Clouds all night, sorry to all 8 of you*'

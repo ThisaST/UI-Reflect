@@ -32,6 +32,8 @@ export interface Result {
   status: "passed" | "failed" | "error";
   ms: number;
   failure?: Failure;
+  /** The page hung or the browser closed. That may be the page's doing, or ours. */
+  lost?: true;
   warnings: string[];
 }
 
@@ -87,6 +89,9 @@ export async function copyLogins(tests: Test[]): Promise<Map<string, string>> {
   return copies;
 }
 
+/** What a page fails with when there is no server, which no page can be blamed for. */
+export const NO_ANSWER = "nothing answered at its address";
+
 /** Fails the test. Anything else that is thrown means it could not be run. */
 class Failed extends Error {
   constructor(readonly failure: Failure) {
@@ -122,8 +127,8 @@ export async function runTest(test: Test, secrets: Secrets, logins: ReadonlyMap<
     const hung = sleep(test.timeoutMs + GRACE_MS + EVIDENCE_MS, "hung" as const, { signal: late.signal }).catch(() => "hung" as const);
     const end = await Promise.race([work, hung]);
     late.abort();
-    if (end === "hung") return done("failed", { at: "test", why: `did not come to an end within ${test.timeoutMs / 1000} s, and the browser no longer answered` });
-    return end ? done("failed", end) : done("passed");
+    if (end === "hung") return { ...done("failed", { at: "test", why: `did not come to an end within ${test.timeoutMs / 1000} s, and the browser no longer answered` }), lost: true };
+    return end ? { ...done("failed", end), ...(session.lost ? { lost: true as const } : {}) } : done("passed");
   } catch (e) {
     return done("error", { at: "test", why: e instanceof Error ? e.message : String(e) });
   } finally {
@@ -165,7 +170,7 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
     if (r.failed) throw new Failed({ at, why: r.failed.why });
     tell(r.events);
     const now = await where();
-    if (now.url.startsWith("chrome-error:")) throw new Failed({ at, why: "nothing answered at its address" });
+    if (now.url.startsWith("chrome-error:")) throw new Failed({ at, why: NO_ANSWER });
     // With only another #part it may be the same document, but then its address changes,
     // if perhaps to where the page's own script went on from there.
     if (now.document === before.document && now.url === before.url && now.url !== url) throw new Failed({ at, why: "its address opened no page: it may be a download, or the page sent us back to where we were" });
@@ -183,7 +188,8 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
       // Setup may well find things as it wants them. In a test, a check that could
       // not fail is a bug that is not seen.
       if (strict && !r.failed) useless.push({ step: Number(i), what: what! });
-      else warnings.push(`${label(Number(i))}: already true before the step, so it proves nothing: ${what}`);
+      // After a goal the steps only look: what the agent did is there before them.
+      else if (!test.goal) warnings.push(`${label(Number(i))}: already true before the step, so it proves nothing: ${what}`);
     }
     if (r.failed) {
       const { step, why, closest, fit } = r.failed;
@@ -215,7 +221,7 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
   await enter(test.url, "start page");
   await take(test.setup, test.shown.setup, (i) => `setup step ${i} of ${test.setup.length}`, false);
   if (test.then !== undefined) await enter(test.then, "the test's own page");
-  await take(test.steps, test.shown.steps, (i) => `step ${i} of ${test.steps.length}`, true);
+  await take(test.steps, test.shown.steps, (i) => `step ${i} of ${test.steps.length}`, !test.goal);
 
   if (test.check) {
     if (Date.now() > deadline) throw new Failed({ at: "check", why: "time ran out before the visual check" });
