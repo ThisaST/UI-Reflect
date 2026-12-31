@@ -34,4 +34,4 @@ export { SnapshotStore, DEFAULT_KEEP } from "./snapshot-store.js";
 export type { ResetReason } from "./snapshot-store.js";
 export { parsePattern, type Pattern } from "./match.js";
 export { copyProfile } from "./profile.js";
-export { launchBrowser, sweepStaleProfiles, type LaunchedBrowser, type LaunchOptions } from "./launch-browser.js";
+export { launchBrowser, removeFoldersNow, sweepStaleProfiles, type LaunchedBrowser, type LaunchOptions } from "./launch-browser.js";

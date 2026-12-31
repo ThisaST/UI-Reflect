@@ -349,4 +349,19 @@ tests:
     expect(r.code).toBe(130);
     expect(r.left).toEqual([]);
   }, T);
+
+  it.skipIf(process.platform === "win32")("leaves nothing behind when it is interrupted while a browser is still starting", async () => {
+    // Takes longer to start than an interrupted run waits.
+    const chrome = join(root, "slow-chrome.sh");
+    writeFileSync(chrome, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+    const r = await run(`url: \${env.BASE}/hang\ntests:\n  - { name: slow, steps: [{ expect: Never }] }\n`, {
+      env: { UIR_CHROME_BINARY: chrome },
+      during: async (p, tmp) => {
+        while (!readdirSync(tmp).some((f) => f.startsWith("uir-profile"))) await sleep(50);
+        p.kill("SIGINT");
+      },
+    });
+    expect(r.code).toBe(130);
+    expect(r.left).toEqual([]);
+  }, T);
 });

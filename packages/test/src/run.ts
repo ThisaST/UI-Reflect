@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ActionError, copyProfile, ManagedBrowser, parsePattern, ReflectSession, type Step } from "@ui-reflect/mcp-server";
+import { ActionError, copyProfile, ManagedBrowser, parsePattern, ReflectSession, removeFoldersNow, type Step } from "@ui-reflect/mcp-server";
 import type { Test } from "./file.js";
 import type { Secrets } from "./values.js";
 
@@ -43,9 +43,7 @@ const EVIDENCE_MS = 20_000;
 const temps = new Set<string>();
 const open = new Set<ManagedBrowser>();
 let stopping = false;
-process.on("exit", () => {
-  for (const dir of temps) rmSync(dir, { recursive: true, force: true });
-});
+process.on("exit", () => removeFoldersNow(temps));
 
 function tempProfile(): string {
   // The name lets a later run find and remove it, should this one be killed.

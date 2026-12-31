@@ -166,10 +166,30 @@ export async function removeFolder(dir: string, timeoutMs = 1500): Promise<void>
   }
 }
 
+/** The same while the process ends, when nothing can be awaited. */
+export function removeFoldersNow(dirs: Iterable<string>, timeoutMs = 1000): void {
+  const deadline = Date.now() + timeoutMs;
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  for (const dir of dirs) {
+    for (;;) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // written to meanwhile, or locked
+      }
+      if (!existsSync(dir) || Date.now() >= deadline) break;
+      Atomics.wait(wait, 0, 0, 50);
+    }
+  }
+}
+
 /** Browsers to take down with us if the process ends in any other way than `close`. */
 const running = new Set<ChildProcess>();
+/** Their folders, where those are not kept. */
+const throwaway = new Set<string>();
 process.on("exit", () => {
   for (const child of running) child.kill("SIGKILL");
+  removeFoldersNow(throwaway);
 });
 
 /** Launch a managed browser and resolve once its DevTools endpoint answers. */
@@ -177,6 +197,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
   const bin = resolveBinary();
   const kept = opts.profileDir ? await openProfile(opts.profileDir) : undefined;
   const userDataDir = kept?.dir ?? mkdtempSync(join(tmpdir(), `${PROFILE_PREFIX}${process.pid}-`));
+  if (!kept) throwaway.add(userDataDir);
 
   const args = [
     (opts.headless ?? headless()) ? "--headless=new" : "",
@@ -246,6 +267,7 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
     if (kept) return kept.release();
     // Always remove the throwaway profile dir so it can't accumulate in tmp.
     await removeFolder(userDataDir);
+    throwaway.delete(userDataDir);
   };
 
   try {
