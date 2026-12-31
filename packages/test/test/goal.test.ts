@@ -117,20 +117,53 @@ describe("what a program prints", () => {
 });
 
 describe("an answer", () => {
+  const said = (out: string, secrets?: Secrets) => answerIn(out, secrets)?.is;
+  const known = (value: string) => {
+    const secrets = new Secrets();
+    secrets.add("secret.S", value);
+    return secrets;
+  };
+
+  it("has the whole of a secret with several lines, and what comes after it", () => {
+    const key = "line-one\nline-two\r\nline-three.", is = (out: string) => answerIn(out, known(key));
+    expect(is(`I looked.\nANSWER: ${key} 17\nBye 18`)).toEqual({ is: `${key} 17`, shown: "${secret.S} 17" });
+    expect(is(`ANSWER: 17 ${key}\nBye`)).toEqual({ is: `17 ${key}`, shown: "17 ${secret.S}" });
+    expect(is(`ANSWER:\n\n\x1b[1m${key}\x1b[0m\n17`)).toEqual({ is: key, shown: "${secret.S}" });
+    // It ends like a sentence, and a new one starts after it.
+    expect(is(`I typed ${key} ANSWER: 17\n`)).toEqual({ is: "17", shown: "17" });
+    expect(is(`ANSWER: 17\r\n${key}\r\n`)).toEqual({ is: "17", shown: "17" });
+    expect(answerIn("ANSWER:**line-one\nline-two 17", known("**line-one\nline-two"))).toEqual({ is: "line-one\nline-two 17", shown: "${secret.S} 17" });
+  });
+
+  it("ends with its line when a secret of one line only looks as if it went on", () => {
+    // What is shown may be hidden too much, but never half.
+    expect(answerIn("ANSWER: 47\n11 people, 46 seats", known("4711"))).toEqual({ is: "47", shown: "${secret.S}" });
+    expect(answerIn("ANSWER: 17 hunt\n  er2 and 46", known("hunter2"))).toEqual({ is: "17 hunt", shown: "17 ${secret.S}" });
+    expect(answerIn("ANSWER: 46, with correct horse\nbattery sta… 5", known("correct horse battery staple"))).toEqual({ is: "46, with correct horse", shown: "46, with ${secret.S}…" });
+    expect(answerIn("ANSWER:\nhunt\ner2", known("hunter2"))).toEqual({ is: "hunt", shown: "${secret.S}" });
+    expect(answerIn("ANSWER:**hunter2 17", known("**hunter2"))).toEqual({ is: "hunter2 17", shown: "${secret.S} 17" });
+  });
+
+  it("is not looked for in a secret, but found whatever word is one", () => {
+    const says = known("my. ANSWER: 46");
+    expect([said("ANSWER: 17\nI typed my. ANSWER: 46", says), said("ANSWER: 17 my. ANSWER: 46", says)]).toEqual(["17", "17 my. ANSWER: 46"]);
+    for (const word of ["answer", "we", "ANSWER:", "**", "**answer", "17"]) expect(said("I looked.\n**ANSWER:** 17", known(word)), word).toBe("17");
+  });
+
   it("is what follows the last ANSWER:", () => {
-    expect(answerIn("ANSWER: 3\nNo, wait.\n**ANSWER:** 17 people\nin all")).toBe("17 people");
-    expect(answerIn("ANSWER: 28\n| 29 January | 6 |")).toBe("28");
-    expect(answerIn("ANSWER:\n\n29")).toBe("29");
-    for (const is of ["Answer: 46", "- ANSWER: 46", "> **Answer**: 46", "Done. ANSWER: 46", "### ANSWER: 46", `${" ".repeat(40)}ANSWER: 46`, `${"─".repeat(60)} ANSWER: 46`, "\x1b[1mANSWER:\x1b[0m 46"]) expect(answerIn(`I looked.\n${is}\nBye`), is).toBe("46");
-    expect(answerIn("ANSWER: 4\r\nBye\r\n")).toBe("4");
-    expect(answerIn("ANSWER: \x1b]8;;http://a/1\x1b\\46\x1b]8;;\x1b\\ \x1b(B\x1b[mseats")).toBe("46 seats");
-    expect(answerIn("\x1b]0;title\nANSWER: 46\nbye\x07")).toBe("46");
-    for (const not of ["MYANSWER: 46", "ANSWERS: 46", "| x | ANSWER: 46 |"]) expect(answerIn(not), not).toBeUndefined();
-    expect(answerIn("I will give the ANSWER: later")).toBeUndefined();
-    expect(answerIn("")).toBeUndefined();
+    expect(said("ANSWER: 3\nNo, wait.\n**ANSWER:** 17 people\nin all")).toBe("17 people");
+    expect(said("ANSWER: 28\n| 29 January | 6 |")).toBe("28");
+    expect(said("ANSWER:\n\n29")).toBe("29");
+    for (const is of ["Answer: 46", "- ANSWER: 46", "> **Answer**: 46", "Done. ANSWER: 46", "### ANSWER: 46", `${" ".repeat(40)}ANSWER: 46`, `${"─".repeat(60)} ANSWER: 46`, "\x1b[1mANSWER:\x1b[0m 46"]) expect(said(`I looked.\n${is}\nBye`), is).toBe("46");
+    expect(said("ANSWER: 4\r\nBye\r\n")).toBe("4");
+    expect(said("ANSWER: \x1b]8;;http://a/1\x1b\\46\x1b]8;;\x1b\\ \x1b(B\x1b[mseats")).toBe("46 seats");
+    expect(said("\x1b]0;title\nANSWER: 46\nbye\x07")).toBe("46");
+    for (const not of ["MYANSWER: 46", "ANSWERS: 46", "| x | ANSWER: 46 |"]) expect(said(not), not).toBeUndefined();
+    expect(said("I will give the ANSWER: later")).toBeUndefined();
+    expect(said("")).toBeUndefined();
     // In no time, whatever an agent prints.
     const started = Date.now();
-    for (const long of ["\u2028", "\u2029 ", "\x1b]a;", "\x1b[1;", "\x1b", "answer:\n", "ANSWER*", ". ", ". _", "answer ", "> ", " ", "\n", "\r"]) answerIn(long.repeat(300_000));
+    for (const long of ["\u2028", "\u2029 ", "\x1b]a;", "\x1b[1;", "\x1b", "answer:\n", "ANSWER*", ". ", ". _", "answer ", "> ", " ", "\n", "\r"]) said(long.repeat(300_000));
     expect(Date.now() - started).toBeLessThan(2000);
   });
 

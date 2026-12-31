@@ -29,6 +29,8 @@ const SCRIPTS: Record<string, string> = {
   "crash.mjs": `console.error("Error: no database" + "\\n    at step (somewhere.js:1:1)".repeat(40)); process.exit(1);`,
   "reads.mjs": `import { existsSync } from "node:fs"; if (!existsSync("record")) throw new Error("no record"); if (process.env.UIR_ANSWER !== "17") { console.log("not yet"); process.exit(1); }`,
   "floods.mjs": `const s = process.env.PASS_1; console.log((s + "\\n-").repeat(3e6 / s.length)); process.exitCode = 1;`,
+  "echoes.mjs": `console.log("it said " + process.env.UIR_ANSWER); process.exit(1);`,
+  "colours.mjs": `console.log("\\x1b[0m"); console.error("Error: no database"); process.exit(1);`,
   "agent.mjs": `import { appendFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 const how = process.argv[2], set = (v) => writeFileSync("app-" + process.env.UIR_LANE, v);
 appendFileSync("log", how + " " + process.env.UIR_LANE + "\\n");
@@ -43,6 +45,7 @@ if (how === "floods" || how === "drowns") {
   if (how === "drowns") { console.error(much); process.exitCode = 3; }
   else { set("17"); console.log(much + "\\n" + s.replace("two", "\\x1b[1mtwo\\x1b[0m") + "\\nANSWER: 17 " + s); }
 }
+if (how === "signs") { set("17"); console.log("ANSWER: " + process.env.PASS_1 + " 17"); }
 if (how === "killed") process.kill(process.pid, "SIGKILL");
 if (how === "loud") { console.error(process.env.UIR_PROMPT); process.exit(3); }
 if (how === "slow") { set("17"); console.log("ANSWER: 17"); setInterval(() => {}, 1000); }
@@ -116,9 +119,12 @@ describe("ui-reflect eval", () => {
     expect(reached.out).toMatch(/reached before the agent began/);
     const crash = await evaluate(folder("    verify: node crash.mjs\n    answer: 17\n"), ["good"]);
     expect(crash.out).toMatch(/seems to have crashed.*no database/s);
+    // To put the colours of a terminal back is not to give a reason.
+    const colours = await evaluate(folder("    verify: node colours.mjs\n    answer: 17\n"), ["good"]);
+    expect(colours.out).toMatch(/seems to have crashed.*no database/s);
     const reset = await evaluate(folder("    verify: node verify.mjs\n    reset: node crash.mjs\n"), ["good"]);
     expect(reset.out).toMatch(/reset \(node crash\.mjs\) ended with 1/);
-    expect([reached.code, crash.code, reset.code]).toEqual([2, 2, 2]);
+    expect([reached.code, crash.code, colours.code, reset.code]).toEqual([2, 2, 2, 2]);
   }, T);
 
   it("never takes a script or an agent that was killed for an answer", async () => {
@@ -311,6 +317,17 @@ describe("ui-reflect eval", () => {
     const files = ["out/eval.json", "out/eval.md", "out/trials/floods/seventeen-1/trial.json", "out/trials/floods/seventeen-1/output.txt", "out/trials/drowns/seventeen-1/output.txt"];
     const all: [string, string][] = [["saved", saved.out], ["stopped", stopped.out], ...files.map((f): [string, string] => [f, saved.read(f)])];
     // Any piece of it, as small as it may be told from other words.
+    expect(all.filter(([, x]) => /hunter|line-|-one|-two|-thr/.test(x)).map(([f]) => f)).toEqual([]);
+  }, T);
+
+  it("gives verify an answer with a secret of several lines whole, so that it stays hidden", async () => {
+    const env = { PASS_1: "line-one-hunter\nline-two-hunter\nline-three-hunter" };
+    const dir = folder("    verify: node echoes.mjs\n    answer: 17\n"), file = join(dir, "a.ui.yaml");
+    writeFileSync(file, readFileSync(file, "utf8").replace("Make it 17", '"Sign in with ${secret.PASS_1}"'));
+    const r = await evaluate(dir, ["signs"], [], env);
+    expect(r.code, r.out).toBe(0);
+    expect(r.trial("signs")).toMatchObject({ answer: "${secret.PASS_1} 17", parts: { answer: { ok: true }, verify: { ok: false, why: "it said ${secret.PASS_1} 17" } } });
+    const all: [string, string][] = [["console", r.out], ...["out/eval.json", "out/eval.md", "out/trials/signs/seventeen-1/trial.json", "out/trials/signs/seventeen-1/output.txt"].map((f): [string, string] => [f, r.read(f)])];
     expect(all.filter(([, x]) => /hunter|line-|-one|-two|-thr/.test(x)).map(([f]) => f)).toEqual([]);
   }, T);
 

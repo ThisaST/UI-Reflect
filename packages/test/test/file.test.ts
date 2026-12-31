@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterAll, describe, expect, it } from "vitest";
 import { FileError, loadTests } from "../src/file.js";
 import { ignores } from "../src/run.js";
@@ -127,7 +128,7 @@ describe("values", () => {
     for (const cut of ['p "w&1…', "p%20%22w%261%2…", 'p \\"w&1!l…']) expect(secrets.mask(`<${cut} → 404`), cut).toBe(`<${pw}… → 404`);
     expect(secrets.mask("tok123 sesame sk9live example p…")).toBe("${env.API_TOKEN} ${env.ADMIN_PASS} ${env.STRIPEAPIKEY} example p…");
     // Invisible characters, cells, HTML and JSON escapes, encoded twice.
-    for (const form of ["t\u200bo\u00adk123", "t | o | k | 1 | 2 | 3", "\\u0074ok123", "%2574ok123"]) expect(secrets.mask(`<${form}>`), form).toBe("<${env.API_TOKEN}>");
+    for (const form of ["t\u200bo\u00adk123", "tok \uFEFF\n123", "tok\uFEFF\uFEFF \uFEFF\n\uFEFF123", "t | o | k | 1 | 2 | 3", "\\u0074ok123", "%2574ok123"]) expect(secrets.mask(`<${form}>`), form).toBe("<${env.API_TOKEN}>");
     expect(secrets.mask("<p &quot;w&amp;1!long>")).toBe(`<${pw}>`);
     fill("${secret.PEM}", { vars: {}, env: { PEM: "-- KEY --\nMIIab\ncdef\n-- END --\n" }, secrets });
     expect(secrets.mask(String.raw`{"key":"-- KEY --\nMIIab\ncdef\n-- END --\n"}`)).toBe('{"key":"${secret.PEM}\\n"}');
@@ -155,6 +156,43 @@ it("hides a very long secret in a very long page in good time", { timeout: 30_00
   start = Date.now();
   spaced.mask(`a${"\n ".repeat(3000)}b${" ".repeat(3000)}c${"\n".repeat(3000)}`);
   expect(Date.now() - start).toBeLessThan(1000);
+});
+
+it("hides a secret in good time, whatever else a page or a program says", { timeout: 60_000 }, () => {
+  for (const secret of ["hunter2", "h b c", "\\\\srv\\h x", '"h"\\n', "h one\nh two"]) {
+    const secrets = new Secrets();
+    secrets.add("secret.S", secret);
+    secrets.mask("warm up");
+    for (const part of ["\uFEFF", "\u200b", "h [", "\\", 'h" [a', "h\\", "\\\\srv", "h #a", "%25", "h\n", "h ", " ", "\\n", '"', "a: ["]) {
+      for (const first of ["", "h", "\\\\srv"]) {
+        const text = `${first}${part.repeat(200_000 / part.length)}`;
+        // Broken off if need be: some of these once took longer than anyone would wait.
+        for (const what of ["mask", "scattered"]) expect(() => runInNewContext("secrets[what](text)", { secrets, text, what }, { timeout: 1500 }), JSON.stringify([what, secret, first, part])).not.toThrow();
+      }
+    }
+  }
+});
+
+it("hides a secret with backslashes and quotes, however often it was escaped", () => {
+  for (const secret of ["a\\b", "\\\\srv\\share", 'x"y', '"x\\', "\\é", "a\\\\\\b\nc"]) {
+    const secrets = new Secrets();
+    secrets.add("secret.S", secret);
+    for (const ascii of [false, true]) {
+      let form = secret;
+      for (let times = 0; times < 5; times++) {
+        expect(secrets.mask(`<${form}>`), `${secret} ${times} ${ascii}`).toBe("<${secret.S}>");
+        form = JSON.stringify(form).slice(1, -1);
+        if (ascii) form = form.replace(/[^ -~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+      }
+    }
+  }
+  const lines = new Secrets();
+  lines.add("secret.S", "a\\\né\nb");
+  // A field of one line drops the breaks.
+  for (const form of ["a\\éb", "a\\\\\\u00e9b", "a\\\\\\\\\\\\u00e9b"]) expect(lines.mask(`<${form}>`), form).toBe("<${secret.S}>");
+  const two = new Secrets();
+  two.add("secret.S", "one\ntwo");
+  for (const times of [1, 64, 500]) expect(two.mask(`<one${"\\".repeat(times)}ntwo>`), String(times)).toBe("<${secret.S}>");
 });
 
 it("an ignored problem is known by its text, not its id or screen", () => {

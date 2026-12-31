@@ -249,7 +249,8 @@ Trials that are done are kept, unless the test, the agent's command or a script 
 
 When our own browser closes or hangs during a look, there is one more in a new browser. If `verify` worked before the
 agent and crashes twice after it, the goal counts as not reached; if it is killed, the run stops. If nothing answers at the address of the test any more, the
-run stops. Any other server that the page or `verify` asks is not looked at, so if that one goes away, the agent gets the blame. An `answer` only has to be in the agent's line, so "not 46 but 45" has 46 in it too. What an
+run stops. Any other server that the page or `verify` asks is not looked at, so if that one goes away, the agent gets the blame. An `answer` only has to be in the agent's line, so "not 46 but 45" has 46 in it too. `verify`
+finds that answer in `UIR_ANSWER`. A secret in it is there as it is, and is only hidden again where `verify` prints it whole. What an
 agent writes to its folder itself is not masked.
 
 `reset` and `verify` are commands from the test file, run as you. Only run files you trust.
