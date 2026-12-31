@@ -13,7 +13,7 @@ import { ActionError } from "@ui-reflect/mcp-server";
 import type { Goal, Test } from "./file.js";
 import { slug } from "./report.js";
 import { copyLogins, NO_ANSWER, runTest } from "./run.js";
-import type { Secrets } from "./values.js";
+import { Secrets } from "./values.js";
 
 export type GoalTest = Test & { goal: Goal };
 export interface Agent {
@@ -93,7 +93,7 @@ export class Printed {
     this.text += more;
     if (this.text.length <= 2 * this.most) return;
     this.text = this.text.replace(STYLES, "");
-    if (this.text.length > this.most) this.text = this.text.slice(this.secrets.cutAt(this.text, this.text.length - this.most));
+    if (this.text.length > this.most) this.text = this.text.slice(this.secrets.around(this.text, this.text.length - this.most)[1]);
   }
 
   /** To be written or shown. Masked as a whole, and without colours, which may stand within a secret. */
@@ -150,20 +150,36 @@ Do only what the task says. If it cannot be done as it is described, change noth
 const STYLES = /\x1b(?:\[[\d;:?]*[@-~]|\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)|[()]\w)/g;
 
 /**
+ * The text as its lines are read for the answer: a secret with several lines is on one, or its
+ * first would be the answer, and an ANSWER: within a secret is none. A secret of one line may
+ * only look as if it went on in the next, such as a short number. As long as it was, so that
+ * places in it stay the same.
+ */
+const toRead = (text: string, secrets: Secrets) =>
+  secrets.replace(text, (found, _, value) => {
+    const s = /[\r\n]/.test(value.trim()) ? found.replace(/[\r\n]/g, " ") : found;
+    return /ANSWER[*_`]*:[^]*[\p{L}\p{N}]/iu.test(s) ? s.replace(/[^\s.!?]/g, "x") : s;
+  });
+
+/**
  * What the last ANSWER: says that starts a line or a sentence, up to the end of its
  * line: after it may come a table with any number in it. If it says nothing there, the
  * next line that does. Line by line, as an agent may print anything, and a lot of it.
- * A secret with line breaks in it counts as part of its line: a part of it is not known
- * for a secret by who prints the answer.
+ * `shown` is for people, with secrets masked.
  */
-export function answerIn(out: string, secrets?: Secrets): string | undefined {
-  const text = out.replace(STYLES, ""), read = secrets?.whole(text) ?? text;
-  let after = "", end = text.length;
-  for (const line of read.split(/[\r\n]/).reverse()) {
+export function answerIn(out: string, secrets = new Secrets()): { is: string; shown: string } | undefined {
+  const text = out.replace(STYLES, "");
+  const cut = (from: number, to: number) => text.slice(from, to).trim();
+  let after: readonly [number, number] = [0, 0], end = text.length;
+  for (const line of toRead(text, secrets).split(/[\r\n]/).reverse()) {
     const m = /(?:^[^\p{L}\p{N}]*|[.!?][*_`]{0,3} {1,3}[^\p{L}\p{N}]{0,20})ANSWER[*_`]*:[*_`]*([^]*)$/iu.exec(line);
-    const said = text.slice(end - (m ? m[1]! : line).length, end).trim();
-    if (m) return said || after;
-    if (said) after = said;
+    const here = [end - (m ? m[1]! : line).length, end] as const, says = cut(...here) !== "";
+    if (m) {
+      const [from, to] = says ? here : after;
+      // A secret may go on in the next line, or begin with a * that is taken for one of "**ANSWER:**".
+      return { is: cut(from, to), shown: secrets.mask(cut(secrets.around(text, from)[0], secrets.around(text, to)[1])) };
+    }
+    if (says) after = here;
     end -= line.length + 1;
   }
   return undefined;
@@ -285,14 +301,14 @@ async function trial(test: GoalTest, key: string, keyNow: () => string, agent: A
   if (run.code !== 0 && !run.timedOut) throw new HarnessError(`the agent ${agent.name} ${killed(run.code) ? "was killed" : `ended with ${run.code}`} at "${test.name}": ${brief(run.err) || brief(run.out)}`);
 
   const answer = answerIn(run.out.text, secrets);
-  const { seen, ...is } = await look("after", test, { ...env, UIR_ANSWER: answer ?? "" }, secrets, logins);
+  const { seen, ...is } = await look("after", test, { ...env, UIR_ANSWER: answer?.is ?? "" }, secrets, logins);
   // The look may have been cut short, and what it says is then worth nothing.
   if (stopping) throw new HarnessError("stopped");
   if (seen) writeFileSync(join(dir, "page.txt"), secrets.mask(seen));
   const parts: Trial["parts"] = { ...is };
   if (run.timedOut) parts.time = { ok: false, why: `it was not finished after ${test.goal.agentMs / 1000} s` };
   if (test.goal.answer.length) {
-    const lacks = test.goal.answer.filter((a) => !answers(answer ?? "", a));
+    const lacks = test.goal.answer.filter((a) => !answers(answer?.is ?? "", a));
     parts.answer = lacks.length ? { ok: false, why: answer === undefined ? "it gave no ANSWER line" : `not in the answer: ${lacks.join(", ")}` } : { ok: true };
   }
   let said: Trial["said"];
@@ -312,7 +328,7 @@ async function trial(test: GoalTest, key: string, keyNow: () => string, agent: A
     parts,
     before,
     ...(was.page?.why !== undefined && was.page.why === is.page?.why ? { asBefore: true as const } : {}),
-    ...(answer === undefined ? {} : { answer }),
+    ...(answer === undefined ? {} : { answer: answer.shown }),
     agentMs: run.ms,
     ...(said ? { said } : {}),
   };

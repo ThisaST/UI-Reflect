@@ -163,11 +163,11 @@ it("hides a secret in good time, whatever else a page or a program says", { time
     const secrets = new Secrets();
     secrets.add("secret.S", secret);
     secrets.mask("warm up");
-    for (const part of ["h [", "\\", 'h" [a', "h\\", "\\\\srv", "h #a", "%25", "h\n", "h ", " ", "\\n", '"']) {
+    for (const part of ["\uFEFF", "\u200b", "h [", "\\", 'h" [a', "h\\", "\\\\srv", "h #a", "%25", "h\n", "h ", " ", "\\n", '"', "a: ["]) {
       for (const first of ["", "h", "\\\\srv"]) {
         const text = `${first}${part.repeat(200_000 / part.length)}`;
         // Broken off if need be: some of these once took longer than anyone would wait.
-        expect(() => runInNewContext("secrets.mask(text)", { secrets, text }, { timeout: 1500 }), JSON.stringify([secret, first, part])).not.toThrow();
+        for (const what of ["mask", "scattered"]) expect(() => runInNewContext("secrets[what](text)", { secrets, text, what }, { timeout: 1500 }), JSON.stringify([what, secret, first, part])).not.toThrow();
       }
     }
   }
@@ -186,6 +186,13 @@ it("hides a secret with backslashes and quotes, however often it was escaped", (
       }
     }
   }
+  const lines = new Secrets();
+  lines.add("secret.S", "a\\\né\nb");
+  // A field of one line drops the breaks.
+  for (const form of ["a\\éb", "a\\\\\\u00e9b", "a\\\\\\\\\\\\u00e9b"]) expect(lines.mask(`<${form}>`), form).toBe("<${secret.S}>");
+  const two = new Secrets();
+  two.add("secret.S", "one\ntwo");
+  for (const times of [1, 64, 500]) expect(two.mask(`<one${"\\".repeat(times)}ntwo>`), String(times)).toBe("<${secret.S}>");
 });
 
 it("an ignored problem is known by its text, not its id or screen", () => {

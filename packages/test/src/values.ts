@@ -15,11 +15,12 @@ const SHOWN = 300;
 /**
  * Between two characters: invisible ones that sites put in to break long words,
  * and the new line or the next cell that a snapshot starts where a page breaks a
- * text over elements. One way to read each, or a page of blank lines takes ages.
+ * text over elements. One way to read each, or a page of blank lines takes ages: U+FEFF
+ * is an invisible character and white space.
  */
 const LINE_END = '"?(?: \\[[^[\\]\\n]*\\])?(?: #[a-z]+\\d+)?';
 const LINE_START = '(?:- )*(?:[A-Za-z]+ ")?';
-const BREAK = `\\p{Cf}*(?: \\| |${LINE_END}[^\\S\\n]*\\n\\s*${LINE_START})?`;
+const BREAK = `\\p{Cf}*(?: \\| |${LINE_END}[^\\S\\n\\uFEFF]*\\n\\s*${LINE_START})?`;
 /**
  * The backslashes before a character that was escaped, maybe more than once. Only from the
  * first of them on, or with an end: a text of nothing but backslashes is else tried from
@@ -27,11 +28,11 @@ const BREAK = `\\p{Cf}*(?: \\| |${LINE_END}[^\\S\\n]*\\n\\s*${LINE_START})?`;
  */
 const ESCAPES = "(?<!\\\\)\\\\+", SOME_ESCAPES = "\\\\{1,32}";
 /** White space in a secret is any on the page, and as JSON, addresses and forms write it. */
-const SPACE = `(?:(?:${LINE_END}(?=\\s))?(?:[\\s\\p{Cf}]|${SOME_ESCAPES}[nrt]|\\+|%(?:25)*(?:20|0[ad]))+${LINE_START})`;
+const SPACE = `(?:(?:${LINE_END}(?=\\s))?(?:[\\s\\p{Cf}]|(?:${ESCAPES}|(?<=\\\\)${SOME_ESCAPES})[nrt]|\\+|%(?:25)*(?:20|0[ad]))+${LINE_START})`;
 
 export class Secrets {
   private readonly known = new Map<string, string>();
-  private pattern: { re: RegExp; names: string[] } | undefined;
+  private pattern: { re: RegExp; of: [value: string, name: string][] } | undefined;
 
   add(name: string, value: string): void {
     this.known.set(value, `\${${name}}`);
@@ -47,41 +48,33 @@ export class Secrets {
    * an address or a form, escaped as in a snapshot, or cut short with a "…".
    */
   mask(text: string): string {
+    return this.replace(text, (_, name) => name);
+  }
+
+  /** The text with something else in place of each secret that is found in it, in whatever form. */
+  replace(text: string, by: (found: string, name: string, value: string) => string): string {
     if (!this.known.size) return text;
-    this.pattern ??= this.compile();
-    const { re, names } = this.pattern;
-    return text.replace(re, (whole, ...groups: unknown[]) => {
-      const n = groups.slice(0, names.length).findIndex((g) => g !== undefined);
-      return names[n] ?? whole;
+    const { re, of } = (this.pattern ??= this.compile());
+    return text.replace(re, (found, ...groups: unknown[]) => {
+      const [value, name] = of[groups.slice(0, of.length).findIndex((g) => g !== undefined)]!;
+      return by(found, name, value);
     });
   }
 
-  /** Where to cut a text, at `at` or later, so that none of them is cut in two: half of one is not known for one. */
-  cutAt(text: string, at: number): number {
-    if (!this.known.size) return at;
-    this.pattern ??= this.compile();
-    for (const m of text.matchAll(this.pattern.re)) {
+  /** The place `at`, or if that is within a secret, where this begins and ends: half of one is not known for one. */
+  around(text: string, at: number): [from: number, to: number] {
+    if (!this.known.size) return [at, at];
+    for (const m of text.matchAll((this.pattern ??= this.compile()).re)) {
       if (m.index >= at) break;
-      at = Math.max(at, m.index + m[0].length);
+      if (m.index + m[0].length > at) return [m.index, m.index + m[0].length];
     }
-    return at;
-  }
-
-  /**
-   * The text for one who looks for its lines and sentences, and is not to take a secret apart:
-   * of each only its spaces and the ends of its sentences are left, on one line. As long as it
-   * was, so that places in it stay the same.
-   */
-  whole(text: string): string {
-    if (!this.known.size) return text;
-    this.pattern ??= this.compile();
-    return text.replace(this.pattern.re, (found) => found.replace(/[\r\n]/g, " ").replace(/[^\s.!?]/g, "x"));
+    return [at, at];
   }
 
   /** Does a snapshot have one of them spread over fields, as one-time codes are typed? */
   scattered(page: string): boolean {
     const flat = (s: string) => s.replace(/[\s\p{Cf}]+/gu, "").toLowerCase();
-    const fields = flat([...this.mask(page).matchAll(/^.*?: (.*?)(?: \[[^\]]*\])*(?: #[a-z]+\d+)?$/gm)].map((m) => m[1]).join(""));
+    const fields = flat([...this.mask(page).matchAll(/^.*?: (.*?)(?: \[[^[\]\n]*\])*(?: #[a-z]+\d+)?$/gm)].map((m) => m[1]).join(""));
     return this.values.some((v) => flat(v) !== "" && fields.includes(flat(v)));
   }
 
@@ -94,28 +87,31 @@ export class Secrets {
   }
 
   /** One expression for all of them, so that no name put in for one is taken for another. */
-  private compile(): { re: RegExp; names: string[] } {
+  private compile(): NonNullable<Secrets["pattern"]> {
     // The longest first: one may be part of another.
     const all = [...this.known].sort((a, b) => b[0].length - a[0].length);
     const parts: string[] = [];
-    const names: string[] = [];
+    const of: [string, string][] = [];
     for (const cut of [false, true]) {
       for (const [value, name] of all) {
-        const chars = [...value.trim().replace(/\s*\n\s*/g, "\n").replace(/[^\S\n]+/g, " ")].map((c, i, all) => anyForm(c, all[i - 1] === "\\"));
+        const chars = [...value.trim().replace(/\s*\n\s*/g, "\n").replace(/[^\S\n]+/g, " ")].map((c, i, all) => anyForm(c, all[all[i - 1] === "\n" ? i - 2 : i - 1] === "\\"));
         const apart = chars.slice(0, SHOWN).reduce((all, c, i) => all + (i && !c.startsWith(SPACE) && !chars[i - 1]!.startsWith(SPACE) ? BREAK : "") + c, "");
         if (!chars.length || (cut && chars.length <= TELLING)) continue;
         // Nothing on a page is shown longer than this, and a key can be very long.
         if (!cut) parts.push(`(${apart}${chars.slice(SHOWN).join("")})`);
         // As much of it as is there, up to a "…" that may have cut an encoded character in two.
         else parts.push(`(${chars.slice(0, TELLING).join("")}${chars.slice(TELLING, SHOWN).slice(0, chars.length - TELLING - 1).reduceRight((rest, c) => `(?:${c}${rest})?`, "")}(?:%[0-9a-f]?|\\\\)?(?=…))`);
-        names.push(name);
+        of.push([value, name]);
       }
     }
-    return { re: new RegExp(parts.join("|"), "giu"), names };
+    return { re: new RegExp(parts.join("|"), "giu"), of };
   }
 }
 
-/** A character as itself, or as addresses, forms and quoted texts write it. After a backslash its own cannot be told from that one's. */
+/**
+ * A character as itself, or as addresses, forms and quoted texts write it. After a backslash,
+ * also one before a line break that may be dropped, its own cannot be told from that one's.
+ */
 function anyForm(c: string, afterBackslash: boolean): string {
   if (c === " ") return SPACE;
   if (c === "\n") return `${SPACE}?`; // a field of one line drops it
