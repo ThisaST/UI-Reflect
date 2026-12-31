@@ -59,6 +59,7 @@ tests:
 
   it.each([
     ["an unknown setting", `${STEP}      - { click: x }`, /:5: tests\[1\]\.steps\[1\]: unknown setting click/],
+    ["a setting of the file in a test", `url: http://x/\ntests:\n  - { name: a, waitMs: 9, check: true }`, /unknown setting waitMs here; it goes at the top/],
     ["a text that YAML takes apart", `${STEP}      - expect: inp "Email": a@b.co`, /:5: .*single quotes/],
     ["the same in a list", `${STEP}      - expect:\n          - inp "Email": a@b.co`, /:6: .*single quotes/],
     ["a star that YAML takes for something else", `${STEP}      - expect: * "Save"`, /:5: .*single quotes/],

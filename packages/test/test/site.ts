@@ -34,6 +34,7 @@ export async function startSite(): Promise<{ origin: string; close(): Promise<vo
     if (u.pathname === "/logout") return html("", 302, { "set-cookie": "who=; Max-Age=0", location: "/me" });
     if (u.pathname === "/me") return html(page(who ? `<p>Hello ${who}</p><a href=/logout>Sign out</a>` : "<p>Please sign in</p>"));
     if (u.pathname === "/secret") return html(page(`<label>Password <input type=password id=p></label><button onclick="o.textContent='You typed '+p.value;console.error('leak '+p.value);fetch('/none?p='+encodeURIComponent(p.value))">Show</button><p id=o></p>`));
+    if (u.pathname === "/asks") return html(page(`<button onclick="o.textContent='done'">Quiet</button><button onclick="o.textContent=confirm('Sure?')?'yes':'no'">Asks</button><button onclick="o.textContent='done';alert('Server exploded');throw new Error('broken')">Loud</button><p id=o></p><script>for(let i=0;i<12;i++)console.error("chatter "+i);throw new Error("at the start")</script>`));
     if (u.pathname === "/hang") return html(page(`<button onclick="for(;;);">Hang</button><p>Ready</p>`));
     if (u.pathname === "/rude") return html(page("<p>```\n::error::fake</p><p>\u001b[31mred &lt;/failure&gt; ]]&gt;</p><a href=http://127.0.0.1:1/>Away</a>"));
     if (u.pathname === "/show") {

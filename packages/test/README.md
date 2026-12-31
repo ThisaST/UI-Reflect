@@ -54,9 +54,32 @@ per check, 5000) and `timeoutMs` (longest a test may take, 120000). **A test** h
 
 **A step** has `do` (click, type, key, submit, hover, scroll, dblclick, rightclick, drag,
 upload, open, back, forward, reload), `on`, `text`, `to`, `files`, `dialog`, and the checks
-`expect`, `gone` and `url`. Without `do` it only checks. Elements are written as in a snapshot:
-`btn "Save"`, `row "*Ada*" > btn "Edit"`, `inp "Qty": 3`, `btn "Save" [disabled]`,
-`row "*" x25`. Not by `#id`: those change from run to run. Files to upload are looked for next to the test file.
+`expect`, `gone` and `url`. Without `do` it only checks.
+
+- `key` takes `Enter`, `Escape`, `Shift+Tab`, `ArrowDown`, one character, or `Mod+a`: Cmd on a Mac, Ctrl elsewhere.
+- `scroll` takes `up`, `down`, `left`, `right`, `top` or `bottom`, or no text to bring `on` into view.
+- `dialog` answers a `confirm` or `prompt`: `accept`, `dismiss` or the text to enter. If the page does not ask, the test fails.
+- `files` are looked for next to the test file.
+
+### Elements
+
+| | |
+|---|---|
+| `btn "Save"` | a button called exactly that, whatever its capitals |
+| `btn "Save*"`, `* "Save"` | `*` stands for any text, or any kind |
+| `row "*Ada*" > btn "Edit"` | in something else. Lists have items: `itm "buy milk" > chk` |
+| `row "105 \| Eli \| open"` | cells next to each other |
+| `btn "Save" [disabled]` | also `enabled`, `checked`, `unchecked`, `selected`, `expanded`, `collapsed`. Without one, a disabled button fits too |
+| `inp "Qty": 3` | a field with this in it |
+| `row "*" x25` | exactly 25 of them |
+| `Invite sent` | whole words anywhere on the page: `$15` is not in `$150`, nor `$5` in `-$5` |
+| `'"Save"'` | anything called exactly that. The single quotes are for YAML, which drops double quotes on the outside |
+
+The kinds: `btn` button, `lnk` link, `inp` text field, `chk` checkbox, `rad` radio button, `sel` dropdown, `hdg` heading,
+`lst` list, `itm` list item, `tbl` table, `row`, `cel` cell, `dlg` dialog, `tab`, `nav`, `frm` form, `grp` group, `img`.
+Others go by their ARIA name, such as `option` or `menuitem`. A file field is a `btn`, a date field `Date "When"`. When
+nothing fits, the failure lists what comes closest, and its `page.txt` has the whole page written like this. Plain words are
+taken with their capitals. `#id`s change from run to run, so a test cannot use them.
 
 The check `url` is true when the address contains the text, also in a part like `?next=/team`. Name enough of it.
 
@@ -115,6 +138,16 @@ Tests work on copies, so a test that signs out does not sign out the others. A s
 replaces its login token at every visit may still end the saved one. `login: none` leaves a
 test signed out. The folder holds a live login: keep it out of git.
 
+## What counts as on the page
+
+What a person can see, or a screen reader says. Text that is wholly transparent, or in a box closed to no height or width,
+counts as gone: that is how many pages close their dialogs and panels. Text that only appears when scrolled to has to be
+scrolled to first. What is just appearing, or blinks, counts as there.
+
+This still counts although nobody sees it: text under another layer, text in the color of its background (`check: true` finds
+that), a transparent part of the name of a button, link, heading or cell, and a closed panel with one field and no text.
+What a script only shows after a while, without an animation, is gone until then.
+
 ## What fails
 
 A test fails when a step cannot be done or a check does not come true, and also when
@@ -124,11 +157,15 @@ A test fails when a step cannot be done or a check does not come true, and also 
   `forward` loads the page anew, it counts.
 - its first page, or its own page after setup, answers with an error (400 and up) or not at all, or it ends on a
   page that did not load. To test an error page, reach it with an `open` step.
+- a step has an answer for a `dialog` and none opens.
 - something should be `gone`, or is counted (`x3`), and a frame of the page was not read: it did not answer, or the
   page has more than 40.
 - the page hangs or the browser dies, even if the rest went well.
 
 A test without any check is refused. Nothing is tried a second time.
+
+An `alert`, a `confirm` without an answer (it is dismissed) and an error the page did not catch are shown as a warning, and
+do not fail the test.
 
 `gone` is true of a page that has not finished loading. Pair it with an `expect`.
 
@@ -154,7 +191,9 @@ Options: `--only <text>`, `--workers <n>`, `--report <dir>`, `--junit <file>`, `
 
 ## Limits
 
-Chrome, Edge and Chromium only. No faked server responses, no pixel comparison, no recording. Each test
+Chrome, Edge and Chromium only. No faked server responses, no pixel comparison, no recording. The order of rows cannot be
+checked. After a step the runner waits for requests that are still running, for about 3 seconds, so two that overtake each
+other are hard to test; nor is there a check that something stays as it is. Each test
 starts a browser of its own, which takes about a second. Tests share your server and its data: with `--workers` above 1
 they must not get in each other's way. When a step has no check and its effect comes late, a check of the next step may
 see that effect: check each step for what it does.

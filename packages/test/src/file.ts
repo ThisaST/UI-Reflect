@@ -97,7 +97,10 @@ const place = (path: Path) => path.reduce<string>((a, p) => (typeof p === "numbe
 
 /** Zod's words, where they would puzzle someone who wrote YAML. */
 function explain(issue: z.ZodIssue): string {
-  if (issue.code === "unrecognized_keys") return `unknown setting ${issue.keys.join(", ")}`;
+  if (issue.code === "unrecognized_keys") {
+    const known = issue.keys.some((k) => k in FILE.shape);
+    return `unknown setting ${issue.keys.join(", ")}${known && issue.path.length ? " here; it goes at the top of the file, for all its tests" : ""}`;
+  }
   if (issue.code === "invalid_union") {
     const inner = issue.unionErrors.flatMap((e) => e.issues).find((i) => i.code !== "invalid_literal");
     if (inner) return `${inner.path.length > issue.path.length ? `${place(inner.path.slice(issue.path.length))}: ` : ""}${explain(inner)}`;

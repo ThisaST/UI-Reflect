@@ -153,11 +153,19 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
   };
   if (test.size) await session.resize(test.size.width, test.size.height, undefined);
 
+  /** Dialogs no step has an answer for and errors the page did not catch: no check looks for them. */
+  const tell = (events: string[] = []) => {
+    for (const e of events) {
+      const m = /^(?:uncaught |alert \(closed\)|(confirm|prompt) \(dismissed; [^)]*\)(.*))/s.exec(e);
+      if (m) warnings.push(`page: ${m[1] ? `${m[1]} (dismissed; no \`dialog\` in its step)${m[2]}` : e}`);
+    }
+  };
   /** Open a page that has to be there: nothing that is missing from an error page is a finding. */
   const enter = async (url: string, at: string) => {
     const before = await where();
     const r = await session.steps([{ do: "open", text: url }], test.waitMs, deadline);
     if (r.failed) throw new Failed({ at, why: r.failed.why });
+    tell(r.events);
     const now = await where();
     if (now.url.startsWith("chrome-error:")) throw new Failed({ at, why: "nothing answered at its address" });
     // With only another #part it may be the same document, but then its address changes,
@@ -181,10 +189,17 @@ async function follow(test: Test, session: ReflectSession, warnings: string[]): 
     }
     if (r.failed) {
       const { step, why, closest, fit } = r.failed;
-      throw new Failed({ at: label(step), step: shown[step - 1], why, ...(closest ? { closest } : {}), ...(fit ? { fit } : {}) });
+      // An id is good for one reading, so it is no advice for a test file.
+      throw new Failed({ at: label(step), step: shown[step - 1], why: fit ? why.replace("Use one id, or narrow it", "Narrow it") : why, ...(closest ? { closest } : {}), ...(fit ? { fit } : {}) });
     }
+    tell(r.events);
     const last = { at: label(steps.length), step: shown.at(-1) };
     if ((await where()).url.startsWith("chrome-error:")) throw new Failed({ ...last, why: "it ended on a page that could not be loaded" });
+    for (const u of r.unasked ?? []) {
+      const [, i, what] = /^step (\d+): (.*)$/s.exec(u)!;
+      if (strict) throw new Failed({ at: label(Number(i)), step: shown[Number(i) - 1], why: `${what}: the step has a \`dialog\`, so the page should ask` });
+      warnings.push(`${label(Number(i))}: ${what}`);
+    }
     const [first] = useless;
     if (first) {
       throw new Failed({

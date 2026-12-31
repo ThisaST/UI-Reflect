@@ -92,6 +92,26 @@ describe.concurrent("a run", () => {
     expect(r.read("junit.xml")).toMatch(/<failure message="(step 3 of 3|check): /);
   }, T);
 
+  it("fails when a dialog it has an answer for never opens, and tells of what no check looks for", async () => {
+    const r = await run(`url: "\${env.BASE}/asks"\ntests:\n  - { name: silent, steps: [{ do: click, on: btn "Quiet", dialog: accept, expect: done }] }\n  - { name: loud, steps: [{ do: click, on: btn "Loud", expect: done }] }
+  - { name: answered, steps: [{ do: click, on: btn "Asks", dialog: accept, expect: yes }, { do: click, on: btn "Asks", dialog: dismiss, expect: no }] }
+  - { name: ignored, steps: [{ do: click, on: btn "Asks", expect: no }] }\n`);
+    expect(r.code).toBe(1);
+    expect(r.json()).toMatchObject({ passed: 3, failed: 1 });
+    expect(r.out.match(/warning: page: confirm .*/g)).toEqual(["warning: page: confirm (dismissed; no `dialog` in its step): Sure?"]);
+    expect(r.out).toContain("no dialog opened to answer");
+    expect(r.out).toMatch(/warning: page: alert \(closed\): Server exploded/);
+    expect(r.out).toMatch(/warning: page: uncaught Error: broken/);
+    expect(r.out).toMatch(/warning: page: uncaught Error: at the start/);
+  }, T);
+
+  it("says how to tell like elements apart, but not by an id", async () => {
+    const r = await run(`url: "\${env.BASE}/team"\ntests:\n  - { name: a, steps: [{ do: click, on: '* "*"', expect: x }] }\n`);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/elements fit: .*\. Narrow it with a container/);
+    expect(r.out).not.toContain("Use one id");
+  }, T);
+
   it("does not take an error page or no page for one without errors", async () => {
     const r = await run(`tests:
   - { name: status, url: "\${env.BASE}/broken", steps: [{ gone: Error }] }
