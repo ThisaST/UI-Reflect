@@ -274,8 +274,8 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<LaunchedB
     }
     if (kept) return kept.release();
     // Always remove the throwaway profile dir so it can't accumulate in tmp.
+    // It stays in `throwaway`: a helper may make it again, so we look once more as we end.
     await removeFolder(userDataDir);
-    throwaway.delete(userDataDir);
   };
 
   try {
