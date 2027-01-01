@@ -1,6 +1,6 @@
 {
   "name": "@ui-reflect/test",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Run UI tests written as plain steps, in a real browser and without a model",
   "license": "MIT",

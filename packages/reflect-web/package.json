@@ -1,6 +1,6 @@
 {
   "name": "@ui-reflect/reflect-web",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "CDP web reflector: maps a live page's accessibility tree into the UI-Reflect compact IR",
   "license": "MIT",
   "repository": {

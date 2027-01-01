@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdtempSync, existsSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { mkdtempSync, existsSync, readdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,6 +95,21 @@ it("removes a folder for good when Chrome's helpers make it again", async () => 
   await ended;
   expect(dirs.filter((d) => existsSync(d))).toEqual([]);
 });
+
+it("removes a profile that comes back after the browser was closed in good order", () => {
+  const tmp = profileDir("uir-late-");
+  const lib = new URL("../dist/launch-browser.js", import.meta.url).href;
+  const run = `import { mkdirSync, readdirSync } from "node:fs";
+    const b = await (await import(${JSON.stringify(lib)})).launchBrowser();
+    const dir = process.argv[1] + "/" + readdirSync(process.argv[1]).find((d) => d.startsWith("uir-profile-"));
+    await b.close();
+    mkdirSync(dir + "/Default", { recursive: true }); // as a helper of Chrome does on Linux
+    console.log("made");
+    process.exit(0);`;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", run, tmp], { encoding: "utf8", env: { ...process.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp } });
+  expect(r.stderr + r.stdout).toBe("made\n");
+  expect(readdirSync(tmp).filter((d) => d.startsWith("uir-profile-"))).toEqual([]);
+}, 40_000);
 
 it("takes no time when there is nothing to remove", () => {
   const start = Date.now();
