@@ -1,6 +1,6 @@
 {
   "name": "@ui-reflect/schema",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Compact UI reflection IR — canonical node schema, serializer, pruning, diff, token metering and A2UI export",
   "license": "MIT",
   "repository": {
